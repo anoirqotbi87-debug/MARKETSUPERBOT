@@ -1,0 +1,204 @@
+from datetime import datetime
+from enum import Enum
+from typing import Any
+from pydantic import BaseModel, Field, ConfigDict
+
+
+class AccountMode(str, Enum):
+    DEMO = "DEMO"
+    REAL_CENT = "REAL_CENT"
+    REAL_STANDARD = "REAL_STANDARD"
+
+
+class BotState(str, Enum):
+    RUNNING = "RUNNING"
+    PAUSED = "PAUSED"
+    KILL_SWITCH_ACTIVE = "KILL_SWITCH_ACTIVE"
+    DEGRADED = "DEGRADED"
+
+
+class ExecutionMode(str, Enum):
+    OBSERVATION = "OBSERVATION"
+    PAPER = "PAPER"
+    LIVE_MT5 = "LIVE_MT5"
+
+
+class PositionSide(str, Enum):
+    BUY = "BUY"
+    SELL = "SELL"
+
+
+class SignalType(str, Enum):
+    BUY = "BUY"
+    SELL = "SELL"
+    NONE = "NONE"
+
+
+class LogLevel(str, Enum):
+    INFO = "INFO"
+    WARN = "WARN"
+    ERROR = "ERROR"
+    RISK = "RISK"
+    TRADE = "TRADE"
+
+
+class DualAmount(BaseModel):
+    model_config = ConfigDict(extra="allow")
+    raw: float
+    currency_raw: str
+    standard: float
+    currency_standard: str
+    cent_scale: float
+    is_cent: bool
+    label: str
+
+
+class AccountSnapshot(BaseModel):
+    model_config = ConfigDict(extra="allow")
+    login: int | None = None
+    server: str | None = None
+    account_mode: AccountMode = AccountMode.DEMO
+    currency: str = "USC"
+    cent_scale: float = 100.0
+    balance_raw: float = 0.0
+    balance_standard: float = 0.0
+    equity_raw: float = 0.0
+    equity_standard: float = 0.0
+    margin_free_raw: float = 0.0
+    floating_pnl_raw: float = 0.0
+    floating_pnl_standard: float = 0.0
+    daily_pnl_raw: float = 0.0
+    daily_pnl_standard: float = 0.0
+    daily_drawdown_pct: float = 0.0
+    max_drawdown_pct: float = 0.0
+
+    @property
+    def balance(self) -> DualAmount:
+        return DualAmount(
+            raw=self.balance_raw,
+            currency_raw=self.currency,
+            standard=self.balance_standard,
+            currency_standard={"USC": "USD", "EUC": "EUR", "GBC": "GBP", "CHC": "CHF", "JPC": "JPY", "AUC": "AUD", "NZC": "NZD"}.get(self.currency, "USD" if self.currency.endswith("C") else self.currency),
+            cent_scale=self.cent_scale,
+            is_cent=True,
+            label=f"{self.balance_raw:,.2f} {self.currency} ({self.balance_standard:,.2f} USD)"
+        )
+
+    @property
+    def equity(self) -> DualAmount:
+        return DualAmount(
+            raw=self.equity_raw,
+            currency_raw=self.currency,
+            standard=self.equity_standard,
+            currency_standard={"USC": "USD", "EUC": "EUR", "GBC": "GBP", "CHC": "CHF", "JPC": "JPY", "AUC": "AUD", "NZC": "NZD"}.get(self.currency, "USD" if self.currency.endswith("C") else self.currency),
+            cent_scale=self.cent_scale,
+            is_cent=True,
+            label=f"{self.equity_raw:,.2f} {self.currency} ({self.equity_standard:,.2f} USD)"
+        )
+
+
+class SystemHealth(BaseModel):
+    model_config = ConfigDict(extra="allow")
+    mt5_connected: bool = False
+    algo_trading_enabled: bool = False
+    bot_state: BotState = BotState.PAUSED
+    execution_mode: ExecutionMode = ExecutionMode.OBSERVATION
+    ping_ms: int = 0
+    tick_lag_ms: int = 0
+    active_agents: list[str] = Field(default_factory=list)
+
+
+class PositionItem(BaseModel):
+    model_config = ConfigDict(extra="allow")
+    ticket: int
+    symbol: str
+    side: PositionSide
+    volume_lots: float
+    open_price: float
+    current_price: float
+    sl: float = 0.0
+    tp: float = 0.0
+    profit_raw: float = 0.0
+    profit_standard: float = 0.0
+    ml_confidence: float = 0.0
+    open_time: datetime | None = None
+    magic_number: int = 0
+
+
+class CandlePoint(BaseModel):
+    model_config = ConfigDict(extra="allow")
+    time: int
+    open: float
+    high: float
+    low: float
+    close: float
+    volume: float
+
+
+class SignalMarker(BaseModel):
+    model_config = ConfigDict(extra="allow")
+    time: int
+    signal: SignalType
+    confidence: float
+    regime: str
+
+
+class LogEntry(BaseModel):
+    model_config = ConfigDict(extra="allow")
+    timestamp: datetime
+    level: LogLevel
+    source: str
+    message: str
+    metadata: dict[str, Any] = Field(default_factory=dict)
+
+
+class BotConfigPayload(BaseModel):
+    model_config = ConfigDict(extra="allow")
+    symbol: str = "EURUSD"
+    symbol_suffix: str = "c"
+    timeframe: str = "M5"
+    risk_per_trade_pct: float = 0.5
+    max_daily_loss_pct: float = 2.0
+    max_drawdown_pct: float = 5.0
+    max_open_positions: int = 3
+    max_spread_points: int = 300
+    real_cent_max_lot: float = 0.01
+    ml_confidence_threshold: float = 0.62
+    allow_live_trading: bool = False
+    allow_real_cent_trading: bool = False
+
+
+class ControlAction(BaseModel):
+    model_config = ConfigDict(extra="allow")
+    action: str
+
+
+class ClosePositionRequest(BaseModel):
+    model_config = ConfigDict(extra="allow")
+    ticket: int
+
+
+class TelemetryMessage(BaseModel):
+    model_config = ConfigDict(extra="allow")
+    topic: str
+    payload: dict[str, Any]
+    timestamp: datetime = Field(default_factory=datetime.utcnow)
+
+
+class HealthResponse(BaseModel):
+    model_config = ConfigDict(extra="allow")
+    ok: bool = True
+    running: bool = False
+    kill_switch: bool = False
+    dry_run: bool = True
+
+
+class TradeResponse(BaseModel):
+    model_config = ConfigDict(extra="allow")
+    ok: bool
+    retcode: int | None = None
+    ticket: int | None = None
+    volume: float = 0.0
+    price: float = 0.0
+    message: str = ""
+    dry_run: bool = False

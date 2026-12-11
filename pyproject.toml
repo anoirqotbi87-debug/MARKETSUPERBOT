@@ -1,0 +1,36 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "marketsuperbot"
+version = "1.0.0"
+description = "MT5 Exness real-time trading bot: FastAPI/WebSocket, ML, risk, agents"
+requires-python = ">=3.11"
+dependencies = [
+    "MetaTrader5>=5.0.45; sys_platform == 'win32'",
+    "pydantic>=2.7",
+    "pydantic-settings>=2.3",
+    "fastapi>=0.111",
+    "uvicorn>=0.30",
+    "pandas>=2.2",
+    "numpy>=1.26",
+    "httpx>=0.27",
+    "orjson>=3.9",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8.0", "pytest-asyncio>=0.23"]
+ml = ["scikit-learn>=1.4", "lightgbm>=4.3"]
+
+[tool.setuptools.packages.find]
+include = ["src*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+pythonpath = ["."]
+
+[tool.ruff]
+line-length = 120
+target-version = "py311"
