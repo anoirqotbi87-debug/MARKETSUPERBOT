@@ -36,7 +36,7 @@ Voir `docs/ARCHITECTURE.md` et `docs/EXNESS_MT5_SETUP.md`.
 3. Verifier `order_calc_margin` reel (bridge le calcule via order_check/margin ; FakeBroker approxime).
 4. Recreer `.env` depuis `.env.example` si login programmatique voulu (absent le 2026-12-12, voir journal).
 5. Alerting externe optionnel, backtest dedie (hors scope chantier).
-6. Committer les modifications non commitees (dashboard live, `START_SUPERBOT.bat`, scripts de test/entrainement) — en attente de demande explicite.
+6. Committer les modifications non commitees (dashboard live, `START_SUPERBOT.bat`, scripts de test/entrainement) — **resolu le 2026-12-13** : corrections committees (voir Historique).
 
 ## Journal de suivi logs / bugs (demande utilisateur 2026-12-12 : tracer ameliorations et bugs durablement)
 | ID | Symptome (log) | Cause racine | Correction | Statut |
@@ -89,6 +89,7 @@ Voir `docs/ARCHITECTURE.md` et `docs/EXNESS_MT5_SETUP.md`.
 - 2026-12-12 Continuation : BUG-001 corrige (retry MT5 + fallback), entrainement ML reels sur rates MT5 demo -> `runtime/model.pkl` (~50%), dashboard reel branche (RealTelemetryProvider), puis BUG-002/003/004 corriges (ecran noir, `mt5_connected`, course initialize/bougies), rebuild frontend, verification live demo 473181701 (bougies reelles 200/symbole, aucun ordre emis), tests 11/11, journal logs/bugs cree ci-dessus.
 - 2026-12-13 Mission Unique : Amelioration globale complete (Exness Cent/Risque, SL/TP interactif+rollback, Graphiques/Raccourcis/Parametres, Agents/Doc), tests 11/11, build frontend OK, documentation mise a jour.
 - 2026-12-13 Continuation dashboard : BUG-005 (date-fns `UTC` non echappe), AUDIT-001 (Free Margin cent_scale, equity_curve provider, favicon, logs fichier), BUG-006 (collapse hauteur graphique), BUG-007 (visible range bougies marche ferme) corriges ; rebuild frontend verifie par sonde pixels CDP (EURUSD peint au chargement initial), aucun ordre emis.
+- 2026-12-13 Continuation commit : corrections non commitees (BUG-006/007 : visible range bougies + equity alignee sur les bougies dans `ChartPanel.tsx` ; alias kill-switch `active` dans `src/api/routes.py`) committees avec `.gitignore` (`.kilo/` ignore pour les plans locaux) ; pytest **16/16 passed** (~40 s), `ruff check src tests scripts` clean, `npm run build` OK (405 kB JS / 17 kB CSS) ; scan secrets vide ; verrou reels inchanges (`ALLOW_LIVE_TRADING=false`, `ALLOW_REAL_CENT_TRADING=false`). Cycle Demo reel complet (open/modify/close) non execute : marche fermee dimanche (rejet EURUSD `10018 Market closed`, BTCUSD bloquee par `max_spread`) — a rejouer en semaine.
 
 ## Audit Agent 3 — 2026-12-13 (corrections production)
 - **SECURITE CRITIQUE (SEC-001)** : mot de passe MT5 reel trouve en clair dans le working tree local de `.env.example` (modification non commitee ; historique GitHub verifie propre, version committee a valeurs vides). Fichier purge (identifiants vides, defauts surs `DRY_RUN=true`/`ALLOW_LIVE=false`), `mt5_password` passe en `SecretStr` (`mt5_password_plain` pour le bridge uniquement). `START_SUPERBOT.bat` ne force plus `ALLOW_LIVE_TRADING=true`. Recommandation : rotation du mot de passe MT5 par precaution.
