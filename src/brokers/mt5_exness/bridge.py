@@ -1,9 +1,10 @@
 import asyncio
 import logging
+import time
 from typing import Any
 
-from src.brokers.mt5_exness.normalize import filling_mode, normalize_price, normalize_volume, sl_tp_prices
-from src.core.cent import CentConverter
+from src.brokers.mt5_exness.normalize import filling_mode, normalize_price, normalize_volume, sl_tp_prices, validate_levels
+from src.core.cent import CentConverter, is_cent_currency
 from src.core.models import AccountState, OrderRequest, OrderResult, Position, Side, SymbolSpec, Tick, TradeMode
 
 log = logging.getLogger(__name__)
@@ -18,6 +19,7 @@ class ExnessMT5Bridge:
         self._specs: dict[str, SymbolSpec] = {}
         self._resolved: dict[str, str] = {}
         self.converter = CentConverter()
+        self.last_ping_ms: int = 0
 
     def _load_sync(self):
         import MetaTrader5 as mt5
@@ -26,52 +28,64 @@ class ExnessMT5Bridge:
 
     def resolve_symbol_sync(self, base: str) -> str:
         mt5 = self.mt5 or self._load_sync()
-        base = base.upper().replace(self.s.exness_symbol_suffix.upper(), "") if self.s.exness_symbol_suffix else base.upper()
-        candidates = []
+        base_upper = base.upper()
         suffix = self.s.exness_symbol_suffix
+        if suffix and base_upper.endswith(suffix.upper()) and len(base_upper) > len(suffix):
+            base_upper = base_upper[:-len(suffix)]
+        candidates: list[str] = []
         if suffix:
-            candidates += [f"{base}{suffix}", f"{base}{suffix.upper()}"]
-        candidates += [base, f"{base}m", f"{base}."]
-        seen = []
+            candidates += [f"{base_upper}{suffix}", f"{base_upper}{suffix.upper()}"]
+        candidates += [base_upper, f"{base_upper}m", f"{base_upper}."]
+        seen: list[str] = []
         for c in candidates:
             if c not in seen:
                 seen.append(c)
-        prefixed = [c for c in seen if "_" not in c]
-        for cand in prefixed:
+        for cand in seen:
             info = mt5.symbol_info(cand)
             if info is not None:
                 mt5.symbol_select(cand, True)
-                self._resolved[base] = cand
+                self._resolved[base_upper] = cand
                 return cand
         symbols = mt5.symbols_get()
         if symbols:
             for sym in symbols:
                 name = sym.name.upper()
-                if name.startswith(base) and len(name) - len(base) <= 3:
+                if name.startswith(base_upper) and len(name) - len(base_upper) <= 3:
                     mt5.symbol_select(sym.name, True)
-                    self._resolved[base] = sym.name
+                    self._resolved[base_upper] = sym.name
                     return sym.name
         raise RuntimeError(f"Symbol unavailable for base {base}: tried {seen}, last_error={mt5.last_error()}")
 
     async def resolve_symbol(self, base: str) -> str:
-        if base.upper() in self._resolved:
-            return self._resolved[base.upper()]
+        key = base.upper()
+        suffix = self.s.exness_symbol_suffix or ""
+        if suffix and key.endswith(suffix.upper()) and len(key) > len(suffix):
+            key = key[:-len(suffix)]
+        if key in self._resolved:
+            return self._resolved[key]
         return await asyncio.to_thread(self.resolve_symbol_sync, base)
 
     def _connect_sync(self) -> bool:
         mt5 = self._load_sync()
         kwargs: dict[str, Any] = {"path": self.s.mt5_path, "timeout": self.s.mt5_timeout_ms}
         if self.s.mt5_login:
-            kwargs.update({"login": self.s.mt5_login, "password": self.s.mt5_password or "", "server": self.s.mt5_server or ""})
-        ok = mt5.initialize(**kwargs)
-        if not ok:
-            raise RuntimeError(f"MT5 initialize failed: {mt5.last_error()}")
-        if self.s.mt5_login:
-            ai = mt5.account_info()
-            if ai is None or ai.login != self.s.mt5_login:
-                raise RuntimeError(f"MT5 account identity mismatch expected={self.s.mt5_login} got={ai.login if ai else None}")
-        log.info("MT5 connected path=%s login=%s", self.s.mt5_path, self.s.mt5_login)
-        return True
+            kwargs.update({"login": self.s.mt5_login, "password": self.s.mt5_password_plain, "server": self.s.mt5_server or ""})
+        max_retries = 3
+        last_error = None
+        for attempt in range(max_retries):
+            ok = mt5.initialize(**kwargs)
+            if ok:
+                if self.s.mt5_login:
+                    ai = mt5.account_info()
+                    if ai is None or ai.login != self.s.mt5_login:
+                        raise RuntimeError(f"MT5 account identity mismatch expected={self.s.mt5_login} got={ai.login if ai else None}")
+                log.info("MT5 connected path=%s login=%s", self.s.mt5_path, self.s.mt5_login)
+                return True
+            last_error = mt5.last_error()
+            log.warning("MT5 initialize attempt %d/%d failed: %s", attempt + 1, max_retries, last_error)
+            if attempt < max_retries - 1:
+                time.sleep(2 * (attempt + 1))
+        raise RuntimeError(f"MT5 initialize failed after {max_retries} attempts: {last_error}. Verifiez que le terminal MT5 est lance et connecte.")
 
     async def connect(self) -> bool:
         return await asyncio.to_thread(self._connect_sync)
@@ -80,14 +94,32 @@ class ExnessMT5Bridge:
         if self.mt5:
             await asyncio.to_thread(self.mt5.shutdown)
 
+    def _ping_sync(self) -> int:
+        mt5 = self.mt5 or self._load_sync()
+        start = time.perf_counter()
+        info = mt5.terminal_info()
+        elapsed = int((time.perf_counter() - start) * 1000)
+        if info is not None and getattr(info, "ping_last", None):
+            elapsed = int(info.ping_last) // 1000 if int(info.ping_last) > 10000 else int(info.ping_last)
+        self.last_ping_ms = elapsed
+        return elapsed
+
+    async def ping(self) -> int:
+        try:
+            return await asyncio.to_thread(self._ping_sync)
+        except Exception:
+            return self.last_ping_ms
+
     def _account_sync(self) -> AccountState:
         mt5 = self.mt5 or self._load_sync()
         ai = mt5.account_info()
         if ai is None:
             raise RuntimeError(f"account_info failed {mt5.last_error()}")
         mode = TradeMode.DEMO if ai.trade_mode == mt5.ACCOUNT_TRADE_MODE_DEMO else TradeMode.REAL if ai.trade_mode == mt5.ACCOUNT_TRADE_MODE_REAL else TradeMode.UNKNOWN
-        self.converter = CentConverter(ai.currency, cent_mode=False, suffix=self.s.exness_symbol_suffix if mode == TradeMode.REAL else "")
-        acct = AccountState(login=ai.login, server=ai.server, currency=ai.currency, trade_mode=mode, balance=float(ai.balance), equity=float(ai.equity), margin=float(ai.margin), margin_free=float(ai.margin_free), profit=float(ai.profit), is_cent=self.converter.cent_mode, connected=True)
+        server_is_cent = "cent" in (ai.server or "").lower()
+        is_cent = is_cent_currency(ai.currency) or (server_is_cent and mode == TradeMode.REAL and is_cent_currency(ai.currency))
+        self.converter = CentConverter(ai.currency, cent_mode=is_cent)
+        acct = AccountState(login=ai.login, server=ai.server, currency=ai.currency, trade_mode=mode, balance=float(ai.balance), equity=float(ai.equity), margin=float(ai.margin), margin_free=float(ai.margin_free), profit=float(ai.profit), is_cent=is_cent, connected=True)
         return acct
 
     async def account(self) -> AccountState:
@@ -111,8 +143,6 @@ class ExnessMT5Bridge:
 
     async def spec(self, base_symbol: str) -> SymbolSpec:
         resolved = await self.resolve_symbol(base_symbol)
-        if resolved in self._specs:
-            return await asyncio.to_thread(self._spec_sync, resolved)
         return await asyncio.to_thread(self._spec_sync, resolved)
 
     def _tick_sync(self, symbol: str) -> Tick:
@@ -120,10 +150,14 @@ class ExnessMT5Bridge:
         tick = mt5.symbol_info_tick(symbol)
         if tick is None:
             raise RuntimeError(f"tick failed {symbol} {mt5.last_error()}")
-        return Tick(symbol=symbol, bid=float(tick.bid), ask=float(tick.ask), time=int(tick.time))
+        spec = self._specs.get(symbol)
+        point = spec.point if spec and spec.point else 0.00001
+        return Tick(symbol=symbol, bid=float(tick.bid), ask=float(tick.ask), time=int(tick.time), point=point)
 
     async def tick(self, base_symbol: str) -> Tick:
         resolved = await self.resolve_symbol(base_symbol)
+        if resolved not in self._specs:
+            await self.spec(base_symbol)
         return await asyncio.to_thread(self._tick_sync, resolved)
 
     def _rates_sync(self, symbol: str, tf: str, count: int):
@@ -151,9 +185,7 @@ class ExnessMT5Bridge:
             out = []
             if raw:
                 for p in raw:
-                    if p.magic != self.s.magic_number and self.s.magic_number:
-                        pass
-                    out.append(Position(ticket=int(p.ticket), symbol=p.symbol, side="BUY" if p.type == mt5.POSITION_TYPE_BUY else "SELL", volume=float(p.volume), price_open=float(p.price_open), sl=float(p.sl), tp=float(p.tp), profit=float(p.profit), magic=int(p.magic), comment=p.comment or ""))
+                    out.append(Position(ticket=int(p.ticket), symbol=p.symbol, side="BUY" if p.type == mt5.POSITION_TYPE_BUY else "SELL", volume=float(p.volume), price_open=float(p.price_open), sl=float(p.sl), tp=float(p.tp), profit=float(p.profit), magic=int(p.magic), comment=p.comment or "", time=int(getattr(p, "time", 0) or 0)))
             return out
         return await asyncio.to_thread(_pos)
 
@@ -193,12 +225,26 @@ class ExnessMT5Bridge:
         return await asyncio.to_thread(_send)
 
     async def modify_position(self, ticket: int, sl: float, tp: float, symbol: str) -> OrderResult:
+        resolved = await self.resolve_symbol(symbol)
+        spec = await self.spec(symbol)
         if self.dry_run:
             return OrderResult(ok=True, retcode=10009, ticket=ticket, message="DRY_RUN modify", dry_run=True)
-        resolved = await self.resolve_symbol(symbol)
         def _mod():
             mt5 = self.mt5 or self._load_sync()
-            request = {"action": mt5.TRADE_ACTION_SLTP, "position": int(ticket), "symbol": resolved, "sl": float(sl), "tp": float(tp), "magic": int(self.s.magic_number)}
+            found = mt5.positions_get(ticket=int(ticket))
+            if not found:
+                return OrderResult(ok=False, retcode=1, ticket=int(ticket), message="position_not_found")
+            pos = found[0]
+            side = "BUY" if pos.type == mt5.POSITION_TYPE_BUY else "SELL"
+            errors = validate_levels(side, float(pos.price_open), float(sl) if sl and sl > 0 else None, float(tp) if tp and tp > 0 else None, spec)
+            if errors:
+                return OrderResult(ok=False, retcode=1, ticket=int(ticket), message=";".join(errors))
+            nsl = normalize_price(float(sl), spec.digits) if sl and sl > 0 else 0.0
+            ntp = normalize_price(float(tp), spec.digits) if tp and tp > 0 else 0.0
+            request = {"action": mt5.TRADE_ACTION_SLTP, "position": int(ticket), "symbol": resolved, "sl": nsl, "tp": ntp, "magic": int(self.s.magic_number)}
+            check = mt5.order_check(request)
+            if check is not None and check.retcode != 0:
+                return OrderResult(ok=False, retcode=int(check.retcode), ticket=int(ticket), message=f"order_check:{check.comment}")
             result = mt5.order_send(request)
             if result is None:
                 raise RuntimeError(f"modify order_send None {mt5.last_error()}")
@@ -209,8 +255,8 @@ class ExnessMT5Bridge:
         if self.dry_run:
             return OrderResult(ok=True, retcode=10009, ticket=pos.ticket, volume=pos.volume, message="DRY_RUN close", dry_run=True)
         resolved = pos.symbol
-        spec = await asyncio.to_thread(self._spec_sync, resolved)
-        tick = await self.tick(pos.symbol.split("c")[0] if False else pos.symbol)
+        spec = await self.spec(pos.symbol)
+        tick = await self.tick(pos.symbol)
         def _close():
             mt5 = self.mt5 or self._load_sync()
             is_buy = pos.side.upper() == "BUY"
@@ -225,7 +271,7 @@ class ExnessMT5Bridge:
         def _hist():
             mt5 = self.mt5 or self._load_sync()
             import datetime as dt
-            now = dt.datetime.now(dt.UTC)
+            now = dt.datetime.now(dt.timezone.utc)
             start = now - dt.timedelta(days=days)
             deals = mt5.history_deals_get(start, now)
             return deals
@@ -235,7 +281,7 @@ class ExnessMT5Bridge:
         resolved = await self.resolve_symbol(req.symbol)
         await self.spec(req.symbol)
         def _calc():
-            mt5 = self.mt5 or self._load_sync()
+            self.mt5 or self._load_sync()
             request, margin, _ = self._build_request_sync(req, resolved)
             return float(margin) if margin is not None else None
         try:

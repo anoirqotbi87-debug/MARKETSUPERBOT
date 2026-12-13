@@ -1,7 +1,7 @@
 import { useTelemetryStore } from '@/store/useTelemetryStore';
 import { TrendingUp, TrendingDown, Target, Brain, Shield } from 'lucide-react';
 
-const KPI_ITEM_STYLE = 'flex flex-col min-w-[140px] px-3 py-2.5 rounded-lg bg-card border border-line';
+const KPI_ITEM_STYLE = 'flex flex-col min-w-0 px-3 py-2.5 rounded-lg bg-card border border-line';
 
 export function KPIBar() {
   const account = useTelemetryStore((s) => s.account);
@@ -46,7 +46,7 @@ export function KPIBar() {
     {
       label: 'Free Margin',
       raw: `${account.margin_free_raw.toLocaleString()} ${account.currency}`,
-      standard: `$${(account.margin_free_raw / 100).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`,
+      standard: `$${(account.margin_free_raw / account.cent_scale).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`,
       icon: Shield,
       color: 'text-txt',
     },
@@ -66,22 +66,22 @@ export function KPIBar() {
     },
     {
       label: 'ML Confidence',
-      raw: health.active_agents.includes('RiskGuard') ? 'Active' : 'Standby',
-      standard: 'Threshold: 62%',
+      raw: `${Math.round((config?.ml_confidence_threshold ?? 0.62) * 100)}% seuil`,
+      standard: health.active_agents.includes('RiskGuard') ? 'RiskGuard actif' : 'RiskGuard inactif',
       icon: Brain,
       color: 'text-acc',
     },
   ];
 
   return (
-    <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-8 gap-2 p-4 border-b border-line bg-card/50">
+    <div className="shrink-0 grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-2 p-4 border-b border-line bg-card/50">
       {kpis.map((kpi, i) => (
         <div key={i} className={KPI_ITEM_STYLE}>
           <div className="flex items-center gap-1.5 text-xs text-mut mb-1">
             <kpi.icon className={`w-3 h-3 ${kpi.color}`} />
             <span className="font-medium">{kpi.label}</span>
           </div>
-          <div className={`font-mono text-lg font-semibold ${kpi.color}`}>{kpi.raw}</div>
+          <div className={`font-mono text-base lg:text-lg font-semibold truncate ${kpi.color}`}>{kpi.raw}</div>
           <div className="font-mono text-xs text-mut">{kpi.standard}</div>
         </div>
       ))}

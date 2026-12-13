@@ -9,7 +9,10 @@ export function useTelemetryWebSocket() {
   const reconnectAttempts = useRef(0);
   const maxReconnectAttempts = 10;
 
-  const { setWsConnected, setWsConnecting, setWsError, handleMessage } = useTelemetryStore();
+  const setWsConnected = useTelemetryStore((s) => s.setWsConnected);
+  const setWsConnecting = useTelemetryStore((s) => s.setWsConnecting);
+  const setWsError = useTelemetryStore((s) => s.setWsError);
+  const handleMessage = useTelemetryStore((s) => s.handleMessage);
 
   const connect = useCallback(() => {
     if (wsRef.current?.readyState === WebSocket.OPEN) return;

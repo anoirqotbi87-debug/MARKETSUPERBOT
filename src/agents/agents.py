@@ -47,12 +47,23 @@ class RiskGuardAgent:
             try:
                 snap = self.state.snapshot()
                 acct = snap.get("account", {})
-                eq = acct.get("equity", 0)
-                if self.risk.day_start_equity and acct.get("equity"):
-                    loss_pct = (self.risk.day_start_equity - eq) / self.risk.day_start_equity * 100 if self.risk.day_start_equity else 0
-                    if loss_pct >= 2.0:
-                        self.risk.activate_kill()
-                        await self.bus.publish("risk.kill", {"loss_pct": loss_pct})
+                eq = float(acct.get("equity", 0) or 0)
+                day_start = self.risk.day_start_equity or snap.get("day_start_equity")
+                peak = self.risk.peak_equity or snap.get("peak_equity")
+                triggered = None
+                if day_start and eq:
+                    loss_pct = (float(day_start) - eq) / float(day_start) * 100
+                    if loss_pct >= float(self.risk.s.max_daily_loss_pct):
+                        triggered = ("max_daily_loss", loss_pct)
+                if triggered is None and peak and eq:
+                    dd_pct = (float(peak) - eq) / float(peak) * 100
+                    if dd_pct >= float(self.risk.s.max_drawdown_pct):
+                        triggered = ("max_drawdown", dd_pct)
+                if triggered and not self.risk.kill_switch:
+                    self.risk.activate_kill()
+                    self.state.update(kill_switch=True, running=False, paused=True)
+                    await self.bus.publish("risk.kill", {"reason": triggered[0], "pct": triggered[1]})
+                    log.warning("RiskGuard kill-switch: %s %.2f%%", triggered[0], triggered[1])
             except Exception as e:
                 log.exception("riskguard %s", e)
             await asyncio.sleep(self.interval)

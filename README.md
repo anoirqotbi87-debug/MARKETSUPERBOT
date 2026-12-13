@@ -11,7 +11,7 @@ python -m uvicorn src.api.app:app --host 127.0.0.1 --port 8000
 ```
 Dashboard : http://127.0.0.1:8000/ — Securite par defaut : `DRY_RUN=true`, live et Real Cent desactives.
 
-Pour le reel : terminal MT5 ouvert et connecte a un compte Demo d'abord — voir `docs/EXNESS_MT5_SETUP.md`. Etat et architecture : `docs/AGENT_STATE.md`, `docs/ARCHITECTURE.md`.
+Pour le reel : terminal MT5 ouvert et connecte a un compte Demo d'abord — voir `docs/EXNESS_MT5_SETUP.md` et `docs/RUNBOOK_PROD.md`. Etat et architecture : `docs/AGENT_STATE.md`, `docs/ARCHITECTURE.md`.
 
 ## Tests
 ```powershell

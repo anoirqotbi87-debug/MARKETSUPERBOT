@@ -3,9 +3,8 @@ import random
 import time
 from abc import ABC, abstractmethod
 from collections import deque
-from datetime import datetime, timedelta
-from typing import Any
-from dataclasses import dataclass, field
+from datetime import datetime, timedelta, timezone
+from dataclasses import dataclass
 
 from src.api.schemas import (
     AccountSnapshot,
@@ -21,6 +20,9 @@ from src.api.schemas import (
     PositionSide,
     SignalType,
     LogLevel,
+    ModifyLevelsRequest,
+    ModifyLevelsResponse,
+    ImpactEstimate,
 )
 
 
@@ -95,6 +97,10 @@ class TelemetryProvider(ABC):
         pass
 
     @abstractmethod
+    async def modify_position_levels(self, request: ModifyLevelsRequest) -> ModifyLevelsResponse:
+        pass
+
+    @abstractmethod
     def subscribe(self, callback) -> None:
         pass
 
@@ -162,7 +168,7 @@ class MockExnessCentStream(TelemetryProvider):
                 t = base_time - (500 - i) * 60
                 change = random.uniform(-0.001, 0.001)
                 price *= (1 + change)
-                spread = spec["spread"] * spec["point"]
+                spec["spread"] * spec["point"]
                 self._candles[symbol].append(CandlePoint(
                     time=t,
                     open=price * (1 + random.uniform(-0.0005, 0.0005)),
@@ -192,7 +198,7 @@ class MockExnessCentStream(TelemetryProvider):
                 profit_raw=70.00,
                 profit_standard=0.70,
                 ml_confidence=0.78,
-                open_time=datetime.utcnow() - timedelta(hours=2),
+                open_time=datetime.now(timezone.utc) - timedelta(hours=2),
                 magic_number=20261211,
             ),
             PositionItem(
@@ -207,7 +213,7 @@ class MockExnessCentStream(TelemetryProvider):
                 profit_raw=54.00,
                 profit_standard=0.54,
                 ml_confidence=0.82,
-                open_time=datetime.utcnow() - timedelta(hours=1),
+                open_time=datetime.now(timezone.utc) - timedelta(hours=1),
                 magic_number=20261211,
             ),
         ]
@@ -223,7 +229,7 @@ class MockExnessCentStream(TelemetryProvider):
 
     def _add_log(self, level: LogLevel, source: str, message: str, metadata: dict | None = None) -> None:
         entry = LogEntry(
-            timestamp=datetime.utcnow(),
+            timestamp=datetime.now(timezone.utc),
             level=level,
             source=source,
             message=message,
@@ -297,7 +303,7 @@ class MockExnessCentStream(TelemetryProvider):
                 if last:
                     change = random.uniform(-0.001, 0.001)
                     new_close = last.close * (1 + change)
-                    spread = spec["spread"] * spec["point"]
+                    spec["spread"] * spec["point"]
                     candle = CandlePoint(
                         time=int(time.time()),
                         open=last.close,
@@ -321,7 +327,7 @@ class MockExnessCentStream(TelemetryProvider):
                     spec = self.SYMBOL_SPECS.get(pos.symbol, {"base": pos.current_price, "spread": 10, "digits": 5, "point": 0.00001})
                     change = random.uniform(-0.0005, 0.0005)
                     pos.current_price *= (1 + change)
-                    spread = spec["spread"] * spec["point"]
+                    spec["spread"] * spec["point"]
                     if pos.side == PositionSide.BUY:
                         pos.profit_raw = (pos.current_price - pos.open_price) * pos.volume_lots * 100000 / pos.current_price
                     else:
@@ -341,7 +347,6 @@ class MockExnessCentStream(TelemetryProvider):
                 await asyncio.sleep(1)
 
     async def _log_loop(self) -> None:
-        agents = ["HealthWatchdog", "RiskGuard", "LogRetention", "DocSync"]
         messages = [
             ("HealthWatchdog", "MT5 heartbeat OK", LogLevel.INFO),
             ("RiskGuard", "Daily loss check passed", LogLevel.INFO),
@@ -415,7 +420,7 @@ class MockExnessCentStream(TelemetryProvider):
                 self._account.balance_raw += pnl
                 self._account.balance_standard = self._account.balance_raw / 100.0
                 self._positions.pop(i)
-                self._add_log(LogLevel.TRADE, "Control", f"Position closed", {"ticket": ticket, "pnl_raw": pnl})
+                self._add_log(LogLevel.TRADE, "Control", "Position closed", {"ticket": ticket, "pnl_raw": pnl})
                 self._notify({"topic": "positions", "payload": [p.model_dump(mode="json") for p in self._positions]})
                 self._notify({"topic": "account", "payload": self._account.model_dump(mode="json")})
                 return True
@@ -425,6 +430,139 @@ class MockExnessCentStream(TelemetryProvider):
         for pos in list(self._positions):
             await self.close_position(pos.ticket)
         return True
+
+    async def modify_position_levels(self, request: ModifyLevelsRequest) -> ModifyLevelsResponse:
+        for pos in self._positions:
+            if pos.ticket == request.ticket:
+                old_sl = pos.sl
+                old_tp = pos.tp
+                new_sl = request.sl if request.sl is not None else pos.sl
+                new_tp = request.tp if request.tp is not None else pos.tp
+                self._notify({"topic": "position_levels_pending", "payload": {"request_id": request.request_id, "ticket": request.ticket, "symbol": pos.symbol, "sl": new_sl, "tp": new_tp}})
+                
+                spec = self.SYMBOL_SPECS.get(pos.symbol, {"base": pos.current_price, "spread": 10, "digits": 5, "point": 0.00001})
+                digits = spec["digits"]
+                point = spec["point"]
+                spread_pts = spec["spread"]
+                
+                # Validate SL/TP for BUY: sl < bid, tp > ask
+                # For SELL: sl > ask, tp < bid
+                tick = pos.current_price
+                bid = tick - (spread_pts * point / 2)
+                ask = tick + (spread_pts * point / 2)
+                
+                min_dist = max(0 * point, spread_pts * point)  # stops_level = 0 for mock
+                
+                if pos.side == PositionSide.BUY:
+                    if new_sl > 0 and not (new_sl < bid - min_dist):
+                        return ModifyLevelsResponse(
+                            ok=False,
+                            retcode=10016,
+                            ticket=request.ticket,
+                            sl=old_sl,
+                            tp=old_tp,
+                            rollback_to={"sl": old_sl, "tp": old_tp},
+                            error_code="STOPS_LEVEL_VIOLATION",
+                            message=f"SL {new_sl} must be below bid - stops_level",
+                        )
+                    if new_tp > 0 and not (new_tp > ask + min_dist):
+                        return ModifyLevelsResponse(
+                            ok=False,
+                            retcode=10016,
+                            ticket=request.ticket,
+                            sl=old_sl,
+                            tp=old_tp,
+                            rollback_to={"sl": old_sl, "tp": old_tp},
+                            error_code="STOPS_LEVEL_VIOLATION",
+                            message=f"TP {new_tp} must be above ask + stops_level",
+                        )
+                else:  # SELL
+                    if new_sl > 0 and not (new_sl > ask + min_dist):
+                        return ModifyLevelsResponse(
+                            ok=False,
+                            retcode=10016,
+                            ticket=request.ticket,
+                            sl=old_sl,
+                            tp=old_tp,
+                            rollback_to={"sl": old_sl, "tp": old_tp},
+                            error_code="STOPS_LEVEL_VIOLATION",
+                            message=f"SL {new_sl} must be above ask + stops_level",
+                        )
+                    if new_tp > 0 and not (new_tp < bid - min_dist):
+                        return ModifyLevelsResponse(
+                            ok=False,
+                            retcode=10016,
+                            ticket=request.ticket,
+                            sl=old_sl,
+                            tp=old_tp,
+                            rollback_to={"sl": old_sl, "tp": old_tp},
+                            error_code="STOPS_LEVEL_VIOLATION",
+                            message=f"TP {new_tp} must be below bid - stops_level",
+                        )
+                
+                # Round to digits
+                if new_sl > 0:
+                    new_sl = round(new_sl, digits)
+                if new_tp > 0:
+                    new_tp = round(new_tp, digits)
+                
+                # Calculate impact estimate
+                volume = pos.volume_lots
+                contract_size = 100000.0
+                
+                if pos.side == PositionSide.BUY:
+                    estimated_loss_raw = (pos.open_price - new_sl) * volume * contract_size / pos.open_price if new_sl > 0 else 0
+                    estimated_profit_raw = (new_tp - pos.open_price) * volume * contract_size / pos.open_price if new_tp > 0 else 0
+                else:
+                    estimated_loss_raw = (new_sl - pos.open_price) * volume * contract_size / pos.open_price if new_sl > 0 else 0
+                    estimated_profit_raw = (pos.open_price - new_tp) * volume * contract_size / pos.open_price if new_tp > 0 else 0
+                
+                impact = ImpactEstimate(
+                    estimated_loss_raw=round(estimated_loss_raw, 2),
+                    estimated_loss_standard=round(estimated_loss_raw / 100.0, 2),
+                    estimated_profit_raw=round(estimated_profit_raw, 2),
+                    estimated_profit_standard=round(estimated_profit_raw / 100.0, 2),
+                )
+                
+                # Update position
+                pos.sl = new_sl
+                pos.tp = new_tp
+                
+                # Notify
+                self._notify({
+                    "topic": "position_levels_updated",
+                    "payload": {
+                        "request_id": request.request_id,
+                        "ticket": request.ticket,
+                        "symbol": pos.symbol,
+                        "sl": new_sl,
+                        "tp": new_tp,
+                        "impact": impact.model_dump(mode="json"),
+                    }
+                })
+                
+                self._notify({"topic": "positions", "payload": [p.model_dump(mode="json") for p in self._positions]})
+                
+                return ModifyLevelsResponse(
+                    ok=True,
+                    retcode=10009,
+                    ticket=request.ticket,
+                    sl=new_sl,
+                    tp=new_tp,
+                    impact=impact,
+                    message="SL/TP updated",
+                )
+        
+        return ModifyLevelsResponse(
+            ok=False,
+            retcode=10016,
+            ticket=request.ticket,
+            sl=0,
+            tp=0,
+            rollback_to={},
+            error_code="POSITION_NOT_FOUND",
+            message="Position not found",
+        )
 
     def subscribe(self, callback) -> None:
         if callback not in self._callbacks:

@@ -1,7 +1,8 @@
 import asyncio
 import json
 import logging
-from datetime import datetime
+from collections import deque
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -15,7 +16,6 @@ except ImportError:
 
     orjson = _JsonFallback()
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect, HTTPException, Request
-from fastapi.responses import JSONResponse
 
 from src.api.schemas import (
     AccountSnapshot,
@@ -25,13 +25,14 @@ from src.api.schemas import (
     SignalMarker,
     LogEntry,
     BotConfigPayload,
-    TelemetryMessage,
     HealthResponse,
-    TradeResponse,
-    ControlAction,
-    ClosePositionRequest,
     BotState,
     ExecutionMode,
+    LogLevel,
+    SignalType,
+    ModifyLevelsRequest,
+    ModifyLevelsResponse,
+    ImpactEstimate,
 )
 from src.api.provider import TelemetryProvider, MockExnessCentStream
 
@@ -61,12 +62,17 @@ async def _broadcast(event: dict) -> None:
 
 
 def _on_telemetry_event(event: dict) -> None:
-    asyncio.create_task(_broadcast(event))
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        return
+    loop.create_task(_broadcast(event))
 
 
 _provider.subscribe(_on_telemetry_event)
 
 
+@router.get("/api/health", response_model=HealthResponse)
 @router.get("/health", response_model=HealthResponse)
 async def health() -> HealthResponse:
     return HealthResponse(
@@ -75,6 +81,25 @@ async def health() -> HealthResponse:
         kill_switch=_provider.get_system_health().bot_state == BotState.KILL_SWITCH_ACTIVE,
         dry_run=_provider.get_system_health().execution_mode != ExecutionMode.LIVE_MT5,
     )
+
+
+@router.get("/state")
+async def get_state_legacy() -> dict[str, Any]:
+    account = _provider.get_account_snapshot()
+    health = _provider.get_system_health()
+    positions = _provider.get_positions()
+    dual = {
+        "balance": {"standard": account.balance_standard, "raw": account.balance_raw, "label": f"{account.balance_standard:.2f} {account.currency}"},
+        "equity": {"standard": account.equity_standard, "raw": account.equity_raw, "label": f"{account.equity_standard:.2f} {account.currency}"},
+        "margin_free": {"standard": account.margin_free_raw / account.cent_scale, "raw": account.margin_free_raw, "label": f"{(account.margin_free_raw / account.cent_scale):.2f} {account.currency}"},
+        "profit": {"standard": account.floating_pnl_standard, "raw": account.floating_pnl_raw, "label": f"{account.floating_pnl_standard:.2f} {account.currency}"},
+    }
+    return {
+        "account": account.model_dump(mode="json"),
+        "dual": dual,
+        "health": health.model_dump(mode="json"),
+        "positions": [p.model_dump(mode="json") for p in positions],
+    }
 
 
 @router.get("/api/state")
@@ -146,6 +171,13 @@ async def close_all_positions() -> dict[str, Any]:
     return {"ok": ok}
 
 
+@router.post("/api/positions/{ticket}/levels")
+async def modify_position_levels(ticket: int, request: ModifyLevelsRequest) -> ModifyLevelsResponse:
+    if request.ticket != ticket:
+        raise HTTPException(status_code=400, detail="Ticket mismatch")
+    return await _provider.modify_position_levels(request)
+
+
 @router.websocket("/ws/telemetry")
 async def ws_telemetry(ws: WebSocket) -> None:
     await ws.accept()
@@ -159,8 +191,37 @@ async def ws_telemetry(ws: WebSocket) -> None:
                 "positions": [p.model_dump(mode="json") for p in _provider.get_positions()],
                 "config": _provider.get_config().model_dump(mode="json"),
             },
-            "timestamp": datetime.utcnow().isoformat(),
+            "timestamp": datetime.now(timezone.utc).isoformat(),
         }).decode())
+        for sym in ["EURUSDc", "XAUUSDc", "BTCUSDc"]:
+            try:
+                await ws.send_text(orjson.dumps({
+                    "topic": "candles",
+                    "payload": {"symbol": sym, "candles": [c.model_dump(mode="json") for c in _provider.get_candles(sym, "M1", 200)]},
+                    "timestamp": datetime.now(timezone.utc).isoformat(),
+                }).decode())
+                await ws.send_text(orjson.dumps({
+                    "topic": "signals",
+                    "payload": {"symbol": sym, "signals": [s.model_dump(mode="json") for s in _provider.get_signals(sym, 50)]},
+                    "timestamp": datetime.now(timezone.utc).isoformat(),
+                }).decode())
+            except Exception as e:
+                log.warning(f"WS bulk {sym}: {e}")
+        try:
+            for entry in reversed(_provider.get_logs(100)):
+                await ws.send_text(orjson.dumps({
+                    "topic": "log",
+                    "payload": entry.model_dump(mode="json"),
+                    "timestamp": datetime.now(timezone.utc).isoformat(),
+                }).decode())
+            if hasattr(_provider, "_equity_curve"):
+                await ws.send_text(orjson.dumps({
+                    "topic": "equity_curve",
+                    "payload": list(_provider._equity_curve),
+                    "timestamp": datetime.now(timezone.utc).isoformat(),
+                }).decode())
+        except Exception as e:
+            log.warning(f"WS bulk logs: {e}")
         while True:
             await ws.receive_text()
     except WebSocketDisconnect:
@@ -171,15 +232,606 @@ async def ws_telemetry(ws: WebSocket) -> None:
         _ws_clients.discard(ws)
 
 
-async def startup_provider() -> None:
-    global _provider_started
+class RealTelemetryProvider(TelemetryProvider):
+    def __init__(self, orchestrator, settings):
+        self._orchestrator = orchestrator
+        self._settings = settings
+        self._callbacks: list[callable] = []
+        self._running = False
+        self._tasks: list[asyncio.Task] = []
+        self._suffix = settings.exness_symbol_suffix or "c"
+        self._candles: dict[str, list[CandlePoint]] = {}
+        self._signals_cache: dict[str, list[SignalMarker]] = {}
+        self._logs: list[LogEntry] = []
+        self._equity_curve: deque[float] = deque(maxlen=1000)
+        self._last_signal_key: tuple | None = None
+        self._last_error_seen: str | None = None
+
+    def _symbol_with_suffix(self, symbol: str) -> str:
+        s = (symbol or "").upper().strip()
+        suffix = self._suffix.upper()
+        if suffix and s.endswith(suffix) and len(s) > len(suffix):
+            s = s[: -len(suffix)]
+        if s.endswith("USD"):
+            return f"{s}{self._suffix}"
+        return s
+
+    def _add_log(self, level: LogLevel, source: str, message: str, metadata: dict | None = None) -> None:
+        entry = LogEntry(timestamp=datetime.now(timezone.utc), level=level, source=source, message=message, metadata=metadata or {})
+        self._logs.insert(0, entry)
+        del self._logs[1000:]
+        self._notify({"topic": "log", "payload": entry.model_dump(mode="json")})
+
+    def _notify(self, event: dict) -> None:
+        for cb in self._callbacks:
+            try:
+                cb(event)
+            except Exception:
+                pass
+
+    async def start(self) -> None:
+        self._running = True
+        self._add_log(LogLevel.INFO, "System", "RealTelemetryProvider démarré (MT5 réel)")
+        self._tasks = [
+            asyncio.create_task(self._tick_loop()),
+            asyncio.create_task(self._candle_loop()),
+            asyncio.create_task(self._position_loop()),
+            asyncio.create_task(self._log_loop()),
+        ]
+        log.info("RealTelemetryProvider started")
+
+    async def stop(self) -> None:
+        self._running = False
+        for task in self._tasks:
+            task.cancel()
+        await asyncio.gather(*self._tasks, return_exceptions=True)
+        self._tasks.clear()
+        log.info("RealTelemetryProvider stopped")
+
+    async def _tick_loop(self) -> None:
+        while self._running:
+            try:
+                await asyncio.sleep(1)
+                snap = self._orchestrator.state.snapshot()
+                ticks = snap.get("ticks", {})
+                for sym, tick in ticks.items():
+                    sym_with_suffix = self._symbol_with_suffix(sym)
+                    self._notify({
+                        "topic": "tick",
+                        "payload": {
+                            "symbol": sym_with_suffix,
+                            "bid": tick.get("bid", 0),
+                            "ask": tick.get("ask", 0),
+                            "time": tick.get("time", 0),
+                            "spread_points": int(round((tick.get("ask", 0) - tick.get("bid", 0)) / (tick.get("point", 0.00001) or 0.00001))) if tick.get("point") else 0
+                        }
+                    })
+                sig = snap.get("last_signal") or {}
+                if sig.get("symbol") and sig.get("side") in ("BUY", "SELL"):
+                    key = (sig.get("symbol"), sig.get("side"), round(float(sig.get("proba", 0) or 0), 4))
+                    if key != self._last_signal_key:
+                        self._last_signal_key = key
+                        sym_s = self._symbol_with_suffix(sig["symbol"])
+                        marker = SignalMarker(
+                            time=int(datetime.now(timezone.utc).timestamp()),
+                            signal=SignalType.BUY if sig["side"] == "BUY" else SignalType.SELL,
+                            confidence=float(sig.get("confidence", sig.get("proba", 0)) or 0),
+                            regime="ML",
+                        )
+                        self._signals_cache.setdefault(sym_s, []).append(marker)
+                        self._signals_cache[sym_s] = self._signals_cache[sym_s][-100:]
+                        self._notify({"topic": "signal", "payload": {"symbol": sym_s, **marker.model_dump(mode="json")}})
+            except asyncio.CancelledError:
+                break
+            except Exception:
+                await asyncio.sleep(1)
+
+    async def _candle_loop(self) -> None:
+        bulk_sent: set[str] = set()
+        first_turn = True
+        while self._running:
+            try:
+                if not first_turn:
+                    await asyncio.sleep(15)
+                first_turn = False
+                for sym in self._settings.symbol_list:
+                    sym_with_suffix = self._symbol_with_suffix(sym)
+                    try:
+                        df = await self._orchestrator.broker.rates(sym, timeframe=self._settings.timeframe, count=200)
+                    except Exception as e:
+                        log.warning(f"rates {sym} (nouvelle tentative): {e}")
+                        await asyncio.sleep(2)
+                        try:
+                            df = await self._orchestrator.broker.rates(sym, timeframe=self._settings.timeframe, count=200)
+                        except Exception as e2:
+                            log.warning(f"rates {sym}: {e2}")
+                            continue
+                    if df is None or df.empty:
+                        continue
+                    by_time: dict[int, CandlePoint] = {}
+                    for _, row in df.iterrows():
+                        t = row["time"]
+                        ts = int(t.timestamp()) if hasattr(t, "timestamp") else int(t)
+                        by_time[ts] = CandlePoint(
+                            time=ts,
+                            open=float(row["open"]),
+                            high=float(row["high"]),
+                            low=float(row["low"]),
+                            close=float(row["close"]),
+                            volume=float(row.get("tick_volume", row.get("volume", 0)) or 0),
+                        )
+                    candles = [by_time[k] for k in sorted(by_time)]
+                    if not candles:
+                        continue
+                    previous = self._candles.get(sym_with_suffix, [])
+                    previous_last = previous[-1].time if previous else None
+                    self._candles[sym_with_suffix] = candles[-500:]
+                    if sym_with_suffix not in bulk_sent:
+                        bulk_sent.add(sym_with_suffix)
+                        self._notify({"topic": "candles", "payload": {"symbol": sym_with_suffix, "candles": [c.model_dump(mode="json") for c in candles[-200:]]}})
+                    elif candles[-1].time != previous_last:
+                        self._notify({"topic": "candle", "payload": {"symbol": sym_with_suffix, **candles[-1].model_dump(mode="json")}})
+            except asyncio.CancelledError:
+                break
+            except Exception:
+                await asyncio.sleep(5)
+
+    async def _position_loop(self) -> None:
+        while self._running:
+            try:
+                await asyncio.sleep(2)
+                self._notify({"topic": "positions", "payload": [p.model_dump(mode="json") for p in self.get_positions()]})
+                account = self.get_account_snapshot()
+                if account.equity_standard:
+                    self._equity_curve.append(float(account.equity_standard))
+                self._notify({"topic": "account", "payload": account.model_dump(mode="json")})
+            except asyncio.CancelledError:
+                break
+            except Exception:
+                await asyncio.sleep(1)
+
+    async def _log_loop(self) -> None:
+        while self._running:
+            try:
+                await asyncio.sleep(10)
+                snap = self._orchestrator.state.snapshot()
+                last_error = snap.get("last_error")
+                if last_error and str(last_error) != self._last_error_seen:
+                    self._last_error_seen = str(last_error)
+                    self._add_log(LogLevel.ERROR, "Orchestrator", str(last_error))
+            except asyncio.CancelledError:
+                break
+            except Exception:
+                await asyncio.sleep(5)
+
+    def _account_mode(self, acc: dict) -> str:
+        mode = str(acc.get("trade_mode", "DEMO") or "DEMO").upper()
+        if mode == "REAL":
+            return "REAL_CENT" if acc.get("is_cent") else "REAL_STANDARD"
+        return mode if mode in ("DEMO", "REAL_CENT", "REAL_STANDARD") else "DEMO"
+
+    def _current_price(self, snap: dict, pos: dict) -> float:
+        ticks = snap.get("ticks", {}) or {}
+        for key in (pos.get("symbol", ""), str(pos.get("symbol", "")).upper()):
+            tick = ticks.get(key)
+            if tick:
+                side = str(pos.get("side", "BUY")).upper()
+                return float(tick.get("bid", 0) or 0) if side == "BUY" else float(tick.get("ask", 0) or 0)
+        for tick in ticks.values():
+            if str(tick.get("symbol", "")).upper().startswith(str(pos.get("symbol", "")).upper()[:6]):
+                side = str(pos.get("side", "BUY")).upper()
+                return float(tick.get("bid", 0) or 0) if side == "BUY" else float(tick.get("ask", 0) or 0)
+        return float(pos.get("price_open", 0) or 0)
+
+    def _risk_pcts(self, acc: dict) -> tuple[float, float, float, float]:
+        risk = getattr(self._orchestrator, "risk", None)
+        equity = float(acc.get("equity", 0) or 0)
+        day_start = float(getattr(risk, "day_start_equity", None) or acc.get("day_start_equity") or equity or 0)
+        peak = float(getattr(risk, "peak_equity", None) or acc.get("peak_equity") or equity or 0)
+        daily_raw = equity - day_start if day_start else 0.0
+        daily_dd = max(0.0, (day_start - equity) / day_start * 100) if day_start > 0 else 0.0
+        max_dd = max(0.0, (peak - equity) / peak * 100) if peak > 0 else 0.0
+        return daily_raw, daily_dd, max_dd, peak
+
+    def get_account_snapshot(self) -> AccountSnapshot:
+        snap = self._orchestrator.state.snapshot()
+        acc = snap.get("account", {})
+        dual = acc.get("dual", {})
+        scale = 100.0 if acc.get("is_cent") else 1.0
+        daily_raw, daily_dd, max_dd, _peak = self._risk_pcts(acc)
+        return AccountSnapshot(
+            login=acc.get("login", 0),
+            server=acc.get("server", ""),
+            account_mode=self._account_mode(acc),
+            currency=acc.get("currency", "USD"),
+            cent_scale=scale,
+            balance_raw=acc.get("balance", 0),
+            balance_standard=dual.get("balance", {}).get("standard", acc.get("balance", 0) / scale),
+            equity_raw=acc.get("equity", 0),
+            equity_standard=dual.get("equity", {}).get("standard", acc.get("equity", 0) / scale),
+            margin_free_raw=acc.get("margin_free", 0),
+            floating_pnl_raw=acc.get("profit", 0),
+            floating_pnl_standard=dual.get("profit", {}).get("standard", acc.get("profit", 0) / scale),
+            daily_pnl_raw=daily_raw,
+            daily_pnl_standard=daily_raw / scale,
+            daily_drawdown_pct=daily_dd,
+            max_drawdown_pct=max_dd,
+        )
+
+    def get_system_health(self) -> SystemHealth:
+        snap = self._orchestrator.state.snapshot()
+        import time as _time
+        ticks = snap.get("ticks", {}) or {}
+        newest = max((float(t.get("_ts", 0) or 0) for t in ticks.values()), default=0.0)
+        tick_lag = int((_time.time() - newest) * 1000) if newest else 0
+        ping = int(getattr(self._orchestrator.broker, "last_ping_ms", 0) or 0)
+        kill = bool(snap.get("kill_switch") or getattr(self._orchestrator.risk, "kill_switch", False))
+        if kill:
+            bot_state = BotState.KILL_SWITCH_ACTIVE
+        elif snap.get("running") and not snap.get("paused"):
+            bot_state = BotState.RUNNING
+        elif not (snap.get("connected") or snap.get("account")):
+            bot_state = BotState.DEGRADED
+        else:
+            bot_state = BotState.PAUSED
+        return SystemHealth(
+            mt5_connected=bool(snap.get("connected") or snap.get("account")),
+            algo_trading_enabled=bool(snap.get("running", False) and not kill),
+            bot_state=bot_state,
+            execution_mode=ExecutionMode.LIVE_MT5,
+            ping_ms=ping,
+            tick_lag_ms=max(0, tick_lag),
+            active_agents=["HealthWatchdog", "RiskGuard", "LogRetention", "DocSync"],
+        )
+
+    def get_positions(self) -> list[PositionItem]:
+        snap = self._orchestrator.state.snapshot()
+        acc = snap.get("account", {}) or {}
+        scale = 100.0 if acc.get("is_cent") else 1.0
+        positions = snap.get("positions", [])
+        result = []
+        for p in positions:
+            profit = float(p.get("profit", 0) or 0)
+            open_time = None
+            ts = int(p.get("time", 0) or 0)
+            if ts > 0:
+                open_time = datetime.fromtimestamp(ts, tz=timezone.utc)
+            result.append(PositionItem(
+                ticket=p.get("ticket", 0),
+                symbol=self._symbol_with_suffix(p.get("symbol", "")),
+                side=p.get("side", "BUY"),
+                volume_lots=p.get("volume", 0),
+                open_price=p.get("price_open", 0),
+                current_price=self._current_price(snap, p),
+                sl=p.get("sl"),
+                tp=p.get("tp"),
+                profit_raw=profit,
+                profit_standard=profit / scale,
+                ml_confidence=0,
+                open_time=open_time,
+                magic_number=p.get("magic", 0),
+            ))
+        return result
+
+    def get_candles(self, symbol: str, timeframe: str, count: int) -> list[CandlePoint]:
+        candles = list(self._candles.get(symbol, []))
+        return candles[-count:] if count > 0 else candles
+
+    def get_signals(self, symbol: str, count: int) -> list[SignalMarker]:
+        signals = list(self._signals_cache.get(symbol, []))
+        return signals[-count:] if count > 0 else signals
+
+    def get_logs(self, count: int) -> list[LogEntry]:
+        return self._logs[:count] if count > 0 else list(self._logs)
+
+    def get_config(self) -> BotConfigPayload:
+        return BotConfigPayload(
+            symbol=self._settings.symbol_list[0] if self._settings.symbol_list else "EURUSD",
+            symbol_suffix=self._suffix,
+            timeframe=self._settings.timeframe,
+            risk_per_trade_pct=self._settings.risk_per_trade_pct,
+            max_daily_loss_pct=self._settings.max_daily_loss_pct,
+            max_drawdown_pct=self._settings.max_drawdown_pct,
+            max_open_positions=self._settings.max_open_positions,
+            max_positions_per_symbol=self._settings.max_positions_per_symbol,
+            max_total_lots=self._settings.max_total_lots,
+            max_margin_usage_pct=self._settings.max_margin_usage_pct,
+            max_spread_points=self._settings.max_spread_points,
+            real_cent_max_lot=self._settings.real_cent_max_lot,
+            allow_min_lot_override=self._settings.allow_min_lot_override,
+            stop_loss_points=self._settings.stop_loss_points,
+            take_profit_points=self._settings.take_profit_points,
+            ml_confidence_threshold=self._settings.ml_threshold,
+            ml_model_path=self._settings.ml_model_path,
+            allow_live_trading=self._settings.allow_live_trading,
+            allow_real_cent_trading=self._settings.allow_real_cent_trading,
+            dry_run=self._settings.dry_run,
+        )
+
+    async def set_config(self, config: BotConfigPayload) -> bool:
+        s = self._settings
+        s.risk_per_trade_pct = config.risk_per_trade_pct
+        s.max_daily_loss_pct = config.max_daily_loss_pct
+        s.max_drawdown_pct = config.max_drawdown_pct
+        s.max_open_positions = config.max_open_positions
+        s.max_positions_per_symbol = config.max_positions_per_symbol
+        s.max_total_lots = config.max_total_lots
+        s.max_margin_usage_pct = config.max_margin_usage_pct
+        s.max_spread_points = config.max_spread_points
+        s.real_cent_max_lot = config.real_cent_max_lot
+        s.allow_min_lot_override = config.allow_min_lot_override
+        s.stop_loss_points = int(config.stop_loss_points)
+        s.take_profit_points = config.take_profit_points
+        s.ml_threshold = config.ml_confidence_threshold
+        s.ml_model_path = config.ml_model_path
+        s.allow_live_trading = config.allow_live_trading
+        s.allow_real_cent_trading = config.allow_real_cent_trading
+        s.dry_run = config.dry_run
+        s.timeframe = config.timeframe
+        self._add_log(LogLevel.INFO, "Config", "Configuration mise à jour (provider réel)", config.model_dump(mode="json"))
+        self._notify({"topic": "config", "payload": self.get_config().model_dump(mode="json")})
+        return True
+
+    async def control_start(self) -> bool:
+        self._orchestrator.state.update(running=True, paused=False)
+        self._notify({"topic": "health", "payload": self.get_system_health().model_dump(mode="json")})
+        return True
+
+    async def control_pause(self) -> bool:
+        self._orchestrator.state.update(paused=True)
+        self._notify({"topic": "health", "payload": self.get_system_health().model_dump(mode="json")})
+        return True
+
+    async def control_kill_switch(self, activate: bool) -> bool:
+        if activate:
+            self._orchestrator.risk.activate_kill()
+        else:
+            self._orchestrator.risk.deactivate_kill()
+        self._orchestrator.state.update(kill_switch=activate, running=not activate, paused=activate)
+        self._notify({"topic": "health", "payload": self.get_system_health().model_dump(mode="json")})
+        return True
+
+    async def close_position(self, ticket: int) -> bool:
+        try:
+            positions = await self._orchestrator.broker.positions()
+            target = next((p for p in positions if p.ticket == ticket), None)
+            if target is None:
+                return False
+            result = await self._orchestrator.broker.close_position(target)
+            ok = bool(getattr(result, "ok", result))
+            if ok:
+                self._add_log(LogLevel.TRADE, "Control", f"Position fermée ticket={ticket}")
+            return ok
+        except Exception as e:
+            log.warning(f"close_position {ticket}: {e}")
+            self._add_log(LogLevel.ERROR, "Control", f"Échec fermeture ticket={ticket}: {e}")
+            return False
+
+    async def close_all_positions(self) -> bool:
+        try:
+            positions = await self._orchestrator.broker.positions()
+        except Exception as e:
+            log.warning(f"close_all positions: {e}")
+            return False
+        ok_all = True
+        for p in positions:
+            ok_all = await self.close_position(p.ticket) and ok_all
+        return ok_all
+
+    async def modify_position_levels(self, request: ModifyLevelsRequest) -> ModifyLevelsResponse:
+        try:
+            positions = await self._orchestrator.broker.positions()
+            target = next((p for p in positions if p.ticket == request.ticket), None)
+            if target is None:
+                return ModifyLevelsResponse(
+                    ok=False,
+                    retcode=10016,
+                    ticket=request.ticket,
+                    sl=0,
+                    tp=0,
+                    rollback_to={},
+                    error_code="POSITION_NOT_FOUND",
+                    message="Position not found",
+                )
+            
+            resolved = await self._orchestrator.broker.resolve_symbol(target.symbol)
+            spec = await self._orchestrator.broker.spec(target.symbol)
+            tick = await self._orchestrator.broker.tick(target.symbol)
+            
+            old_sl = float(target.sl or 0)
+            old_tp = float(target.tp or 0)
+            new_sl = request.sl if request.sl is not None else old_sl
+            new_tp = request.tp if request.tp is not None else old_tp
+            
+            digits = spec.digits
+            point = spec.point
+            spread_pts = spec.spread_points
+            min_dist = max(spec.stops_level * point, spread_pts * point)
+            
+            bid = tick.bid
+            ask = tick.ask
+            
+            # Validate SL/TP
+            if target.side.upper() == "BUY":
+                if new_sl > 0 and not (new_sl < bid - min_dist):
+                    return ModifyLevelsResponse(
+                        ok=False,
+                        retcode=10016,
+                        ticket=request.ticket,
+                        sl=old_sl,
+                        tp=old_tp,
+                        rollback_to={"sl": old_sl, "tp": old_tp},
+                        error_code="STOPS_LEVEL_VIOLATION",
+                        message=f"SL {new_sl} must be below bid - stops_level",
+                    )
+                if new_tp > 0 and not (new_tp > ask + min_dist):
+                    return ModifyLevelsResponse(
+                        ok=False,
+                        retcode=10016,
+                        ticket=request.ticket,
+                        sl=old_sl,
+                        tp=old_tp,
+                        rollback_to={"sl": old_sl, "tp": old_tp},
+                        error_code="STOPS_LEVEL_VIOLATION",
+                        message=f"TP {new_tp} must be above ask + stops_level",
+                    )
+            else:  # SELL
+                if new_sl > 0 and not (new_sl > ask + min_dist):
+                    return ModifyLevelsResponse(
+                        ok=False,
+                        retcode=10016,
+                        ticket=request.ticket,
+                        sl=old_sl,
+                        tp=old_tp,
+                        rollback_to={"sl": old_sl, "tp": old_tp},
+                        error_code="STOPS_LEVEL_VIOLATION",
+                        message=f"SL {new_sl} must be above ask + stops_level",
+                    )
+                if new_tp > 0 and not (new_tp < bid - min_dist):
+                    return ModifyLevelsResponse(
+                        ok=False,
+                        retcode=10016,
+                        ticket=request.ticket,
+                        sl=old_sl,
+                        tp=old_tp,
+                        rollback_to={"sl": old_sl, "tp": old_tp},
+                        error_code="STOPS_LEVEL_VIOLATION",
+                        message=f"TP {new_tp} must be below bid - stops_level",
+                    )
+            
+            # Round to digits
+            if new_sl > 0:
+                new_sl = round(new_sl, digits)
+            if new_tp > 0:
+                new_tp = round(new_tp, digits)
+            
+            # Calculate impact estimate
+            volume = float(target.volume)
+            contract_size = spec.trade_contract_size
+            open_price = float(target.price_open)
+            
+            if target.side.upper() == "BUY":
+                estimated_loss_raw = (open_price - new_sl) * volume * contract_size / open_price if new_sl > 0 else 0
+                estimated_profit_raw = (new_tp - open_price) * volume * contract_size / open_price if new_tp > 0 else 0
+            else:
+                estimated_loss_raw = (new_sl - open_price) * volume * contract_size / open_price if new_sl > 0 else 0
+                estimated_profit_raw = (open_price - new_tp) * volume * contract_size / open_price if new_tp > 0 else 0
+            
+            # Use account converter for dual scale
+            snap = self._orchestrator.state.snapshot()
+            acc = snap.get("account", {})
+            acc.get("currency", "USD")
+            is_cent = acc.get("is_cent", False)
+            cent_scale = 100.0 if is_cent else 1.0
+            
+            impact = ImpactEstimate(
+                estimated_loss_raw=round(estimated_loss_raw, 2),
+                estimated_loss_standard=round(estimated_loss_raw / cent_scale, 2),
+                estimated_profit_raw=round(estimated_profit_raw, 2),
+                estimated_profit_standard=round(estimated_profit_raw / cent_scale, 2),
+            )
+            
+            self._notify({"topic": "position_levels_pending", "payload": {"request_id": request.request_id, "ticket": request.ticket, "symbol": target.symbol, "sl": new_sl, "tp": new_tp}})
+            # Send modify request to MT5
+            result = await self._orchestrator.broker.modify_position(request.ticket, new_sl, new_tp, resolved)
+            
+            if not result.ok:
+                self._notify({"topic": "position_levels_rejected", "payload": {"request_id": request.request_id, "ticket": request.ticket, "symbol": target.symbol, "error_code": "MT5_REJECTED", "message": result.message or "MT5 rejected modification", "rollback_to": {"sl": old_sl, "tp": old_tp}}})
+                return ModifyLevelsResponse(
+                    ok=False,
+                    retcode=result.retcode,
+                    ticket=request.ticket,
+                    sl=old_sl,
+                    tp=old_tp,
+                    rollback_to={"sl": old_sl, "tp": old_tp},
+                    impact=impact,
+                    error_code="MT5_REJECTED",
+                    message=result.message or "MT5 rejected modification",
+                )
+            
+            # Notify
+            self._notify({
+                "topic": "position_levels_updated",
+                "payload": {
+                    "request_id": request.request_id,
+                    "ticket": request.ticket,
+                    "symbol": target.symbol,
+                    "sl": new_sl,
+                    "tp": new_tp,
+                    "impact": impact.model_dump(mode="json"),
+                }
+            })
+            
+            self._add_log(LogLevel.TRADE, "Control", f"SL/TP updated ticket={request.ticket}", {"sl": new_sl, "tp": new_tp})
+            
+            return ModifyLevelsResponse(
+                ok=True,
+                retcode=result.retcode,
+                ticket=request.ticket,
+                sl=new_sl,
+                tp=new_tp,
+                impact=impact,
+                message="SL/TP updated",
+            )
+        except Exception as e:
+            log.warning(f"modify_position_levels {request.ticket}: {e}")
+            self._add_log(LogLevel.ERROR, "Control", f"Erreur modification SL/TP ticket={request.ticket}: {e}")
+            return ModifyLevelsResponse(
+                ok=False,
+                retcode=10016,
+                ticket=request.ticket,
+                sl=0,
+                tp=0,
+                rollback_to={},
+                error_code="INTERNAL_ERROR",
+                message=str(e),
+            )
+
+    def subscribe(self, callback) -> None:
+        if callback not in self._callbacks:
+            self._callbacks.append(callback)
+
+    def unsubscribe(self, callback) -> None:
+        if callback in self._callbacks:
+            self._callbacks.remove(callback)
+
+
+_orchestrator_instance = None
+
+
+async def startup_provider(use_fake: bool = True, settings=None) -> None:
+    global _provider, _provider_started, _orchestrator_instance
     if not _provider_started:
-        await _provider.start()
+        if use_fake:
+            _provider = MockExnessCentStream()
+            _provider.subscribe(_on_telemetry_event)
+            await _provider.start()
+        else:
+            from src.main import BotOrchestrator
+            from src.core.events import EventBus
+            from src.core.state import AppState
+            _orchestrator_instance = BotOrchestrator(settings, AppState(dry_run=settings.dry_run), EventBus())
+            _provider = RealTelemetryProvider(_orchestrator_instance, settings)
+            _provider.subscribe(_on_telemetry_event)
+            await _provider.start()
+            asyncio.create_task(_orchestrator_instance.run_forever())
         _provider_started = True
 
 
 async def shutdown_provider() -> None:
-    global _provider_started
+    global _provider, _provider_started, _orchestrator_instance
     if _provider_started:
         await _provider.stop()
+        if _orchestrator_instance:
+            await _orchestrator_instance.stop()
         _provider_started = False
+
+
+def set_real_provider(orchestrator, settings=None) -> None:
+    global _provider, _orchestrator_instance
+    if settings is None:
+        from src.core.config import get_settings
+        settings = get_settings()
+    _orchestrator_instance = orchestrator
+    _provider = RealTelemetryProvider(orchestrator, settings)
+    _provider.subscribe(_on_telemetry_event)

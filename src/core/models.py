@@ -59,10 +59,13 @@ class Tick:
     bid: float
     ask: float
     time: int = 0
+    point: float = 0.00001
 
     @property
     def spread_points(self) -> int:
-        return 0
+        if not self.point:
+            return 0
+        return int(round((self.ask - self.bid) / self.point))
 
 
 @dataclass
@@ -102,6 +105,7 @@ class Position:
     profit: float = 0.0
     magic: int = 0
     comment: str = ""
+    time: int = 0
 
 
 @dataclass

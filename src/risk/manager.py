@@ -1,6 +1,6 @@
-import asyncio
 import logging
-from src.brokers.mt5_exness.normalize import normalize_volume
+
+from src.brokers.mt5_exness.normalize import estimate_pnl_at_price, normalize_volume, validate_levels
 from src.core.cent import CentConverter
 from src.core.models import AccountState, OrderRequest, RiskDecision, TradeMode
 
@@ -27,6 +27,16 @@ class RiskManager:
         if self.peak_equity is None or account.equity > self.peak_equity:
             self.peak_equity = account.equity
 
+    def daily_loss_pct(self, account: AccountState) -> float:
+        if not self.day_start_equity:
+            return 0.0
+        return max(0.0, (self.day_start_equity - account.equity) / self.day_start_equity * 100)
+
+    def drawdown_pct(self, account: AccountState) -> float:
+        if not self.peak_equity:
+            return 0.0
+        return max(0.0, (self.peak_equity - account.equity) / self.peak_equity * 100)
+
     def loss_per_lot(self, spec, sl_points: float) -> float:
         if spec is None:
             return 0.0
@@ -36,8 +46,7 @@ class RiskManager:
             return sl_points * spec.point * spec.trade_contract_size
         return 0.0
 
-    async def evaluate_order(self, req: OrderRequest, spec, account: AccountState, positions, margin_estimate: float | None = None, spread_points: int | None = None) -> RiskDecision:
-        reasons: list[str] = []
+    async def evaluate_order(self, req: OrderRequest, spec, account: AccountState, positions, margin_estimate: float | None = None, spread_points: int | None = None, trades_today: int = 0) -> RiskDecision:
         dec = RiskDecision(allowed=False)
         if self.kill_switch:
             return RiskDecision(allowed=False, reasons=["kill_switch_active"])
@@ -46,15 +55,15 @@ class RiskManager:
                 return RiskDecision(allowed=False, reasons=["live_trading_not_allowed"])
             if account.is_cent and not self.s.allow_real_cent_trading:
                 return RiskDecision(allowed=False, reasons=["real_cent_not_allowed"])
+            if account.is_cent and trades_today >= self.s.real_cent_max_trades:
+                return RiskDecision(allowed=False, reasons=["real_cent_max_trades"])
         self.update_day(account)
-        if self.day_start_equity and self.day_start_equity > 0:
-            daily_loss_pct = max(0.0, (self.day_start_equity - account.equity) / self.day_start_equity * 100)
-            if daily_loss_pct >= self.s.max_daily_loss_pct:
-                return RiskDecision(allowed=False, reasons=[f"max_daily_loss {daily_loss_pct:.2f}% >= {self.s.max_daily_loss_pct}%"])
-        if self.peak_equity and self.peak_equity > 0:
-            dd = max(0.0, (self.peak_equity - account.equity) / self.peak_equity * 100)
-            if dd >= self.s.max_drawdown_pct:
-                return RiskDecision(allowed=False, reasons=[f"max_drawdown {dd:.2f}% >= {self.s.max_drawdown_pct}%"])
+        daily = self.daily_loss_pct(account)
+        if self.day_start_equity and self.day_start_equity > 0 and daily >= self.s.max_daily_loss_pct:
+            return RiskDecision(allowed=False, reasons=[f"max_daily_loss {daily:.2f}% >= {self.s.max_daily_loss_pct}%"])
+        dd = self.drawdown_pct(account)
+        if self.peak_equity and self.peak_equity > 0 and dd >= self.s.max_drawdown_pct:
+            return RiskDecision(allowed=False, reasons=[f"max_drawdown {dd:.2f}% >= {self.s.max_drawdown_pct}%"])
         if len(positions) >= self.s.max_open_positions:
             return RiskDecision(allowed=False, reasons=["max_open_positions"])
         same_symbol = [p for p in positions if p.symbol.upper().startswith(req.symbol.upper()[:6])]
@@ -98,5 +107,42 @@ class RiskManager:
         dec.allowed = True
         dec.volume = vol
         dec.estimated_margin = margin_estimate
+        if req.entry_price:
+            from src.brokers.mt5_exness.normalize import sl_tp_prices
+            _sl, tp_price = sl_tp_prices(req.side.value, req.entry_price, req.stop_loss_points, req.take_profit_points, spec)
+            dec.estimated_profit_at_tp = estimate_pnl_at_price(req.side.value, req.entry_price, tp_price, vol, spec)
         dec.reasons = ["ok", f"risk={risk_amount:.2f} {account.currency} loss_per_lot={lpl:.2f} raw={raw_lots:.4f}"]
         return dec
+
+    def evaluate_levels_modify(self, position, new_sl: float | None, new_tp: float | None, spec, account: AccountState | None = None) -> RiskDecision:
+        if self.kill_switch:
+            return RiskDecision(allowed=False, reasons=["kill_switch_active"])
+        if position is None:
+            return RiskDecision(allowed=False, reasons=["position_not_found"])
+        sl = float(new_sl) if new_sl is not None and new_sl > 0 else float(position.sl or 0.0)
+        tp = float(new_tp) if new_tp is not None and new_tp > 0 else float(position.tp or 0.0)
+        if sl <= 0 and tp <= 0:
+            return RiskDecision(allowed=False, reasons=["levels_empty"])
+        errors = validate_levels(position.side, float(position.price_open), sl if sl > 0 else None, tp if tp > 0 else None, spec)
+        if errors:
+            return RiskDecision(allowed=False, reasons=errors)
+        dec = RiskDecision(allowed=True, reasons=["ok"])
+        if spec is not None:
+            if sl > 0:
+                dec.estimated_margin = estimate_pnl_at_price(position.side, float(position.price_open), sl, float(position.volume), spec)
+            if tp > 0:
+                dec.estimated_profit_at_tp = estimate_pnl_at_price(position.side, float(position.price_open), tp, float(position.volume), spec)
+        return dec
+
+    def impact_estimate(self, position, new_sl: float | None, new_tp: float | None, spec, cent_scale: float = 1.0) -> dict:
+        sl = float(new_sl) if new_sl is not None and new_sl > 0 else float(position.sl or 0.0)
+        tp = float(new_tp) if new_tp is not None and new_tp > 0 else float(position.tp or 0.0)
+        loss_raw = estimate_pnl_at_price(position.side, float(position.price_open), sl, float(position.volume), spec) if sl > 0 else 0.0
+        profit_raw = estimate_pnl_at_price(position.side, float(position.price_open), tp, float(position.volume), spec) if tp > 0 else 0.0
+        scale = cent_scale if cent_scale and cent_scale > 0 else 1.0
+        return {
+            "estimated_loss_raw": round(loss_raw, 2),
+            "estimated_loss_standard": round(loss_raw / scale, 2),
+            "estimated_profit_raw": round(profit_raw, 2),
+            "estimated_profit_standard": round(profit_raw / scale, 2),
+        }

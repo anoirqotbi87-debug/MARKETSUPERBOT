@@ -92,11 +92,78 @@ export interface BotConfigPayload {
   max_daily_loss_pct: number;
   max_drawdown_pct: number;
   max_open_positions: number;
+  max_positions_per_symbol: number;
+  max_total_lots: number;
+  max_margin_usage_pct: number;
   max_spread_points: number;
   real_cent_max_lot: number;
+  allow_min_lot_override: boolean;
+  stop_loss_points: number;
+  take_profit_points: number;
   ml_confidence_threshold: number;
+  ml_model_path: string;
   allow_live_trading: boolean;
   allow_real_cent_trading: boolean;
+  dry_run: boolean;
+}
+
+export interface ImpactEstimate {
+  estimated_loss_raw: number;
+  estimated_loss_standard: number;
+  estimated_profit_raw: number;
+  estimated_profit_standard: number;
+}
+
+export interface ModifyLevelsRequest {
+  ticket: number;
+  request_id: string;
+  symbol: string;
+  sl: number | null;
+  tp: number | null;
+  source: 'CHART_DRAG' | 'CHART_INPUT' | 'POSITION_DRAWER';
+  client_timestamp: string;
+  expected_version: number;
+}
+
+export interface ModifyLevelsResponse {
+  ok: boolean;
+  retcode: number | null;
+  ticket: number;
+  sl: number;
+  tp: number;
+  rollback_to: { sl: number; tp: number } | null;
+  impact: ImpactEstimate | null;
+  message: string;
+  error_code: string | null;
+}
+
+export interface PositionLevelsPending {
+  topic: 'POSITION_LEVELS_PENDING' | 'position_levels_pending';
+  request_id: string;
+  ticket: number;
+  symbol: string;
+  sl: number | null;
+  tp: number | null;
+}
+
+export interface PositionLevelsUpdated {
+  topic: 'POSITION_LEVELS_UPDATED' | 'position_levels_updated';
+  request_id: string;
+  ticket: number;
+  symbol: string;
+  sl: number;
+  tp: number;
+  impact: ImpactEstimate | null;
+}
+
+export interface PositionLevelsRejected {
+  topic: 'POSITION_LEVELS_REJECTED' | 'position_levels_rejected';
+  request_id: string;
+  ticket: number;
+  symbol: string;
+  error_code: string;
+  message: string;
+  rollback_to: { sl: number; tp: number };
 }
 
 export interface TelemetryMessage {

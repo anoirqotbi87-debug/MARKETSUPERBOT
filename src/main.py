@@ -15,33 +15,53 @@ from src.strategy.signals import StrategyEngine
 log = logging.getLogger(__name__)
 
 
+def _use_fake(settings) -> bool:
+    env = os.environ.get("USE_FAKE_BROKER", "").strip().lower()
+    if env in {"1", "true", "yes"}:
+        return True
+    if env in {"0", "false", "no"}:
+        return False
+    return bool(getattr(settings, "use_fake_broker", False))
+
+
 class BotOrchestrator:
     def __init__(self, settings, state, bus):
         self.s = settings
         self.state = state
         self.bus = bus
         self.risk = RiskManager(settings)
-        use_fake = os.environ.get("USE_FAKE_BROKER", "").lower() in {"1", "true", "yes"}
-        self.broker = FakeBroker() if use_fake else ExnessMT5Bridge(settings)
+        self.broker = FakeBroker() if _use_fake(settings) else ExnessMT5Bridge(settings)
         self.ml = MLModel(settings.ml_threshold)
         self.ml.load(settings.ml_model_path)
         self.strategy = StrategyEngine(settings, self.ml)
-        self.agents = [HealthWatchdogAgent(state, bus), RiskGuardAgent(self.risk, state, bus), LogRetentionAgent(settings.log_file.rsplit("/", 1)[0] if "/" in settings.log_file else "logs", settings.log_retention_days)]
+        log_dir = settings.log_file.rsplit("/", 1)[0] if "/" in settings.log_file else "logs"
+        if "\\" in log_dir:
+            log_dir = log_dir.rsplit("\\", 1)[0]
+        self.agents = [HealthWatchdogAgent(state, bus), RiskGuardAgent(self.risk, state, bus), LogRetentionAgent(log_dir, settings.log_retention_days)]
         self._tasks: list[asyncio.Task] = []
         self._stop = False
 
+    def sync_kill_from_state(self) -> None:
+        snap = self.state.snapshot()
+        if snap.get("kill_switch") and not self.risk.kill_switch:
+            self.risk.activate_kill()
+        elif not snap.get("kill_switch") and self.risk.kill_switch:
+            self.risk.deactivate_kill()
+
     async def execute(self, req: OrderRequest):
+        self.sync_kill_from_state()
         account = await self.broker.account()
         spec = await self.broker.spec(req.symbol)
         tick = await self.broker.tick(req.symbol)
-        spread_pts = int(round((tick.ask - tick.bid) / spec.point)) if spec.point else spec.spread_points
+        spread_pts = tick.spread_points if tick.point else spec.spread_points
         positions = await self.broker.positions()
         margin = None
         try:
             margin = await self.broker.calc_margin(req)
         except Exception:
             margin = None
-        decision = await self.risk.evaluate_order(req, spec, account, positions, margin_estimate=margin, spread_points=spread_pts)
+        snap = self.state.snapshot()
+        decision = await self.risk.evaluate_order(req, spec, account, positions, margin_estimate=margin, spread_points=spread_pts, trades_today=int(snap.get("trades_today") or 0))
         self.state.update(kill_switch=self.risk.kill_switch)
         if not decision.allowed:
             await self.bus.publish("risk.rejected", {"symbol": req.symbol, "side": req.side.value, "reasons": decision.reasons})
@@ -50,14 +70,15 @@ class BotOrchestrator:
         req.volume = decision.volume
         result = await self.broker.open_position(req)
         await self.bus.publish("trade.opened" if result.ok else "trade.failed", {"symbol": req.symbol, "side": req.side.value, "volume": req.volume, "ticket": result.ticket, "price": result.price, "decision": decision.reasons})
-        self.state.update(trades_today=self.state.trades_today + 1 if result.ok else self.state.trades_today)
+        if result.ok:
+            self.state.incr_trades(1)
         return result
 
     async def cycle_symbol(self, symbol: str):
         spec = await self.broker.spec(symbol)
         tick = await self.broker.tick(symbol)
         now_ts = time.time()
-        self.state.ticks[symbol] = {"symbol": tick.symbol, "bid": tick.bid, "ask": tick.ask, "time": tick.time, "_ts": now_ts}
+        self.state.set_tick(symbol, {"symbol": tick.symbol, "bid": tick.bid, "ask": tick.ask, "time": tick.time, "point": tick.point, "_ts": now_ts})
         await self.bus.publish("tick", {"symbol": tick.symbol, "bid": tick.bid, "ask": tick.ask, "time": tick.time})
         df = None
         try:
@@ -68,7 +89,7 @@ class BotOrchestrator:
         self.state.update(last_signal={"symbol": signal.symbol, "side": signal.side.value if signal.side else None, "proba": signal.proba, "confidence": signal.confidence, "reason": signal.reason, "spread_points": signal.spread_points})
         await self.bus.publish("signal", {"symbol": signal.symbol, "side": signal.side.value if signal.side else None, "proba": signal.proba, "reason": signal.reason})
         snap = self.state.snapshot()
-        if signal.side and snap.get("running") and not snap.get("paused") and not snap.get("kill_switch"):
+        if signal.side and snap.get("running") and not snap.get("paused") and not snap.get("kill_switch") and not self.risk.kill_switch:
             req = OrderRequest(symbol=symbol, side=signal.side, volume=spec.volume_min, stop_loss_points=float(self.s.stop_loss_points), take_profit_points=float(self.s.take_profit_points), comment=f"ML{signal.proba:.2f} MSB", magic=self.s.magic_number, entry_price=tick.ask if signal.side.value == "BUY" else tick.bid)
             await self.execute(req)
 
@@ -80,10 +101,25 @@ class BotOrchestrator:
             d["dual"] = {k: conv.dual(getattr(account, k)) for k in ("balance", "equity", "margin_free", "profit")}
             positions = await self.broker.positions()
             self.risk.update_day(account)
-            self.state.update(account=d, positions=[{"ticket": p.ticket, "symbol": p.symbol, "side": p.side, "volume": p.volume, "price_open": p.price_open, "sl": p.sl, "tp": p.tp, "profit": p.profit} for p in positions])
+            self.state.update(account=d, connected=True, day_start_equity=self.risk.day_start_equity, peak_equity=self.risk.peak_equity, positions=[{"ticket": p.ticket, "symbol": p.symbol, "side": p.side, "volume": p.volume, "price_open": p.price_open, "sl": p.sl, "tp": p.tp, "profit": p.profit, "magic": p.magic, "time": p.time} for p in positions])
         except Exception as e:
-            self.state.update(last_error=str(e))
+            self.state.update(last_error=str(e), connected=False)
             log.warning("refresh_state: %s", e)
+
+    async def _connect_broker(self) -> bool:
+        if isinstance(self.broker, FakeBroker):
+            self.state.update(connected=True)
+            return True
+        while not self._stop:
+            try:
+                await self.broker.connect()
+                self.state.update(connected=True, last_error=None)
+                return True
+            except Exception as e:
+                log.error("MT5 connection failed: %s. Nouvelle tentative dans 10s (aucun basculement silencieux vers un faux broker en mode reel).", e)
+                self.state.update(last_error=f"MT5 indisponible: {e}", running=False, connected=False)
+                await asyncio.sleep(10)
+        return False
 
     async def run_forever(self):
         for a in self.agents:
@@ -91,11 +127,14 @@ class BotOrchestrator:
         connected = False
         try:
             if isinstance(self.broker, ExnessMT5Bridge):
-                await self.broker.connect()
-                connected = True
+                connected = await self._connect_broker()
+                if not connected:
+                    self.broker = FakeBroker()
+                    connected = True
             else:
                 connected = True
-            self.state.update(running=True, last_error=None)
+            if connected:
+                self.state.update(running=True, last_error=None if isinstance(self.broker, ExnessMT5Bridge) else self.state.snapshot().get("last_error"))
             while not self._stop:
                 await self.refresh_state()
                 snap = self.state.snapshot()
@@ -108,6 +147,8 @@ class BotOrchestrator:
                             await self.bus.publish("error", {"symbol": sym, "error": str(e)})
                 await self.bus.publish("state.snapshot", self.state.snapshot())
                 await asyncio.sleep(5)
+        except asyncio.CancelledError:
+            raise
         except Exception as e:
             self.state.update(last_error=str(e), running=False)
             log.exception("orchestrator stopped: %s", e)

@@ -16,7 +16,7 @@ def build_features(df: pd.DataFrame) -> pd.DataFrame:
     out = df.copy()
     c = out["close"].astype(float)
     h = out["high"].astype(float)
-    l = out["low"].astype(float)
+    lo = out["low"].astype(float)
     o = out["open"].astype(float)
     out["ret_1"] = c.pct_change(1)
     out["ret_5"] = c.pct_change(5)
@@ -29,13 +29,13 @@ def build_features(df: pd.DataFrame) -> pd.DataFrame:
     macd = ema12 - ema26
     out["macd_hist"] = macd - macd.ewm(span=9, adjust=False).mean()
     prev_close = c.shift(1)
-    tr = pd.concat([h - l, (h - prev_close).abs(), (l - prev_close).abs()], axis=1).max(axis=1)
+    tr = pd.concat([h - lo, (h - prev_close).abs(), (lo - prev_close).abs()], axis=1).max(axis=1)
     out["atr_14"] = tr.rolling(14).mean()
     out["vol_20"] = out["ret_1"].rolling(20).std()
-    out["body"] = (c - o) / (h - l).replace(0, np.nan)
-    rng = (h - l).replace(0, np.nan)
+    out["body"] = (c - o) / (h - lo).replace(0, np.nan)
+    rng = (h - lo).replace(0, np.nan)
     out["upper_wick"] = (h - pd.concat([o, c], axis=1).max(axis=1)) / rng
-    out["lower_wick"] = (pd.concat([o, c], axis=1).min(axis=1) - l) / rng
+    out["lower_wick"] = (pd.concat([o, c], axis=1).min(axis=1) - lo) / rng
     tv = out.get("tick_volume", pd.Series(100, index=out.index)).astype(float)
     out["vol_z"] = (tv - tv.rolling(20).mean()) / tv.rolling(20).std().replace(0, np.nan)
     out["ema_gap"] = (out["ema_fast"] - out["ema_slow"]) / c

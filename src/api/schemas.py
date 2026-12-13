@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import datetime, timezone
 from enum import Enum
 from typing import Any
 from pydantic import BaseModel, Field, ConfigDict
@@ -73,28 +73,20 @@ class AccountSnapshot(BaseModel):
     max_drawdown_pct: float = 0.0
 
     @property
+    def is_cent(self) -> bool:
+        return bool(self.cent_scale and self.cent_scale > 1.0)
+
+    @property
     def balance(self) -> DualAmount:
-        return DualAmount(
-            raw=self.balance_raw,
-            currency_raw=self.currency,
-            standard=self.balance_standard,
-            currency_standard={"USC": "USD", "EUC": "EUR", "GBC": "GBP", "CHC": "CHF", "JPC": "JPY", "AUC": "AUD", "NZC": "NZD"}.get(self.currency, "USD" if self.currency.endswith("C") else self.currency),
-            cent_scale=self.cent_scale,
-            is_cent=True,
-            label=f"{self.balance_raw:,.2f} {self.currency} ({self.balance_standard:,.2f} USD)"
-        )
+        std_cur = {"USC": "USD", "EUC": "EUR", "GBC": "GBP", "CHC": "CHF", "JPC": "JPY", "AUC": "AUD", "NZC": "NZD"}.get(self.currency, "USD" if self.is_cent and self.currency.endswith("C") else self.currency)
+        label = f"{self.balance_raw:,.2f} {self.currency} ({self.balance_standard:,.2f} {std_cur})" if self.is_cent else f"{self.balance_raw:,.2f} {self.currency}"
+        return DualAmount(raw=self.balance_raw, currency_raw=self.currency, standard=self.balance_standard, currency_standard=std_cur, cent_scale=self.cent_scale, is_cent=self.is_cent, label=label)
 
     @property
     def equity(self) -> DualAmount:
-        return DualAmount(
-            raw=self.equity_raw,
-            currency_raw=self.currency,
-            standard=self.equity_standard,
-            currency_standard={"USC": "USD", "EUC": "EUR", "GBC": "GBP", "CHC": "CHF", "JPC": "JPY", "AUC": "AUD", "NZC": "NZD"}.get(self.currency, "USD" if self.currency.endswith("C") else self.currency),
-            cent_scale=self.cent_scale,
-            is_cent=True,
-            label=f"{self.equity_raw:,.2f} {self.currency} ({self.equity_standard:,.2f} USD)"
-        )
+        std_cur = {"USC": "USD", "EUC": "EUR", "GBC": "GBP", "CHC": "CHF", "JPC": "JPY", "AUC": "AUD", "NZC": "NZD"}.get(self.currency, "USD" if self.is_cent and self.currency.endswith("C") else self.currency)
+        label = f"{self.equity_raw:,.2f} {self.currency} ({self.equity_standard:,.2f} {std_cur})" if self.is_cent else f"{self.equity_raw:,.2f} {self.currency}"
+        return DualAmount(raw=self.equity_raw, currency_raw=self.currency, standard=self.equity_standard, currency_standard=std_cur, cent_scale=self.cent_scale, is_cent=self.is_cent, label=label)
 
 
 class SystemHealth(BaseModel):
@@ -161,11 +153,26 @@ class BotConfigPayload(BaseModel):
     max_daily_loss_pct: float = 2.0
     max_drawdown_pct: float = 5.0
     max_open_positions: int = 3
+    max_positions_per_symbol: int = 1
+    max_total_lots: float = 0.10
+    max_margin_usage_pct: float = 30.0
     max_spread_points: int = 300
     real_cent_max_lot: float = 0.01
+    allow_min_lot_override: bool = False
+    stop_loss_points: int = 150
+    take_profit_points: float = 300
     ml_confidence_threshold: float = 0.62
+    ml_model_path: str = "runtime/model.pkl"
     allow_live_trading: bool = False
     allow_real_cent_trading: bool = False
+    dry_run: bool = True
+    max_total_lots: float = 0.10
+    max_margin_usage_pct: float = 30.0
+    max_strategy_lots: float = 0.10
+    max_positions_per_symbol: int = 1
+    stop_loss_points: float = 150
+    take_profit_points: float = 300
+    dry_run: bool = True
 
 
 class ControlAction(BaseModel):
@@ -182,7 +189,7 @@ class TelemetryMessage(BaseModel):
     model_config = ConfigDict(extra="allow")
     topic: str
     payload: dict[str, Any]
-    timestamp: datetime = Field(default_factory=datetime.utcnow)
+    timestamp: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
 
 
 class HealthResponse(BaseModel):
@@ -202,3 +209,68 @@ class TradeResponse(BaseModel):
     price: float = 0.0
     message: str = ""
     dry_run: bool = False
+
+
+class ModifyLevelsRequest(BaseModel):
+    model_config = ConfigDict(extra="allow")
+    ticket: int = 0
+    request_id: str
+    symbol: str
+    sl: float | None = None
+    tp: float | None = None
+    source: str = "CHART_DRAG"
+    client_timestamp: str
+    expected_version: int = 0
+
+
+class ImpactEstimate(BaseModel):
+    model_config = ConfigDict(extra="allow")
+    estimated_loss_raw: float
+    estimated_loss_standard: float
+    estimated_profit_raw: float
+    estimated_profit_standard: float
+
+
+class ModifyLevelsResponse(BaseModel):
+    model_config = ConfigDict(extra="allow")
+    ok: bool
+    retcode: int | None = None
+    ticket: int
+    sl: float
+    tp: float
+    rollback_to: dict[str, float] | None = None
+    impact: ImpactEstimate | None = None
+    message: str = ""
+    error_code: str | None = None
+
+
+class PositionLevelsPending(BaseModel):
+    model_config = ConfigDict(extra="allow")
+    topic: str = "POSITION_LEVELS_PENDING"
+    request_id: str
+    ticket: int
+    symbol: str
+    sl: float | None
+    tp: float | None
+
+
+class PositionLevelsUpdated(BaseModel):
+    model_config = ConfigDict(extra="allow")
+    topic: str = "POSITION_LEVELS_UPDATED"
+    request_id: str
+    ticket: int
+    symbol: str
+    sl: float
+    tp: float
+    impact: ImpactEstimate | None = None
+
+
+class PositionLevelsRejected(BaseModel):
+    model_config = ConfigDict(extra="allow")
+    topic: str = "POSITION_LEVELS_REJECTED"
+    request_id: str
+    ticket: int
+    symbol: str
+    error_code: str
+    message: str
+    rollback_to: dict[str, float]

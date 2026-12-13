@@ -1,4 +1,3 @@
-import asyncio
 import pandas as pd
 import pytest
 
@@ -7,7 +6,7 @@ from src.brokers.mt5_exness.normalize import normalize_volume, sl_tp_prices
 from src.core.cent import CentConverter
 from src.core.config import Settings
 from src.core.models import OrderRequest, Side, SymbolSpec
-from src.data.features import build_features, feature_matrix
+from src.data.features import build_features
 from src.ml.model import MLModel
 from src.risk.manager import RiskManager
 from src.strategy.signals import StrategyEngine
@@ -105,7 +104,7 @@ async def test_fake_broker_e2e():
     b = FakeBroker()
     tick = await b.tick("EURUSD")
     assert tick.ask > tick.bid
-    spec = await b.spec("EURUSD")
+    await b.spec("EURUSD")
     r = await b.open_position(OrderRequest(symbol="EURUSD", side=Side.BUY, volume=0.01))
     assert r.ok and r.ticket
     poss = await b.positions()
@@ -128,3 +127,80 @@ async def test_api_health_and_state(monkeypatch):
         assert st.status_code == 200
         page = client.get("/")
         assert page.status_code == 200 and "MARKETSUPERBOT" in page.text
+
+
+def test_standard_usd_not_cent_despite_suffix_c():
+    c = CentConverter("USD", suffix="c")
+    assert not c.cent_mode and c.scale == 1.0
+    assert c.to_standard(500.0) == 500.0
+
+
+def test_tick_spread_points():
+    from src.core.models import Tick
+    t = Tick(symbol="EURUSDc", bid=1.08500, ask=1.08515, point=0.00001)
+    assert t.spread_points == 15
+
+
+def test_settings_safe_defaults(monkeypatch):
+    for k in ("ALLOW_LIVE_TRADING", "ALLOW_REAL_CENT_TRADING", "DRY_RUN"):
+        monkeypatch.delenv(k, raising=False)
+    s = Settings(_env_file=None)
+    assert s.allow_live_trading is False
+    assert s.allow_real_cent_trading is False
+    assert s.dry_run is True
+
+
+@pytest.mark.asyncio
+async def test_risk_kill_drawdown_spread_and_real_cent_caps():
+    s = Settings(_env_file=None)
+    s.allow_live_trading = True
+    s.allow_real_cent_trading = True
+    from src.core.models import AccountState, Position, TradeMode
+    rm = RiskManager(s)
+    acct = AccountState(currency="USC", trade_mode=TradeMode.REAL, balance=15000, equity=15000, margin_free=15000, is_cent=True)
+    req = OrderRequest(symbol="EURUSD", side=Side.BUY, volume=0.01, stop_loss_points=150)
+    rm.activate_kill()
+    dec = await rm.evaluate_order(req, EUR, acct, [])
+    assert not dec.allowed and dec.reasons[0] == "kill_switch_active"
+    rm.deactivate_kill()
+    dec = await rm.evaluate_order(req, EUR, acct, [], spread_points=9999)
+    assert not dec.allowed and "max_spread" in dec.reasons[0]
+    rm.update_day(acct)
+    acct.equity = 14000
+    dec = await rm.evaluate_order(req, EUR, acct, [])
+    assert not dec.allowed and "max_daily_loss" in dec.reasons[0]
+    acct.equity = 15000
+    dec = await rm.evaluate_order(req, EUR, acct, [], trades_today=s.real_cent_max_trades)
+    assert not dec.allowed and dec.reasons[0] == "real_cent_max_trades"
+    dec = await rm.evaluate_order(req, EUR, acct, [])
+    assert dec.allowed and dec.volume <= s.real_cent_max_lot + 1e-12
+    pos = Position(ticket=1, symbol="EURUSDc", side="BUY", volume=0.01, price_open=1.085, sl=1.083, tp=1.087)
+    bad = rm.evaluate_levels_modify(pos, 1.09, 1.088, EUR, acct)
+    assert not bad.allowed
+    good = rm.evaluate_levels_modify(pos, 1.084, 1.088, EUR, acct)
+    assert good.allowed
+    impact = rm.impact_estimate(pos, 1.084, 1.088, EUR, cent_scale=100.0)
+    assert impact["estimated_loss_standard"] == impact["estimated_loss_raw"] / 100.0
+
+
+@pytest.mark.asyncio
+async def test_api_modify_levels_mock_ok_and_rollback(monkeypatch):
+    monkeypatch.setenv("USE_FAKE_BROKER", "true")
+    from fastapi.testclient import TestClient
+    from src.api.app import app
+    with TestClient(app) as client:
+        bad = client.post("/api/positions/987654321/levels", json={
+            "ticket": 987654321, "request_id": "t-bad", "symbol": "EURUSDc",
+            "sl": 1.0900, "tp": 1.0870, "source": "CHART_DRAG",
+            "client_timestamp": "2026-12-13T00:00:00Z", "expected_version": 0,
+        })
+        assert bad.status_code == 200
+        assert bad.json()["ok"] is False
+        assert bad.json()["rollback_to"]["sl"] == 1.083
+        ok = client.post("/api/positions/987654321/levels", json={
+            "ticket": 987654321, "request_id": "t-ok", "symbol": "EURUSDc",
+            "sl": 1.0840, "tp": 1.0880, "source": "CHART_DRAG",
+            "client_timestamp": "2026-12-13T00:00:00Z", "expected_version": 0,
+        })
+        assert ok.status_code == 200 and ok.json()["ok"] is True
+        assert ok.json()["impact"] is not None

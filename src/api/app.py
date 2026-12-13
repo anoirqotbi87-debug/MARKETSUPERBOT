@@ -1,159 +1,91 @@
-import asyncio
+import json
 import logging
+import os
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
-from fastapi.responses import HTMLResponse, JSONResponse
+from fastapi import FastAPI
+from fastapi.responses import HTMLResponse
 from fastapi.staticfiles import StaticFiles
 
-from src.api.routes import router as api_router, startup_provider, shutdown_provider
-from src.core.cent import CentConverter
+from src.api.routes import router as api_router, shutdown_provider, startup_provider
 from src.core.config import get_settings
-from src.core.events import EventBus
-from src.core.models import OrderRequest, Side
-from src.core.state import AppState
-from src.main import BotOrchestrator
 
 log = logging.getLogger(__name__)
-settings = get_settings()
-state = AppState(dry_run=settings.dry_run)
-bus = EventBus()
-orchestrator: BotOrchestrator | None = None
-sockets: set[WebSocket] = set()
 
 
-async def _broadcast_loop():
-    q = bus.queue("*")
-    while True:
-        ev = await q.get()
-        dead = []
-        for ws in list(sockets):
-            try:
-                await ws.send_json(ev)
-            except Exception:
-                dead.append(ws)
-        for ws in dead:
-            sockets.discard(ws)
+def _apply_runtime_config(settings) -> None:
+    path = Path("config/runtime_config.json")
+    if not path.exists():
+        return
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except Exception as e:
+        log.warning("runtime_config.json illisible: %s", e)
+        return
+    from src.api.schemas import BotConfigPayload
+    try:
+        cfg = BotConfigPayload.model_validate(data)
+    except Exception as e:
+        log.warning("runtime_config.json invalide: %s", e)
+        return
+    settings.risk_per_trade_pct = cfg.risk_per_trade_pct
+    settings.max_daily_loss_pct = cfg.max_daily_loss_pct
+    settings.max_drawdown_pct = cfg.max_drawdown_pct
+    settings.max_open_positions = cfg.max_open_positions
+    settings.max_spread_points = cfg.max_spread_points
+    settings.real_cent_max_lot = cfg.real_cent_max_lot
+    settings.ml_threshold = cfg.ml_confidence_threshold
+    settings.allow_live_trading = cfg.allow_live_trading
+    settings.allow_real_cent_trading = cfg.allow_real_cent_trading
+    settings.timeframe = cfg.timeframe
+    settings.max_total_lots = cfg.max_total_lots
+    settings.max_margin_usage_pct = cfg.max_margin_usage_pct
+    settings.max_strategy_lots = cfg.max_strategy_lots
+    settings.max_positions_per_symbol = cfg.max_positions_per_symbol
+    settings.stop_loss_points = int(cfg.stop_loss_points)
+    settings.take_profit_points = float(cfg.take_profit_points)
+    settings.dry_run = cfg.dry_run
+    if cfg.symbol_suffix:
+        settings.exness_symbol_suffix = cfg.symbol_suffix
+
+
+def _use_fake_provider(settings) -> bool:
+    env = os.environ.get("USE_FAKE_BROKER", "").strip().lower()
+    if env in {"1", "true", "yes"}:
+        return True
+    if env in {"0", "false", "no"}:
+        return False
+    if getattr(settings, "use_fake_broker", False):
+        return True
+    return bool(settings.dry_run)
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    global orchestrator
-    await startup_provider()
-    orchestrator = BotOrchestrator(settings, state, bus)
-    app.state.orchestrator = orchestrator
-    task = asyncio.create_task(orchestrator.run_forever())
-    btask = asyncio.create_task(_broadcast_loop())
-    app.state.task = task
-    app.state.broadcast_task = btask
+    settings = get_settings()
+    _apply_runtime_config(settings)
+    try:
+        log_path = Path(settings.log_file)
+        log_path.parent.mkdir(parents=True, exist_ok=True)
+        root_logger = logging.getLogger()
+        if not any(getattr(h, "baseFilename", "") == str(log_path.resolve()) for h in root_logger.handlers):
+            file_handler = logging.FileHandler(log_path, encoding="utf-8")
+            file_handler.setLevel(logging.INFO)
+            file_handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(name)s %(message)s"))
+            root_logger.addHandler(file_handler)
+            root_logger.setLevel(logging.INFO)
+    except Exception as e:
+        log.warning("log fichier indisponible: %s", e)
+    await startup_provider(use_fake=_use_fake_provider(settings), settings=settings)
     try:
         yield
     finally:
-        btask.cancel()
-        if orchestrator:
-            await orchestrator.stop()
-        task.cancel()
         await shutdown_provider()
 
 
 app = FastAPI(title="MARKETSUPERBOT Dashboard API", lifespan=lifespan)
-
 app.include_router(api_router)
-
-
-@app.get("/state")
-async def get_state():
-    snap = state.snapshot()
-    acct = snap.get("account", {})
-    conv = CentConverter(acct.get("currency", "USD"), cent_mode=bool(acct.get("is_cent")))
-    dual = {}
-    for k in ("balance", "equity", "margin_free", "profit"):
-        if k in acct:
-            dual[k] = conv.dual(float(acct[k]))
-    snap["dual"] = dual
-    snap["converter"] = {"currency": conv.currency, "standard": conv.standard_currency, "scale": conv.scale, "is_cent": conv.cent_mode}
-    return snap
-
-
-@app.get("/account")
-async def account():
-    return state.snapshot().get("account", {})
-
-
-@app.get("/positions")
-async def positions():
-    return state.snapshot().get("positions", [])
-
-
-@app.get("/config")
-async def config():
-    return settings.model_dump(mode="json")
-
-
-@app.post("/control/start")
-async def start():
-    state.update(running=True, paused=False)
-    await bus.publish("control", {"action": "start"})
-    return {"ok": True}
-
-
-@app.post("/control/pause")
-async def pause():
-    state.update(paused=True)
-    await bus.publish("control", {"action": "pause"})
-    return {"ok": True}
-
-
-@app.post("/control/kill")
-async def kill(req: Request):
-    body = await req.json() if req.headers.get("content-type", "").startswith("application/json") else {}
-    if body.get("on", True):
-        if orchestrator:
-            orchestrator.risk.activate_kill()
-        state.update(kill_switch=True, paused=True)
-    else:
-        if orchestrator:
-            orchestrator.risk.deactivate_kill()
-        state.update(kill_switch=False)
-    return {"ok": True, "kill_switch": state.kill_switch}
-
-
-@app.post("/trade/open")
-async def trade_open(payload: dict):
-    if orchestrator is None:
-        return JSONResponse({"ok": False, "error": "orchestrator not ready"}, status_code=503)
-    req = OrderRequest(symbol=payload.get("symbol", "EURUSD"), side=Side(payload.get("side", "BUY")), volume=float(payload.get("volume", 0.01)), stop_loss_points=float(payload.get("stop_loss_points", settings.stop_loss_points)), take_profit_points=float(payload.get("take_profit_points", settings.take_profit_points)), comment="MANUAL MARKETSUPERBOT", magic=settings.magic_number)
-    result = await orchestrator.execute(req)
-    return {"ok": result.ok, "retcode": result.retcode, "ticket": result.ticket, "volume": result.volume, "price": result.price, "message": result.message, "dry_run": result.dry_run}
-
-
-@app.post("/trade/close")
-async def trade_close(payload: dict):
-    if orchestrator is None:
-        return JSONResponse({"ok": False, "error": "not ready"}, status_code=503)
-    ticket = int(payload.get("ticket", 0))
-    pos_list = await orchestrator.broker.positions()
-    for p in pos_list:
-        if p.ticket == ticket:
-            r = await orchestrator.broker.close_position(p)
-            return {"ok": r.ok, "retcode": r.retcode, "ticket": r.ticket, "message": r.message}
-    return JSONResponse({"ok": False, "error": "position not found"}, status_code=404)
-
-
-@app.websocket("/ws/stream")
-async def ws_stream(ws: WebSocket):
-    await ws.accept()
-    sockets.add(ws)
-    try:
-        await ws.send_json({"topic": "state.snapshot", "payload": state.snapshot()})
-        while True:
-            await ws.receive_text()
-    except WebSocketDisconnect:
-        pass
-    finally:
-        sockets.discard(ws)
-
 
 frontend_dir = Path("frontend/dist")
 
@@ -175,17 +107,10 @@ async def index():
 
 
 if frontend_dir.exists():
-    app.mount("/static", StaticFiles(directory=str(frontend_dir)), name="static")
-
-
-@app.get("/app")
-async def app_index():
-    p = frontend_dir / "index.html"
-    if p.exists():
-        return HTMLResponse(p.read_text(encoding="utf-8"))
-    return JSONResponse({"ok": False, "error": "frontend not built"}, status_code=404)
+    app.mount("/", StaticFiles(directory=str(frontend_dir), html=True), name="frontend")
 
 
 if __name__ == "__main__":
     import uvicorn
+    settings = get_settings()
     uvicorn.run(app, host=settings.api_host, port=settings.api_port, log_level=settings.log_level.lower())

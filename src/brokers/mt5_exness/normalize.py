@@ -42,3 +42,38 @@ def sl_tp_prices(side: str, entry: float, sl_points: float, tp_points: float, sp
     if side.upper() == "BUY":
         return round(entry - dist_sl, spec.digits), round(entry + dist_tp, spec.digits)
     return round(entry + dist_sl, spec.digits), round(entry - dist_tp, spec.digits)
+
+
+def estimate_pnl_at_price(side: str, entry: float, target: float, volume: float, spec) -> float:
+    if spec is None or volume <= 0:
+        return 0.0
+    direction = 1.0 if side.upper() == "BUY" else -1.0
+    if spec.trade_tick_value and spec.trade_tick_size:
+        return direction * ((target - entry) / spec.trade_tick_size) * spec.trade_tick_value * volume
+    if spec.trade_contract_size:
+        return direction * (target - entry) * spec.trade_contract_size * volume
+    return 0.0
+
+
+def validate_levels(side: str, entry: float, sl: float | None, tp: float | None, spec) -> list[str]:
+    errors: list[str] = []
+    if spec is None:
+        return ["spec_missing"]
+    min_dist = max(spec.stops_level * spec.point, 0.0)
+    eps = spec.point * 0.5
+    is_buy = side.upper() == "BUY"
+    if sl is not None and sl > 0:
+        if is_buy and sl >= entry - eps:
+            errors.append("sl_direction_invalid_buy_requires_sl_below_entry")
+        if not is_buy and sl <= entry + eps:
+            errors.append("sl_direction_invalid_sell_requires_sl_above_entry")
+        if abs(entry - sl) < min_dist - eps:
+            errors.append("sl_too_close_stops_level")
+    if tp is not None and tp > 0:
+        if is_buy and tp <= entry + eps:
+            errors.append("tp_direction_invalid_buy_requires_tp_above_entry")
+        if not is_buy and tp >= entry - eps:
+            errors.append("tp_direction_invalid_sell_requires_tp_below_entry")
+        if abs(entry - tp) < min_dist - eps:
+            errors.append("tp_too_close_stops_level")
+    return errors

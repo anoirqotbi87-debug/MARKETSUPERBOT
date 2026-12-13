@@ -1,8 +1,8 @@
+import { useState, useRef, useEffect } from 'react';
 import { useTelemetryStore } from '@/store/useTelemetryStore';
 import { Filter, Search, PauseCircle, PlayCircle, Trash2, Download, ChevronDown } from 'lucide-react';
 import { format } from 'date-fns';
-import type { LogEntry, LogLevel } from '@/types/telemetry';
-import { useState, useRef, useEffect } from 'react';
+import type { LogLevel } from '@/types/telemetry';
 
 const LEVEL_COLORS: Record<LogLevel, string> = {
   INFO: 'text-txt',
@@ -12,28 +12,15 @@ const LEVEL_COLORS: Record<LogLevel, string> = {
   TRADE: 'text-ok',
 };
 
-const LEVEL_ICONS: Record<LogLevel, string> = {
-  INFO: 'ℹ',
-  WARN: '⚠',
-  ERROR: '✕',
-  RISK: '🛡',
-  TRADE: '💰',
-};
-
 export function LogsPanel() {
-  const { logs, logFilter, logSearch, logAutoScroll, setLogFilter, setLogSearch, setLogAutoScroll, clearLogs } = useTelemetryStore(
-    (s) => ({
-      logs: s.logs,
-      logFilter: s.logFilter,
-      logSearch: s.logSearch,
-      logAutoScroll: s.logAutoScroll,
-      setLogFilter: s.setLogFilter,
-      setLogSearch: s.setLogSearch,
-      setLogAutoScroll: s.setLogAutoScroll,
-      clearLogs: s.clearLogs,
-    }),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  );
+  const logs = useTelemetryStore((s) => s.logs);
+  const logFilter = useTelemetryStore((s) => s.logFilter);
+  const logSearch = useTelemetryStore((s) => s.logSearch);
+  const logAutoScroll = useTelemetryStore((s) => s.logAutoScroll);
+  const setLogFilter = useTelemetryStore((s) => s.setLogFilter);
+  const setLogSearch = useTelemetryStore((s) => s.setLogSearch);
+  const setLogAutoScroll = useTelemetryStore((s) => s.setLogAutoScroll);
+  const clearLogs = useTelemetryStore((s) => s.clearLogs);
 
   const logContainerRef = useRef<HTMLDivElement>(null);
   const [showMetadata, setShowMetadata] = useState<Record<string, boolean>>({});
@@ -55,16 +42,15 @@ export function LogsPanel() {
 
   const handleScroll = () => {
     if (!logContainerRef.current) return;
-    const { scrollTop, scrollHeight, clientHeight } = logContainerRef.current;
-    const isAtBottom = scrollHeight - scrollTop - clientHeight < 50;
-    if (!isAtBottom) {
+    const { scrollTop } = logContainerRef.current;
+    if (scrollTop > 50) {
       setLogAutoScroll(false);
     }
   };
 
   useEffect(() => {
     if (logAutoScroll && logContainerRef.current) {
-      logContainerRef.current.scrollTop = logContainerRef.current.scrollHeight;
+      logContainerRef.current.scrollTop = 0;
     }
   }, [logs.length, logAutoScroll]);
 
@@ -164,9 +150,7 @@ export function LogsPanel() {
           filteredLogs.map((log, index) => (
             <div
               key={`${log.timestamp}-${index}`}
-              className={`flex gap-2 px-2 py-1.5 rounded border border-line/50 hover:bg-card/50 transition-colors ${
-                LEVEL_COLORS[log.level]
-              }`}
+              className={`flex gap-2 px-2 py-1.5 rounded border border-line/50 hover:bg-card/50 transition-colors ${LEVEL_COLORS[log.level]}`}
             >
               <span className="text-mut w-52 flex-shrink-0">{formatTime(log.timestamp)}</span>
               <span

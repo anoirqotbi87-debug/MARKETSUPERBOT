@@ -52,6 +52,7 @@ class TelemetryProvider(ABC):
     async def control_kill_switch(activate: bool) -> bool
     async def close_position(ticket: int) -> bool
     async def close_all_positions() -> bool
+    async def modify_position_levels(request: ModifyLevelsRequest) -> ModifyLevelsResponse
     def subscribe(callback) -> None
     def unsubscribe(callback) -> None
 ```
@@ -80,6 +81,9 @@ Simulates Exness Real Cent account (`currency="USC"`, `cent_scale=100.0`):
 | POST | `/api/control/kill-switch` | Activate/deactivate kill switch `{activate: bool}` |
 | POST | `/api/positions/{ticket}/close` | Close specific position |
 | POST | `/api/positions/close-all` | Close all positions |
+| POST | `/api/positions/{ticket}/levels` | Modify SL/TP (`ModifyLevelsRequest` avec `ticket`, `request_id`, `sl`, `tp`) -> `ModifyLevelsResponse` (`ok`, `rollback_to`, `impact`) ; rejet = rollback UI sur `rollback_to` |
+| GET | `/api/health` | Alias de `/health` |
+| POST | `/api/positions/{ticket}/levels` | Modify SL/TP for position (with impact estimate & rollback) |
 
 ## WebSocket Protocol
 
@@ -104,6 +108,13 @@ Simulates Exness Real Cent account (`currency="USC"`, `cent_scale=100.0`):
 - `log` - Single LogEntry
 - `config` - BotConfigPayload updates
 - `tick` - Raw tick `{symbol, bid, ask, time, spread_points}`
+- `POSITION_LEVELS_PENDING` - SL/TP en cours `{request_id, ticket, symbol, sl, tp}` (drag graphique, applique optimiste cote UI)
+- `POSITION_LEVELS_UPDATED` - SL/TP confirmes `{request_id, ticket, symbol, sl, tp, impact}`
+- `POSITION_LEVELS_REJECTED` - SL/TP rejetes `{request_id, ticket, symbol, error_code, message, rollback_to}` : le frontend restaure `rollback_to` automatiquement
+- `position_levels_pending` - SL/TP modification pending `{request_id, ticket, symbol, sl, tp}`
+- `position_levels_updated` - SL/TP updated `{request_id, ticket, symbol, sl, tp, impact}`
+- `position_levels_rejected` - SL/TP rejected `{request_id, ticket, symbol, error_code, message, rollback_to}`
+- `equity_curve` - Equity curve array `[float, ...]`
 
 ## Schemas (Pydantic v2)
 
@@ -191,11 +202,51 @@ risk_per_trade_pct: float = 0.5
 max_daily_loss_pct: float = 2.0
 max_drawdown_pct: float = 5.0
 max_open_positions: int = 3
+max_positions_per_symbol: int = 1
+max_total_lots: float = 0.10
+max_margin_usage_pct: float = 30.0
 max_spread_points: int = 300
 real_cent_max_lot: float = 0.01
+allow_min_lot_override: bool = False
+stop_loss_points: int = 150
+take_profit_points: float = 300
 ml_confidence_threshold: float = 0.62
+ml_model_path: str = "runtime/model.pkl"
 allow_live_trading: bool = False
 allow_real_cent_trading: bool = False
+dry_run: bool = True
+```
+
+### ModifyLevelsRequest
+```python
+request_id: str
+symbol: str
+sl: float | None
+tp: float | None
+source: str  # CHART_DRAG | CHART_INPUT | POSITION_DRAWER
+client_timestamp: str  # ISO8601
+expected_version: int
+```
+
+### ImpactEstimate
+```python
+estimated_loss_raw: float
+estimated_loss_standard: float
+estimated_profit_raw: float
+estimated_profit_standard: float
+```
+
+### ModifyLevelsResponse
+```python
+ok: bool
+retcode: int | None
+ticket: int
+sl: float
+tp: float
+rollback_to: Dict[str, float] | None
+impact: ImpactEstimate | None
+message: str
+error_code: str | None  # STOPS_LEVEL_VIOLATION, RISK_LIMIT_EXCEEDED, INVALID_PRICE_PRECISION, POSITION_CLOSED_OR_STALE, MT5_DISCONNECTED, POSITION_NOT_FOUND, INTERNAL_ERROR
 ```
 
 ## Frontend Stack
@@ -227,9 +278,9 @@ allow_real_cent_trading: bool = False
 - Symbol selector: EURUSDc, XAUUSDc, BTCUSDc
 - Timeframe: M1, M5, M15, H1, H4, D1
 - Live spread display
-- Candlestick chart with ML signal markers (BUY/SELL circles)
-- Position lines: Entry (dashed), SL (dotted red), TP (dotted green)
-- Equity curve toggle
+- Candlestick chart with ML signal markers (BUY/SELL circles) — filterable with tooltip (confidence, regime, spread, RiskManager decision)
+- **Interactive position lines**: Entry (dashed), SL (dotted red), TP (dotted green) — **drag to modify with live impact preview (points, %, dual currency)**
+- Equity / Balance / % Drawdown curve toggle with risk thresholds
 - Fullscreen mode
 - 60fps rendering via requestAnimationFrame batching
 
@@ -242,9 +293,11 @@ allow_real_cent_trading: bool = False
 - History tab (placeholder)
 
 ### ConfigPanel
-- Symbol/Suffix/Timeframe
-- Risk parameters (per-trade, daily loss, drawdown, max positions, spread, cent max lot)
-- ML threshold, Live/Cent trading toggles
+- Symbol/Suffix/Timeframe + **Display Mode** (Cent+Standard / Cent Only / Standard Only)
+- Risk parameters (per-trade, daily loss, drawdown, max positions, per-symbol, total lots, margin usage, spread, cent max lot, min lot override)
+- Strategy: SL/TP points, ML threshold, model path
+- Execution & Safety: Live/Cent trading toggles, Dry Run mode
+- **Named Presets** (Conservative/Balanced/Aggressive Cent, Demo Standard) — save/load/delete persistent
 - Locked in LIVE_MT5 mode
 - Agent status grid (HealthWatchdog, RiskGuard, LogRetention, DocSync)
 
@@ -255,6 +308,18 @@ allow_real_cent_trading: bool = False
 - Auto-scroll toggle
 - Expandable metadata
 - Export filtered to CSV
+
+### Keyboard Shortcuts (Global, disabled in input fields)
+| Key | Action |
+|-----|--------|
+| `?` | Toggle help modal |
+| `Space` | Pause / Resume bot |
+| `1` / `2` / `3` / `4` | Timeframe M1 / M5 / M15 / H1 |
+| `R` | Recenter / Auto-scale chart |
+| `G` | Toggle Chart / Equity curve |
+| `Alt + K` | Kill Switch modal (double confirm) |
+| `Alt + 1-5` | Switch tabs (Dashboard/Chart/Positions/Config/Logs) |
+| `Esc` | Close modals/panels |
 
 ## Configuration Persistence
 

@@ -1,8 +1,8 @@
+import React, { useState } from 'react';
 import { useTelemetryStore } from '@/store/useTelemetryStore';
-import { X, ChevronDown, ChevronUp, Clock, TrendingUp, TrendingDown, Brain, AlertTriangle } from 'lucide-react';
+import { X, Clock, AlertTriangle } from 'lucide-react';
 import { format, formatDistanceToNow } from 'date-fns';
 import { api } from '@/services/api';
-import type { PositionItem } from '@/types/telemetry';
 
 const COLUMNS = [
   { key: 'ticket', label: 'Ticket', width: 'w-24' },
@@ -19,14 +19,16 @@ const COLUMNS = [
 ];
 
 export function PositionsPanel() {
-  const { positions, account } = useTelemetryStore(
-    (s) => ({ positions: s.positions, account: s.account }),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    []
-  );
-
+  const positions = useTelemetryStore((s) => s.positions);
+  const account = useTelemetryStore((s) => s.account);
+  const logs = useTelemetryStore((s) => s.logs);
+  const pendingLevels = useTelemetryStore((s) => s.pendingLevels);
   const [activeTab, setActiveTab] = useState<'live' | 'history'>('live');
   const [expandedTicket, setExpandedTicket] = useState<number | null>(null);
+  const isCent = (account?.cent_scale ?? 1) > 1;
+  const currencyRaw = account?.currency ?? 'USD';
+  const currencyStd = currencyRaw === 'USC' ? 'USD' : currencyRaw.replace(/C$/, '');
+  const tradeLogs = logs.filter((l) => l.level === 'TRADE' || l.level === 'RISK');
 
   const handleClose = async (ticket: number) => {
     if (window.confirm(`Close position #${ticket}?`)) {
@@ -46,13 +48,15 @@ export function PositionsPanel() {
   };
 
   const formatPnL = (raw: number, standard: number) => {
-    const rawColor = raw >= 0 ? 'text-ok' : 'text-bad';
-    const stdColor = standard >= 0 ? 'text-ok' : 'text-bad';
+    const cls = raw >= 0 ? 'text-ok' : 'text-bad';
+    if (!isCent) {
+      return <span className={`font-mono text-sm ${cls}`}>{raw >= 0 ? '+' : ''}{raw.toFixed(2)} {currencyRaw}</span>;
+    }
     return (
       <span className="font-mono text-sm">
-        <span className={rawColor}>{raw >= 0 ? '+' : ''}{raw.toFixed(2)} USC</span>
+        <span className={cls}>{raw >= 0 ? '+' : ''}{raw.toFixed(2)} {currencyRaw}</span>
         {' '}
-        <span className={`text-mut ${stdColor}`}>({standard >= 0 ? '+' : ''}{standard.toFixed(2)} USD)</span>
+        <span className={`text-mut ${standard >= 0 ? 'text-ok' : 'text-bad'}`}>({standard >= 0 ? '+' : ''}{standard.toFixed(2)} {currencyStd})</span>
       </span>
     );
   };
@@ -70,7 +74,11 @@ export function PositionsPanel() {
     return (
       <div className="flex flex-col h-full">
         <div className="flex items-center justify-between px-4 py-2 border-b border-line bg-card/50">
-          <h2 className="font-semibold text-sm uppercase tracking-wider text-mut">Live Positions</h2>
+          <div className="flex items-center gap-2">
+            <h2 className="font-semibold text-sm uppercase tracking-wider text-mut">Live Positions</h2>
+            <button onClick={() => setActiveTab('history')} className="px-2 py-1 rounded text-xs text-mut hover:text-txt border border-line">Historique</button>
+            {Object.keys(pendingLevels).length > 0 && <span className="text-[10px] font-mono text-warn animate-pulse">SL/TP en cours…</span>}
+          </div>
           <div className="flex items-center gap-2">
             {positions.length > 0 && (
               <button
@@ -130,8 +138,8 @@ export function PositionsPanel() {
                       <td className="px-2 py-2">{formatPnL(pos.profit_raw, pos.profit_standard)}</td>
                       <td className="px-2 py-2">
                         <div className="flex items-center gap-1">
-                          <Brain className="w-3 h-3 text-acc" />
-                          <span className="font-mono text-xs {pos.ml_confidence >= 0.8 ? 'text-ok' : pos.ml_confidence >= 0.6 ? 'text-warn' : 'text-bad'}">
+                          <span className="w-3 h-3 text-acc" />
+                          <span className={`font-mono text-xs ${pos.ml_confidence >= 0.8 ? 'text-ok' : pos.ml_confidence >= 0.6 ? 'text-warn' : 'text-bad'}`}>
                             {(pos.ml_confidence * 100).toFixed(0)}%
                           </span>
                         </div>
@@ -182,14 +190,26 @@ export function PositionsPanel() {
   }
 
   return (
-    <div className="flex flex-col h-full p-4">
-      <div className="text-center text-mut py-8">
-        <Clock className="w-12 h-12 mx-auto mb-2 opacity-30" />
-        <p>Trade History</p>
-        <p className="text-xs mt-1">Historical trades and RiskManager rejections will be shown here</p>
+    <div className="flex flex-col h-full">
+      <div className="flex items-center gap-2 px-4 py-2 border-b border-line bg-card/50">
+        <button onClick={() => setActiveTab('live')} className="px-2 py-1 rounded text-xs text-mut">Live</button>
+        <button onClick={() => setActiveTab('history')} className="px-2 py-1 rounded text-xs bg-acc/20 text-acc">Historique / Risque</button>
+      </div>
+      <div className="flex-1 overflow-auto p-3 space-y-1.5 font-mono text-xs">
+        {tradeLogs.length === 0 ? (
+          <div className="text-center text-mut py-8">
+            <Clock className="w-10 h-10 mx-auto mb-2 opacity-30" />
+            <p>Aucun evenement trade/risque pour le moment</p>
+          </div>
+        ) : tradeLogs.map((log, i) => (
+          <div key={`${log.timestamp}-${i}`} className="border border-line/50 rounded px-2 py-1.5 hover:bg-card/50">
+            <span className={log.level === 'RISK' ? 'text-warn' : 'text-ok'}>{log.level}</span>{' '}
+            <span className="text-mut">{log.source}</span>{' '}
+            <span>{log.message}</span>
+            <div className="text-mut">{format(new Date(log.timestamp), 'yyyy-MM-dd HH:mm:ss')}</div>
+          </div>
+        ))}
       </div>
     </div>
   );
 }
-
-import { useState } from 'react';

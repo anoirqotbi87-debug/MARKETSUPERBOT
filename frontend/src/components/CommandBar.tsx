@@ -11,10 +11,10 @@ export function CommandBar() {
   const health = useTelemetryStore((s) => s.health);
   const account = useTelemetryStore((s) => s.account);
   const [killConfirm, setKillConfirm] = useState(false);
-  const [utcTime, setUtcTime] = useState(() => format(new Date(), 'HH:mm:ss UTC'));
+  const [utcTime, setUtcTime] = useState(() => format(new Date(), "HH:mm:ss 'UTC'"));
 
   useEffect(() => {
-    const id = setInterval(() => setUtcTime(format(new Date(), 'HH:mm:ss UTC')), 1000);
+    const id = setInterval(() => setUtcTime(format(new Date(), "HH:mm:ss 'UTC'")), 1000);
     return () => clearInterval(id);
   }, []);
 
