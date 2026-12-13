@@ -36,6 +36,7 @@ export function ChartPanel() {
   const candleSeriesRef = useRef<ISeriesApi<'Candlestick'> | null>(null);
   const equitySeriesRef = useRef<ISeriesApi<'Line'> | null>(null);
   const linesRef = useRef<Map<number, { entry: IPriceLine; sl: IPriceLine | null; tp: IPriceLine | null }>>(new Map());
+  const lastCandleDataRef = useRef<Array<{ time: UTCTimestamp; open: number; high: number; low: number; close: number }>>([]);
   const dragRef = useRef<{ ticket: number; kind: 'sl' | 'tp'; startPrice: number; currentPrice: number } | null>(null);
 
   const selectedSymbol = useTelemetryStore((s) => s.selectedSymbol);
@@ -100,7 +101,13 @@ export function ChartPanel() {
     const equitySeries = chart.addLineSeries({ color: '#2f81f7', lineWidth: 2, priceFormat: { type: 'price', precision: 2, minMove: 0.01 }, visible: false });
     equitySeriesRef.current = equitySeries;
     const ro = new ResizeObserver(() => {
-      if (containerRef.current) chart.resize(containerRef.current.clientWidth, containerRef.current.clientHeight);
+      if (containerRef.current) {
+        const w = containerRef.current.clientWidth;
+        const h = containerRef.current.clientHeight;
+        chart.resize(w, h);
+        const last = lastCandleDataRef.current;
+        if (w > 0 && h > 0 && last.length > 0) candleSeries.setData(last);
+      }
     });
     ro.observe(containerRef.current);
     return () => {
@@ -127,6 +134,7 @@ export function ChartPanel() {
     const byTime = new Map<number, (typeof symbolCandles)[number]>();
     symbolCandles.forEach((c) => byTime.set(c.time, c));
     const data = [...byTime.values()].sort((a, b) => a.time - b.time).map((c) => ({ time: c.time as UTCTimestamp, open: c.open, high: c.high, low: c.low, close: c.close }));
+    lastCandleDataRef.current = data;
     series.setData(data);
     if (showMlMarkers) {
       const times = new Set(data.map((d) => d.time as number));
