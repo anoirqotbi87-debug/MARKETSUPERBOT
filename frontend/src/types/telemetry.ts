@@ -84,6 +84,12 @@ export interface LogEntry {
   metadata: Record<string, unknown>;
 }
 
+export interface SlTpCalibrationEntry {
+  sl_points: number;
+  tp_points: number;
+  representative_symbol: string;
+}
+
 export interface BotConfigPayload {
   symbol: string;
   symbol_suffix: string;
@@ -100,6 +106,12 @@ export interface BotConfigPayload {
   allow_min_lot_override: boolean;
   stop_loss_points: number;
   take_profit_points: number;
+  sl_tp_profile: string;
+  metals_stop_loss_points?: number | null;
+  metals_take_profit_points?: number | null;
+  crypto_stop_loss_points?: number | null;
+  crypto_take_profit_points?: number | null;
+  calibration?: Record<string, SlTpCalibrationEntry> | null;
   ml_confidence_threshold: number;
   ml_model_path: string;
   allow_live_trading: boolean;

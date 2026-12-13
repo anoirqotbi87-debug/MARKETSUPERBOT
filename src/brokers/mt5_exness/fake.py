@@ -2,6 +2,8 @@ import random
 
 from src.brokers.mt5_exness.normalize import sl_tp_prices, validate_levels
 from src.core.models import AccountState, OrderResult, Position, Side, SymbolSpec, Tick, TradeMode
+from src.core.sl_tp import resolve_sl_tp_points
+from src.core.config import get_settings
 
 
 class FakeBroker:
@@ -61,7 +63,8 @@ class FakeBroker:
         tick = await self.tick(req.symbol)
         price = tick.ask if req.side == Side.BUY else tick.bid
         spec = await self.spec(req.symbol)
-        sl, tp = sl_tp_prices(req.side.value, price, req.stop_loss_points, req.take_profit_points, spec)
+        sl_pts, tp_pts = resolve_sl_tp_points(req.symbol, req.stop_loss_points, req.take_profit_points, settings=get_settings())
+        sl, tp = sl_tp_prices(req.side.value, price, sl_pts, tp_pts, spec)
         ticket = self.next_ticket
         self.next_ticket += 1
         resolved = await self.resolve_symbol(req.symbol)

@@ -73,8 +73,8 @@ class OrderRequest:
     symbol: str
     side: Side
     volume: float
-    stop_loss_points: float = 150
-    take_profit_points: float = 300
+    stop_loss_points: float | None = None
+    take_profit_points: float | None = None
     comment: str = "MARKETSUPERBOT"
     magic: int = 20261211
     entry_price: float | None = None

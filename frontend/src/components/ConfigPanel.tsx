@@ -36,6 +36,12 @@ const DEFAULT_CONFIG: BotConfigPayload = {
   allow_min_lot_override: false,
   stop_loss_points: 150,
   take_profit_points: 300,
+  sl_tp_profile: 'AUTO',
+  metals_stop_loss_points: null,
+  metals_take_profit_points: null,
+  crypto_stop_loss_points: null,
+  crypto_take_profit_points: null,
+  calibration: null,
   ml_confidence_threshold: 0.62,
   ml_model_path: 'runtime/model.pkl',
   allow_live_trading: false,
@@ -146,12 +152,12 @@ export function ConfigPanel() {
     localStorage.setItem('marketsuperbot_presets', JSON.stringify(updatedPresets));
   };
 
-  const handleChange = (key: keyof BotConfigPayload | 'display_mode', value: string | number | boolean) => {
+  const handleChange = (key: keyof BotConfigPayload | 'display_mode', value: string | number | boolean | null) => {
     if (key === 'display_mode') {
       setDisplayMode(value as any);
       localStorage.setItem('marketsuperbot_display_mode', value as string);
     } else {
-      setLocalConfig((prev) => ({ ...prev, [key]: value }));
+      setLocalConfig((prev) => ({ ...prev, [key]: value as any }));
       setDirty(true);
     }
     setSaved(false);
@@ -175,7 +181,7 @@ export function ConfigPanel() {
   };
 
   const handleLoadPreset = (preset: Preset) => {
-    setLocalConfig(preset.config);
+    setLocalConfig({ ...DEFAULT_CONFIG, ...preset.config });
     setDirty(true);
     setSaved(false);
     setError(null);
@@ -236,8 +242,12 @@ export function ConfigPanel() {
       title: 'Strategy & ML',
       icon: Brain,
       fields: [
-        { key: 'stop_loss_points', label: 'Stop Loss (points)', type: 'number', step: 10, min: 10, max: 5000 },
-        { key: 'take_profit_points', label: 'Take Profit (points)', type: 'number', step: 10, min: 10, max: 10000 },
+        { key: 'stop_loss_points', label: 'Stop Loss (points, réf. Forex)', type: 'number', step: 10, min: 10, max: 5000 },
+        { key: 'take_profit_points', label: 'Take Profit (points, réf. Forex)', type: 'number', step: 10, min: 10, max: 10000 },
+        { key: 'metals_stop_loss_points', label: 'Métaux SL (points, vide = auto)', type: 'number', step: 10, min: 1, max: 100000, placeholder: `auto (${Math.round((localConfig.stop_loss_points || 150) * 500 / 150)})` },
+        { key: 'metals_take_profit_points', label: 'Métaux TP (points, vide = auto)', type: 'number', step: 10, min: 1, max: 100000, placeholder: `auto (${Math.round((localConfig.take_profit_points || 300) * 1000 / 300)})` },
+        { key: 'crypto_stop_loss_points', label: 'Crypto SL (points, vide = auto)', type: 'number', step: 100, min: 1, max: 1000000, placeholder: `auto (${Math.round((localConfig.stop_loss_points || 150) * 100)})` },
+        { key: 'crypto_take_profit_points', label: 'Crypto TP (points, vide = auto)', type: 'number', step: 100, min: 1, max: 1000000, placeholder: `auto (${Math.round((localConfig.take_profit_points || 300) * 100)})` },
         { key: 'ml_confidence_threshold', label: 'ML Confidence Threshold', type: 'number', step: 0.01, min: 0.5, max: 0.95 },
         { key: 'ml_model_path', label: 'ML Model Path', type: 'text', placeholder: 'runtime/model.pkl' },
       ],
@@ -280,11 +290,16 @@ export function ConfigPanel() {
         return (
           <input
             type="number"
-            value={value as number}
-            onChange={(e) => handleChange(field.key, parseFloat(e.target.value) || 0)}
+            value={(value as number | null) ?? ''}
+            onChange={(e) => {
+              const raw = e.target.value;
+              const isClassOverride = field.key.startsWith('metals_') || field.key.startsWith('crypto_');
+              handleChange(field.key, raw === '' ? (isClassOverride ? null : 0) : parseFloat(raw) || 0);
+            }}
             step={field.step}
             min={field.min}
             max={field.max}
+            placeholder={field.placeholder}
             disabled={disabled}
             className="w-full px-3 py-2 bg-bg border border-line rounded-lg text-sm focus:outline-none focus:border-acc disabled:opacity-50"
           />

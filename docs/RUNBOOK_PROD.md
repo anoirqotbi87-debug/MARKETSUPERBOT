@@ -42,6 +42,7 @@ python scripts/test_real_mt5.py --live --confirm EXECUTE_REAL_CENT  # reel Cent 
 - Glisser la ligne SL (rouge) ou TP (verte) d'une position sur le graphique : apercu d'impact estime (perte/profit, double echelle si Cent).
 - Relacher = `POST /api/positions/{ticket}/levels` (optimiste cote UI) ; evenements WS `POSITION_LEVELS_PENDING` puis `POSITION_LEVELS_UPDATED` (confirme) ou `POSITION_LEVELS_REJECTED` (rollback visuel automatique sur les anciens niveaux).
 - Validation serveur : direction SL/TP coherente, distance >= `stops_level`, `order_check` avant envoi.
+- Ordres automatiques : les points SL/TP configures sont la **reference Forex** ; `Settings.points_for_symbol()` derive les points par classe d'actif avant envoi (voir section 11).
 
 ## 5. Raccourcis clavier (hors champs de saisie)
 `Space` Start/Pause, `1`-`4` timeframes M1/M5/M15/H1, `Alt+1`-`5` onglets, `R` recentrer, `G` graphique/equite, `Alt+K` Kill-Switch (confirmation), `Esc` fermer, `?` aide.
@@ -53,7 +54,7 @@ python scripts/test_real_mt5.py --live --confirm EXECUTE_REAL_CENT  # reel Cent 
 ## 7. Verification avant prod
 ```powershell
 $env:OPENBLAS_NUM_THREADS=1; $env:OMP_NUM_THREADS=1; $env:MKL_NUM_THREADS=1; $env:USE_FAKE_BROKER=true
-python -m pytest tests -q          # 16 tests (risque, Cent/Standard, niveaux, API, ML sans lookahead)
+python -m pytest tests -q          # 19 tests (risque, Cent/Standard, niveaux, API, ML sans lookahead, calibrage SL/TP par classe)
 python -m ruff check src tests scripts
 cd frontend; npm run build         # tsc + vite
 ```
@@ -65,3 +66,50 @@ Un mot de passe MT5 reel avait ete trouve dans le working tree local de `.env.ex
 - Modele ML actuel ~50% d'accuracy : proba ~0.50 < seuil 0.62, donc pas d'ordre automatique tant qu'il n'a pas d'avantage predictif (voulu).
 - Authentification API absente : service a lier sur `127.0.0.1` uniquement en l'etat ; ajouter auth avant toute exposition reseau.
 - `runtime/model.pkl` et `config/runtime_config.json` sont generes localement et ignores par Git.
+
+## 10. Calibrage SL/TP par classe d'actif
+- Reference Forex : `STOP_LOSS_POINTS=150`, `TAKE_PROFIT_POINTS=300` (points de symbole 5 chiffres).
+- Metaux (XAU*/XAG*) : derive (500, 1000) — sur point 0.01, SL 5.00 / TP 10.00.
+- Crypto (BTC*/ETH*/...) : derive (15000, 30000) — sur point 0.01, SL 150 / TP 300.
+- Surcharges explicites (vide = derive) : `METALS_STOP_LOSS_POINTS`, `METALS_TAKE_PROFIT_POINTS`, `CRYPTO_STOP_LOSS_POINTS`, `CRYPTO_TAKE_PROFIT_POINTS` (fichier `.env`, `config/runtime_config.json`, ConfigPanel).
+- Validation systematique : `RiskManager.evaluate_order` rejet l'ordre si `sl` ou `tp` est trop proche de l'entree (distance < max(`stops_level`, spread) * point) ; `validate_levels` applique la meme contrainte pour les modifications SL/TP ; `sl_tp_prices` borne les distances a `max(stops_level * point, spread * point)`.
+- Resolution des OrderRequest sans valeurs explicites : `Settings.points_for_symbol(symbol)` (src/core/config.py) ; `src/core/sl_tp.py:resolve_sl_tp_points` est le point d'entree unique (valeurs explicites priment).
+
+## 11. Procédure de reouverture du marche (validation Demo)
+1. Rotation du mot de passe MT5 (SEC-001) et creation du `.env` local depuis `.env.example` (identifiants vides = session terminal deja connectee). Garder `ALLOW_LIVE_TRADING=false` et `ALLOW_REAL_CENT_TRADING=false` tant que la validation Demo n'est pas complete.
+2. Vérifier dans MT5 que le trading algorithmique est autorise : `Outils > Options > Conseillers experts > Autoriser le trading algorithmique`. Verifier qu'aucun processus orphelin n'occupe le port 8000 (API strictement sur `127.0.0.1`).
+3. Exécuter `python scripts/test_real_mt5.py --live --confirm EXECUTE_DEMO` pour valider le cycle complet open/modify/close sur compte Démo, suivi du test dashboard réel (drag SL/TP, rollback `10016` / rejet, Kill-Switch).
+- `EXECUTE_REAL_CENT` reste strictement conditionné à une validation explicite séparée, après succès complet sur Démo.
+
+## 10. Protocole de reouverture Demo (semaine, marche ouverte)
+Etape 1 — Rotation SEC-001 et `.env` local (cote utilisateur) :
+1. Changer le mot de passe MT5 dans l'espace client Exness (rotation recommandee apres l'incident secret du 2026-12-13).
+2. Creer le `.env` local depuis `.env.example` : `Copy-Item .env.example .env`. Laisser `MT5_LOGIN`/`MT5_PASSWORD`/`MT5_SERVER` vides pour reutiliser la session du terminal deja connecte (recommande) ; ne jamais committer `.env`.
+3. Verifier que `ALLOW_LIVE_TRADING=false` et `ALLOW_REAL_CENT_TRADING=false` restent dans `.env` pour ce test Demo.
+4. Ouvrir le terminal MT5 sur le compte Demo vise, trading algorithmique active.
+
+Etape 2 — Cycle reel complet Demo (`open/modify/close`) :
+```powershell
+python scripts/test_real_mt5.py --live --confirm EXECUTE_DEMO
+```
+Succes attendu : connexion au compte Demo (`mode=DEMO` dans la sortie), `open ok=True` avec ticket (micro-lot `volume_min`, SL/TP calibres par classe via `points_for_symbol`), `modify ok=True`, `close ok=True`, historique de deals du jour >= 1. Echec `10018 Market closed` hors horaires de marche = environnement, pas un bug : rejouer pendant les heures de marche du symbole. Le script refuse tout compte reel sans `EXECUTE_REAL_CENT` + doubles verrous `.env` (ne pas utiliser pour ce protocole).
+
+Etape 3 — Verification dashboard en conditions reelles :
+```powershell
+$env:USE_FAKE_BROKER="false"; $env:DRY_RUN="false"
+python -m uvicorn src.api.app:app --host 127.0.0.1 --port 8000
+cd frontend; npm run dev -- --host 127.0.0.1 --port 5173
+```
+Verifier : `/health` (`mt5_connected=true`, `bot_state=RUNNING`), WS `/ws/telemetry` (`init`/`candles`/`tick`), KPI et courbe d'equity alimentes par le compte Demo reel. Puis sur une position Demo ouverte par le script ou manuellement dans MT5 : (a) drag SL/TP valide -> `POSITION_LEVELS_UPDATED`, niveaux confirmes cote serveur ; (b) drag invalide (ex. SL place entre entree et prix courant sur un BUY, distance < `stops_level`) -> rejet `10016 STOPS_LEVEL_VIOLATION` + `POSITION_LEVELS_REJECTED` + rollback visuel sur les anciens niveaux ; (c) bouton KILL SWITCH (ou `Alt+K`) -> `health.kill_switch=true`, blocage des ouvertures et des modifications SL/TP ; desactiver via le meme bouton puis relancer via Start.
+
+## 11. Calibrage SL/TP par classe d'actif
+Les reglages `STOP_LOSS_POINTS`/`TAKE_PROFIT_POINTS` (defaut 150/300) sont la reference **Forex** (point 0.00001 : 150 pts = 0.0015). `src/core/asset_class.py` derive les points par symbole (`Settings.points_for_symbol`), appliques par l'orchestrateur (`src/main.py`), le script de test (`scripts/test_real_mt5.py`) et exposes au dashboard (table `calibration` de `GET /api/config`, champs de surcharge dans ConfigPanel) :
+
+| Classe | Classification | Defaut SL/TP (points) | Exemple (point 0.01) |
+|---|---|---|---|
+| Forex | paires 6 lettres (EURUSD, GBPJPY...) | 150 / 300 (reference, inchange) | — (point 0.00001 : 0.0015 / 0.0030) |
+| Metaux | XAU, XAG, XPT, XPD | 500 / 1000 (x500/150, x1000/300) | XAUUSD : SL 5.00 / TP 10.00 |
+| Crypto | BTC, ETH, LTC, XRP, SOL... | 15000 / 30000 (x100) | BTCUSD : SL 150 / TP 300 |
+| Autre | indices et inconnus (US30...) | 150 / 300 (repli Forex) | verifier `stops_level` de la spec |
+
+Regles : ajuster la reference Forex met a l'echelle les autres classes proportionnellement ; surcharges explicites optionnelles `METALS_STOP_LOSS_POINTS`, `METALS_TAKE_PROFIT_POINTS`, `CRYPTO_STOP_LOSS_POINTS`, `CRYPTO_TAKE_PROFIT_POINTS` (vides = derivation automatique, champs equivalents dans ConfigPanel). `RiskManager.evaluate_order` rejette tout SL/TP dont la distance en points est inferieure a `stops_level` (`sl_too_close_stops_level`), en plus du controle de spread existant. Retrocompatibilite : un `config/runtime_config.json` sans les nouvelles cles reste valide (surcharges `None`).

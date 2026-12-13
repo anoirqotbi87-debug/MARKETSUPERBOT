@@ -161,6 +161,12 @@ class BotConfigPayload(BaseModel):
     allow_min_lot_override: bool = False
     stop_loss_points: int = 150
     take_profit_points: float = 300
+    sl_tp_profile: str = "AUTO"
+    metals_stop_loss_points: float | None = None
+    metals_take_profit_points: float | None = None
+    crypto_stop_loss_points: float | None = None
+    crypto_take_profit_points: float | None = None
+    calibration: dict[str, Any] | None = None
     ml_confidence_threshold: float = 0.62
     ml_model_path: str = "runtime/model.pkl"
     allow_live_trading: bool = False

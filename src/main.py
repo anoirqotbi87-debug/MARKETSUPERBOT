@@ -90,7 +90,8 @@ class BotOrchestrator:
         await self.bus.publish("signal", {"symbol": signal.symbol, "side": signal.side.value if signal.side else None, "proba": signal.proba, "reason": signal.reason})
         snap = self.state.snapshot()
         if signal.side and snap.get("running") and not snap.get("paused") and not snap.get("kill_switch") and not self.risk.kill_switch:
-            req = OrderRequest(symbol=symbol, side=signal.side, volume=spec.volume_min, stop_loss_points=float(self.s.stop_loss_points), take_profit_points=float(self.s.take_profit_points), comment=f"ML{signal.proba:.2f} MSB", magic=self.s.magic_number, entry_price=tick.ask if signal.side.value == "BUY" else tick.bid)
+            sl_pts, tp_pts = self.s.points_for_symbol(symbol)
+            req = OrderRequest(symbol=symbol, side=signal.side, volume=spec.volume_min, stop_loss_points=sl_pts, take_profit_points=tp_pts, comment=f"ML{signal.proba:.2f} MSB", magic=self.s.magic_number, entry_price=tick.ask if signal.side.value == "BUY" else tick.bid)
             await self.execute(req)
 
     async def refresh_state(self):

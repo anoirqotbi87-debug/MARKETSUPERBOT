@@ -59,7 +59,7 @@ def validate_levels(side: str, entry: float, sl: float | None, tp: float | None,
     errors: list[str] = []
     if spec is None:
         return ["spec_missing"]
-    min_dist = max(spec.stops_level * spec.point, 0.0)
+    min_dist = max(spec.stops_level * spec.point, spec.spread_points * spec.point, 0.0)
     eps = spec.point * 0.5
     is_buy = side.upper() == "BUY"
     if sl is not None and sl > 0:

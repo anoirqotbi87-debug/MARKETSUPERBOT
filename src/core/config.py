@@ -3,6 +3,8 @@ from functools import lru_cache
 from pydantic import Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from src.core.asset_class import calibrated_points
+
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
@@ -35,6 +37,11 @@ class Settings(BaseSettings):
     allow_min_lot_override: bool = False
     stop_loss_points: int = Field(default=150, ge=1)
     take_profit_points: float = Field(default=300, ge=1)
+    sl_tp_profile: str = "AUTO"
+    metals_stop_loss_points: float | None = Field(default=None, ge=1, le=1_000_000)
+    metals_take_profit_points: float | None = Field(default=None, ge=1, le=1_000_000)
+    crypto_stop_loss_points: float | None = Field(default=None, ge=1, le=1_000_000)
+    crypto_take_profit_points: float | None = Field(default=None, ge=1, le=1_000_000)
     ml_threshold: float = Field(default=0.62, ge=0.0, le=1.0)
     ml_model_path: str = "runtime/model.pkl"
     api_host: str = "127.0.0.1"
@@ -48,6 +55,14 @@ class Settings(BaseSettings):
     def _tf_upper(cls, v: str) -> str:
         return v.strip().upper() or "M5"
 
+    @field_validator("sl_tp_profile")
+    @classmethod
+    def _sl_tp_profile(cls, v: str) -> str:
+        v = (v or "AUTO").strip().upper()
+        if v not in {"AUTO", "FOREX", "METALS", "CRYPTO"}:
+            raise ValueError("sl_tp_profile must be one of AUTO, FOREX, METALS, CRYPTO")
+        return v
+
     @property
     def mt5_password_plain(self) -> str:
         return self.mt5_password.get_secret_value() if self.mt5_password else ""
@@ -55,6 +70,17 @@ class Settings(BaseSettings):
     @property
     def symbol_list(self) -> list[str]:
         return [s.strip().upper() for s in self.symbols.split(",") if s.strip()]
+
+    def points_for_symbol(self, symbol: str) -> tuple[float, float]:
+        return calibrated_points(
+            symbol,
+            self.stop_loss_points,
+            self.take_profit_points,
+            metals_sl=self.metals_stop_loss_points,
+            metals_tp=self.metals_take_profit_points,
+            crypto_sl=self.crypto_stop_loss_points,
+            crypto_tp=self.crypto_take_profit_points,
+        )
 
 
 @lru_cache(maxsize=1)

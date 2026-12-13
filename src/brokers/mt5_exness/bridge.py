@@ -6,6 +6,7 @@ from typing import Any
 from src.brokers.mt5_exness.normalize import filling_mode, normalize_price, normalize_volume, sl_tp_prices, validate_levels
 from src.core.cent import CentConverter, is_cent_currency
 from src.core.models import AccountState, OrderRequest, OrderResult, Position, Side, SymbolSpec, Tick, TradeMode
+from src.core.sl_tp import resolve_sl_tp_points
 
 log = logging.getLogger(__name__)
 TIMEFRAMES = {"M1": "TIMEFRAME_M1", "M5": "TIMEFRAME_M5", "M15": "TIMEFRAME_M15", "H1": "TIMEFRAME_H1", "H4": "TIMEFRAME_H4", "D1": "TIMEFRAME_D1"}
@@ -194,7 +195,8 @@ class ExnessMT5Bridge:
         spec = self._specs.get(resolved) or self._spec_sync(resolved)
         tick = self._tick_sync(resolved)
         entry = tick.ask if req.side == Side.BUY else tick.bid
-        sl, tp = sl_tp_prices(req.side.value, entry, req.stop_loss_points, req.take_profit_points, spec)
+        sl_pts, tp_pts = resolve_sl_tp_points(req.symbol, req.stop_loss_points, req.take_profit_points, settings=self.s)
+        sl, tp = sl_tp_prices(req.side.value, entry, sl_pts, tp_pts, spec)
         vol, status = normalize_volume(req.volume, spec.volume_min, spec.volume_max, spec.volume_step)
         if status == "below_min":
             raise ValueError(f"volume {req.volume} below_min {spec.volume_min}")

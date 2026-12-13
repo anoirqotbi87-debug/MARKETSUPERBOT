@@ -387,6 +387,16 @@ class MockExnessCentStream(TelemetryProvider):
         return logs[:count] if count > 0 else logs
 
     def get_config(self) -> BotConfigPayload:
+        from src.core.asset_class import calibration_table
+
+        self._config.calibration = calibration_table(
+            self._config.stop_loss_points,
+            self._config.take_profit_points,
+            metals_sl=self._config.metals_stop_loss_points,
+            metals_tp=self._config.metals_take_profit_points,
+            crypto_sl=self._config.crypto_stop_loss_points,
+            crypto_tp=self._config.crypto_take_profit_points,
+        )
         return self._config
 
     async def set_config(self, config: BotConfigPayload) -> bool:

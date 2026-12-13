@@ -45,6 +45,11 @@ def _apply_runtime_config(settings) -> None:
     settings.max_positions_per_symbol = cfg.max_positions_per_symbol
     settings.stop_loss_points = int(cfg.stop_loss_points)
     settings.take_profit_points = float(cfg.take_profit_points)
+    settings.sl_tp_profile = cfg.sl_tp_profile
+    settings.metals_stop_loss_points = getattr(cfg, "metals_stop_loss_points", None)
+    settings.metals_take_profit_points = getattr(cfg, "metals_take_profit_points", None)
+    settings.crypto_stop_loss_points = getattr(cfg, "crypto_stop_loss_points", None)
+    settings.crypto_take_profit_points = getattr(cfg, "crypto_take_profit_points", None)
     settings.dry_run = cfg.dry_run
     if cfg.symbol_suffix:
         settings.exness_symbol_suffix = cfg.symbol_suffix

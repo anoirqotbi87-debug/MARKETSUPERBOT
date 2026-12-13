@@ -204,3 +204,68 @@ async def test_api_modify_levels_mock_ok_and_rollback(monkeypatch):
         })
         assert ok.status_code == 200 and ok.json()["ok"] is True
         assert ok.json()["impact"] is not None
+
+
+def test_asset_class_classification_and_calibration():
+    from src.core.asset_class import AssetClass, calibrated_points, classify_symbol
+
+    assert classify_symbol("EURUSD") is AssetClass.FOREX
+    assert classify_symbol("EURUSDm") is AssetClass.FOREX
+    assert classify_symbol("GBPJPYc") is AssetClass.FOREX
+    assert classify_symbol("XAUUSD") is AssetClass.METALS
+    assert classify_symbol("XAUUSDm") is AssetClass.METALS
+    assert classify_symbol("XAGUSD") is AssetClass.METALS
+    assert classify_symbol("BTCUSD") is AssetClass.CRYPTO
+    assert classify_symbol("BTCUSDm") is AssetClass.CRYPTO
+    assert classify_symbol("ETHUSD") is AssetClass.CRYPTO
+    assert classify_symbol("US30") is AssetClass.OTHER
+    assert calibrated_points("EURUSD", 150, 300) == (150.0, 300.0)
+    assert calibrated_points("XAUUSD", 150, 300) == (500.0, 1000.0)
+    assert calibrated_points("BTCUSD", 150, 300) == (15000.0, 30000.0)
+    assert calibrated_points("BTCUSD", 200, 400) == (20000.0, 40000.0)
+    assert calibrated_points("XAUUSD", 200, 400) == (667.0, 1333.0)
+    assert calibrated_points("BTCUSD", 150, 300, crypto_sl=9000, crypto_tp=18000) == (9000.0, 18000.0)
+    assert calibrated_points("US30", 150, 300) == (150.0, 300.0)
+    from src.core.sl_tp import resolve_sl_tp_points
+
+    assert resolve_sl_tp_points("BTCUSD", 9000, 18000) == (9000.0, 18000.0)
+    assert resolve_sl_tp_points("BTCUSD", None, None) == (15000.0, 30000.0)
+    assert resolve_sl_tp_points("EURUSD", None, None) == (150.0, 300.0)
+
+
+def test_settings_points_for_symbol_and_legacy_payload_compat():
+    from src.api.schemas import BotConfigPayload
+
+    s = Settings(_env_file=None)
+    assert s.points_for_symbol("EURUSD") == (150.0, 300.0)
+    assert s.points_for_symbol("XAUUSD") == (500.0, 1000.0)
+    assert s.points_for_symbol("BTCUSD") == (15000.0, 30000.0)
+    s.crypto_stop_loss_points = 9000
+    assert s.points_for_symbol("BTCUSD") == (9000.0, 30000.0)
+    legacy = BotConfigPayload.model_validate({"stop_loss_points": 150, "take_profit_points": 300})
+    assert legacy.metals_stop_loss_points is None
+    assert legacy.crypto_take_profit_points is None
+    assert legacy.calibration is None
+
+
+@pytest.mark.asyncio
+async def test_risk_rejects_sl_tp_below_stops_level():
+    from src.core.models import AccountState, TradeMode
+
+    s = Settings(_env_file=None)
+    s.allow_live_trading = True
+    s.allow_real_cent_trading = True
+    rm = RiskManager(s)
+    acct = AccountState(currency="USC", trade_mode=TradeMode.REAL, balance=15000, equity=15000, margin_free=15000, is_cent=True)
+    btc = SymbolSpec(symbol="BTCUSDm", base_symbol="BTCUSD", digits=2, point=0.01, volume_min=0.01, volume_max=50, volume_step=0.01, trade_contract_size=1.0, stops_level=20000, spread_points=10, trade_tick_value=0.01, trade_tick_size=0.01)
+    legacy_req = OrderRequest(symbol="BTCUSD", side=Side.BUY, volume=0.01, stop_loss_points=150, take_profit_points=300)
+    dec = await rm.evaluate_order(legacy_req, btc, acct, [])
+    assert not dec.allowed and dec.reasons[0] == "sl_too_close_stops_level"
+    sl_pts, tp_pts = s.points_for_symbol("BTCUSD")
+    assert sl_pts == 15000.0 and tp_pts == 30000.0
+    calibrated_req = OrderRequest(symbol="BTCUSD", side=Side.BUY, volume=0.01, stop_loss_points=sl_pts, take_profit_points=tp_pts)
+    dec2 = await rm.evaluate_order(calibrated_req, btc, acct, [])
+    assert not dec2.allowed and dec2.reasons[0] == "sl_too_close_stops_level"
+    btc2 = SymbolSpec(symbol="BTCUSDm", base_symbol="BTCUSD", digits=2, point=0.01, volume_min=0.01, volume_max=50, volume_step=0.01, trade_contract_size=1.0, stops_level=10000, spread_points=10, trade_tick_value=0.01, trade_tick_size=0.01)
+    dec3 = await rm.evaluate_order(calibrated_req, btc2, acct, [])
+    assert dec3.allowed

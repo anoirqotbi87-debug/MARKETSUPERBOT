@@ -3,6 +3,7 @@ import logging
 from src.brokers.mt5_exness.normalize import estimate_pnl_at_price, normalize_volume, validate_levels
 from src.core.cent import CentConverter
 from src.core.models import AccountState, OrderRequest, RiskDecision, TradeMode
+from src.core.sl_tp import resolve_sl_tp_points, validate_sl_tp_points
 
 log = logging.getLogger(__name__)
 
@@ -57,6 +58,11 @@ class RiskManager:
                 return RiskDecision(allowed=False, reasons=["real_cent_not_allowed"])
             if account.is_cent and trades_today >= self.s.real_cent_max_trades:
                 return RiskDecision(allowed=False, reasons=["real_cent_max_trades"])
+        sl_pts, tp_pts = resolve_sl_tp_points(req.symbol, req.stop_loss_points, req.take_profit_points, getattr(self.s, "sl_tp_profile", None), settings=self.s)
+        if spec is not None:
+            sl_tp_errors = validate_sl_tp_points(sl_pts, tp_pts, spec)
+            if sl_tp_errors:
+                return RiskDecision(allowed=False, reasons=sl_tp_errors)
         self.update_day(account)
         daily = self.daily_loss_pct(account)
         if self.day_start_equity and self.day_start_equity > 0 and daily >= self.s.max_daily_loss_pct:
@@ -75,7 +81,7 @@ class RiskManager:
         converter = CentConverter(account.currency, cent_mode=account.is_cent)
         risk_amount = converter.risk_amount(account.equity, self.s.risk_per_trade_pct, self.s.risk_fixed_amount)
         dec.risk_amount = risk_amount
-        lpl = self.loss_per_lot(spec, req.stop_loss_points)
+        lpl = self.loss_per_lot(spec, sl_pts)
         dec.loss_per_lot = lpl
         if lpl <= 0:
             raw_lots = spec.volume_min if self.s.allow_min_lot_override else 0.0
@@ -109,7 +115,7 @@ class RiskManager:
         dec.estimated_margin = margin_estimate
         if req.entry_price:
             from src.brokers.mt5_exness.normalize import sl_tp_prices
-            _sl, tp_price = sl_tp_prices(req.side.value, req.entry_price, req.stop_loss_points, req.take_profit_points, spec)
+            _sl, tp_price = sl_tp_prices(req.side.value, req.entry_price, sl_pts, tp_pts, spec)
             dec.estimated_profit_at_tp = estimate_pnl_at_price(req.side.value, req.entry_price, tp_price, vol, spec)
         dec.reasons = ["ok", f"risk={risk_amount:.2f} {account.currency} loss_per_lot={lpl:.2f} raw={raw_lots:.4f}"]
         return dec

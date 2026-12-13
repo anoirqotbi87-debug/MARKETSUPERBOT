@@ -51,7 +51,8 @@ async def main() -> int:
     vol = spec.volume_min
     if is_real:
         vol = min(vol, s.real_cent_max_lot)
-    req = OrderRequest(symbol=args.symbol, side=Side.BUY, volume=vol, stop_loss_points=float(s.stop_loss_points), take_profit_points=float(s.take_profit_points), comment="TESTREAL MSB", magic=s.magic_number)
+    sl_pts, tp_pts = s.points_for_symbol(args.symbol)
+    req = OrderRequest(symbol=args.symbol, side=Side.BUY, volume=vol, stop_loss_points=sl_pts, take_profit_points=tp_pts, comment="TESTREAL MSB", magic=s.magic_number)
     result = await orch.execute(req)
     print(f"open ok={result.ok} retcode={result.retcode} ticket={result.ticket} price={result.price} msg={result.message}")
     if not result.ok or not result.ticket:

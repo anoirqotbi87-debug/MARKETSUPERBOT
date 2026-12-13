@@ -35,6 +35,7 @@ from src.api.schemas import (
     ImpactEstimate,
 )
 from src.api.provider import TelemetryProvider, MockExnessCentStream
+from src.core.asset_class import calibration_table
 
 log = logging.getLogger(__name__)
 
@@ -541,6 +542,19 @@ class RealTelemetryProvider(TelemetryProvider):
             allow_min_lot_override=self._settings.allow_min_lot_override,
             stop_loss_points=self._settings.stop_loss_points,
             take_profit_points=self._settings.take_profit_points,
+            sl_tp_profile=self._settings.sl_tp_profile,
+            metals_stop_loss_points=self._settings.metals_stop_loss_points,
+            metals_take_profit_points=self._settings.metals_take_profit_points,
+            crypto_stop_loss_points=self._settings.crypto_stop_loss_points,
+            crypto_take_profit_points=self._settings.crypto_take_profit_points,
+            calibration=calibration_table(
+                self._settings.stop_loss_points,
+                self._settings.take_profit_points,
+                metals_sl=self._settings.metals_stop_loss_points,
+                metals_tp=self._settings.metals_take_profit_points,
+                crypto_sl=self._settings.crypto_stop_loss_points,
+                crypto_tp=self._settings.crypto_take_profit_points,
+            ),
             ml_confidence_threshold=self._settings.ml_threshold,
             ml_model_path=self._settings.ml_model_path,
             allow_live_trading=self._settings.allow_live_trading,
@@ -562,6 +576,11 @@ class RealTelemetryProvider(TelemetryProvider):
         s.allow_min_lot_override = config.allow_min_lot_override
         s.stop_loss_points = int(config.stop_loss_points)
         s.take_profit_points = config.take_profit_points
+        s.sl_tp_profile = config.sl_tp_profile
+        s.metals_stop_loss_points = config.metals_stop_loss_points
+        s.metals_take_profit_points = config.metals_take_profit_points
+        s.crypto_stop_loss_points = config.crypto_stop_loss_points
+        s.crypto_take_profit_points = config.crypto_take_profit_points
         s.ml_threshold = config.ml_confidence_threshold
         s.ml_model_path = config.ml_model_path
         s.allow_live_trading = config.allow_live_trading
