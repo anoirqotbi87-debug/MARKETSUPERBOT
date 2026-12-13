@@ -21,3 +21,4 @@ dist/
 Thumbs.db
 node_modules/
 config/runtime_config.json
+.kilo/

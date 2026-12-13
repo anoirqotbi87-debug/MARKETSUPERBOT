@@ -152,7 +152,7 @@ async def control_pause() -> dict[str, Any]:
 @router.post("/api/control/kill-switch")
 async def control_kill_switch(request: Request) -> dict[str, Any]:
     body = await request.json()
-    activate = body.get("activate", True)
+    activate = body.get("activate", body.get("active", True))
     ok = await _provider.control_kill_switch(activate)
     return {"ok": ok, "kill_switch": activate}
 

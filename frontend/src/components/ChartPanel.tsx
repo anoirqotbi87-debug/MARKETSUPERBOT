@@ -37,6 +37,8 @@ export function ChartPanel() {
   const equitySeriesRef = useRef<ISeriesApi<'Line'> | null>(null);
   const linesRef = useRef<Map<number, { entry: IPriceLine; sl: IPriceLine | null; tp: IPriceLine | null }>>(new Map());
   const lastCandleDataRef = useRef<Array<{ time: UTCTimestamp; open: number; high: number; low: number; close: number }>>([]);
+  const prevSymbolRef = useRef<string>('');
+  const prevCandleLenRef = useRef<number>(0);
   const dragRef = useRef<{ ticket: number; kind: 'sl' | 'tp'; startPrice: number; currentPrice: number } | null>(null);
 
   const selectedSymbol = useTelemetryStore((s) => s.selectedSymbol);
@@ -136,6 +138,11 @@ export function ChartPanel() {
     const data = [...byTime.values()].sort((a, b) => a.time - b.time).map((c) => ({ time: c.time as UTCTimestamp, open: c.open, high: c.high, low: c.low, close: c.close }));
     lastCandleDataRef.current = data;
     series.setData(data);
+    if (data.length > 0 && chartRef.current && (prevSymbolRef.current !== selectedSymbol || prevCandleLenRef.current === 0)) {
+      chartRef.current.timeScale().setVisibleRange({ from: data[0].time, to: data[data.length - 1].time });
+    }
+    prevSymbolRef.current = selectedSymbol;
+    prevCandleLenRef.current = data.length;
     if (showMlMarkers) {
       const times = new Set(data.map((d) => d.time as number));
       const markers = symbolSignals
@@ -157,10 +164,10 @@ export function ChartPanel() {
   useEffect(() => {
     const series = equitySeriesRef.current;
     if (!series || equityCurve.length === 0) return;
-    const now = Math.floor(Date.now() / 1000);
-    const t0 = now - equityCurve.length * 60;
+    const lastCandleTime = symbolCandles.length > 0 ? symbolCandles[symbolCandles.length - 1].time : Math.floor(Date.now() / 1000);
+    const t0 = lastCandleTime - equityCurve.length * 60;
     series.setData(equityCurve.map((value, i) => ({ time: (t0 + i * 60) as UTCTimestamp, value })));
-  }, [equityCurve]);
+  }, [equityCurve, symbolCandles]);
 
   useEffect(() => {
     if (!candleSeriesRef.current || !equitySeriesRef.current) return;
