@@ -790,7 +790,7 @@ class RealTelemetryProvider(TelemetryProvider):
                 sl=new_sl,
                 tp=new_tp,
                 impact=impact,
-                message="SL/TP updated",
+                message="DRY_RUN simulated (not sent to MT5)" if getattr(result, "dry_run", False) else "SL/TP updated",
             )
         except Exception as e:
             log.warning(f"modify_position_levels {request.ticket}: {e}")

@@ -280,3 +280,23 @@ async def test_risk_rejects_sl_tp_below_stops_level():
     btc2 = SymbolSpec(symbol="BTCUSDm", base_symbol="BTCUSD", digits=2, point=0.01, volume_min=0.01, volume_max=50, volume_step=0.01, trade_contract_size=1.0, stops_level=10000, spread_points=10, trade_tick_value=0.01, trade_tick_size=0.01)
     dec3 = await rm.evaluate_order(calibrated_req, btc2, acct, [])
     assert dec3.allowed
+
+
+def test_apply_runtime_config_does_not_override_locks(tmp_path, monkeypatch):
+    import json as _json
+
+    from src.api.app import _apply_runtime_config
+
+    cfg_dir = tmp_path / "config"
+    cfg_dir.mkdir()
+    (cfg_dir / "runtime_config.json").write_text(
+        _json.dumps({"allow_live_trading": True, "allow_real_cent_trading": True, "dry_run": True}),
+        encoding="utf-8",
+    )
+    monkeypatch.chdir(tmp_path)
+    s = Settings(_env_file=None)
+    before_dry = s.dry_run
+    _apply_runtime_config(s)
+    assert s.allow_live_trading is False
+    assert s.allow_real_cent_trading is False
+    assert s.dry_run == before_dry

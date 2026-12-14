@@ -36,8 +36,6 @@ def _apply_runtime_config(settings) -> None:
     settings.max_spread_points = cfg.max_spread_points
     settings.real_cent_max_lot = cfg.real_cent_max_lot
     settings.ml_threshold = cfg.ml_confidence_threshold
-    settings.allow_live_trading = cfg.allow_live_trading
-    settings.allow_real_cent_trading = cfg.allow_real_cent_trading
     settings.timeframe = cfg.timeframe
     settings.max_total_lots = cfg.max_total_lots
     settings.max_margin_usage_pct = cfg.max_margin_usage_pct
@@ -50,7 +48,6 @@ def _apply_runtime_config(settings) -> None:
     settings.metals_take_profit_points = getattr(cfg, "metals_take_profit_points", None)
     settings.crypto_stop_loss_points = getattr(cfg, "crypto_stop_loss_points", None)
     settings.crypto_take_profit_points = getattr(cfg, "crypto_take_profit_points", None)
-    settings.dry_run = cfg.dry_run
     if cfg.symbol_suffix:
         settings.exness_symbol_suffix = cfg.symbol_suffix
 
