@@ -67,32 +67,19 @@ Un mot de passe MT5 reel avait ete trouve dans le working tree local de `.env.ex
 - Authentification API absente : service a lier sur `127.0.0.1` uniquement en l'etat ; ajouter auth avant toute exposition reseau.
 - `runtime/model.pkl` et `config/runtime_config.json` sont generes localement et ignores par Git.
 
-## 10. Calibrage SL/TP par classe d'actif
-- Reference Forex : `STOP_LOSS_POINTS=150`, `TAKE_PROFIT_POINTS=300` (points de symbole 5 chiffres).
-- Metaux (XAU*/XAG*) : derive (500, 1000) — sur point 0.01, SL 5.00 / TP 10.00.
-- Crypto (BTC*/ETH*/...) : derive (15000, 30000) — sur point 0.01, SL 150 / TP 300.
-- Surcharges explicites (vide = derive) : `METALS_STOP_LOSS_POINTS`, `METALS_TAKE_PROFIT_POINTS`, `CRYPTO_STOP_LOSS_POINTS`, `CRYPTO_TAKE_PROFIT_POINTS` (fichier `.env`, `config/runtime_config.json`, ConfigPanel).
-- Validation systematique : `RiskManager.evaluate_order` rejet l'ordre si `sl` ou `tp` est trop proche de l'entree (distance < max(`stops_level`, spread) * point) ; `validate_levels` applique la meme contrainte pour les modifications SL/TP ; `sl_tp_prices` borne les distances a `max(stops_level * point, spread * point)`.
-- Resolution des OrderRequest sans valeurs explicites : `Settings.points_for_symbol(symbol)` (src/core/config.py) ; `src/core/sl_tp.py:resolve_sl_tp_points` est le point d'entree unique (valeurs explicites priment).
-
-## 11. Procédure de reouverture du marche (validation Demo)
-1. Rotation du mot de passe MT5 (SEC-001) et creation du `.env` local depuis `.env.example` (identifiants vides = session terminal deja connectee). Garder `ALLOW_LIVE_TRADING=false` et `ALLOW_REAL_CENT_TRADING=false` tant que la validation Demo n'est pas complete.
-2. Vérifier dans MT5 que le trading algorithmique est autorise : `Outils > Options > Conseillers experts > Autoriser le trading algorithmique`. Verifier qu'aucun processus orphelin n'occupe le port 8000 (API strictement sur `127.0.0.1`).
-3. Exécuter `python scripts/test_real_mt5.py --live --confirm EXECUTE_DEMO` pour valider le cycle complet open/modify/close sur compte Démo, suivi du test dashboard réel (drag SL/TP, rollback `10016` / rejet, Kill-Switch).
-- `EXECUTE_REAL_CENT` reste strictement conditionné à une validation explicite séparée, après succès complet sur Démo.
-
 ## 10. Protocole de reouverture Demo (semaine, marche ouverte)
 Etape 1 — Rotation SEC-001 et `.env` local (cote utilisateur) :
 1. Changer le mot de passe MT5 dans l'espace client Exness (rotation recommandee apres l'incident secret du 2026-12-13).
 2. Creer le `.env` local depuis `.env.example` : `Copy-Item .env.example .env`. Laisser `MT5_LOGIN`/`MT5_PASSWORD`/`MT5_SERVER` vides pour reutiliser la session du terminal deja connecte (recommande) ; ne jamais committer `.env`.
 3. Verifier que `ALLOW_LIVE_TRADING=false` et `ALLOW_REAL_CENT_TRADING=false` restent dans `.env` pour ce test Demo.
 4. Ouvrir le terminal MT5 sur le compte Demo vise, trading algorithmique active.
+5. Verifier que le trading algorithmique est autorise dans MT5 (`Outils > Options > Conseillers experts > Autoriser le trading algorithmique`) et qu'aucun processus orphelin n'occupe le port 8000 (API strictement sur `127.0.0.1`).
 
 Etape 2 — Cycle reel complet Demo (`open/modify/close`) :
 ```powershell
 python scripts/test_real_mt5.py --live --confirm EXECUTE_DEMO
 ```
-Succes attendu : connexion au compte Demo (`mode=DEMO` dans la sortie), `open ok=True` avec ticket (micro-lot `volume_min`, SL/TP calibres par classe via `points_for_symbol`), `modify ok=True`, `close ok=True`, historique de deals du jour >= 1. Echec `10018 Market closed` hors horaires de marche = environnement, pas un bug : rejouer pendant les heures de marche du symbole. Le script refuse tout compte reel sans `EXECUTE_REAL_CENT` + doubles verrous `.env` (ne pas utiliser pour ce protocole).
+Succes attendu : connexion au compte Demo (`mode=DEMO` dans la sortie), `open ok=True` avec ticket (micro-lot `volume_min`, SL/TP calibres par classe via `points_for_symbol`), `modify ok=True`, `close ok=True`, historique de deals du jour >= 1. Echec `10018 Market closed` hors horaires de marche = environnement, pas un bug : rejouer pendant les heures de marche du symbole. Le script refuse tout compte reel sans `EXECUTE_REAL_CENT` + doubles verrous `.env` (ne pas utiliser pour ce protocole). `EXECUTE_REAL_CENT` reste strictement conditionné à une validation explicite séparée, après succès complet sur Démo.
 
 Etape 3 — Verification dashboard en conditions reelles :
 ```powershell
