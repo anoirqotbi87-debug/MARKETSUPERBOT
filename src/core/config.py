@@ -1,6 +1,6 @@
 from functools import lru_cache
 
-from pydantic import Field, SecretStr, field_validator
+from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from src.core.asset_class import calibrated_points
@@ -49,6 +49,22 @@ class Settings(BaseSettings):
     log_level: str = "INFO"
     log_file: str = "logs/bot.log"
     log_retention_days: int = Field(default=14, ge=1, le=3650)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _empty_optional_numbers_to_none(cls, data):
+        if isinstance(data, dict):
+            optional_keys = (
+                "risk_fixed_amount",
+                "metals_stop_loss_points",
+                "metals_take_profit_points",
+                "crypto_stop_loss_points",
+                "crypto_take_profit_points",
+            )
+            updates = {k: None for k in optional_keys if data.get(k) == ""}
+            if updates:
+                data = {**data, **updates}
+        return data
 
     @field_validator("timeframe")
     @classmethod

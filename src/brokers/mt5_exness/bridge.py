@@ -99,9 +99,10 @@ class ExnessMT5Bridge:
         mt5 = self.mt5 or self._load_sync()
         start = time.perf_counter()
         info = mt5.terminal_info()
-        elapsed = int((time.perf_counter() - start) * 1000)
-        if info is not None and getattr(info, "ping_last", None):
-            elapsed = int(info.ping_last) // 1000 if int(info.ping_last) > 10000 else int(info.ping_last)
+        elapsed = max(1, int(round((time.perf_counter() - start) * 1000)))
+        ping_last = getattr(info, "ping_last", None) if info is not None else None
+        if ping_last:
+            elapsed = max(1, int(ping_last) // 1000)
         self.last_ping_ms = elapsed
         return elapsed
 

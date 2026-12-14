@@ -138,6 +138,10 @@ class BotOrchestrator:
                 self.state.update(running=True, last_error=None if isinstance(self.broker, ExnessMT5Bridge) else self.state.snapshot().get("last_error"))
             while not self._stop:
                 await self.refresh_state()
+                try:
+                    await self.broker.ping()
+                except Exception:
+                    pass
                 snap = self.state.snapshot()
                 if snap.get("running") and not snap.get("paused"):
                     for sym in self.s.symbol_list:

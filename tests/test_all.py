@@ -71,7 +71,7 @@ def test_ml_walk_forward(ohlcv):
 
 
 def test_strategy_signal_shape(ohlcv):
-    s = Settings()
+    s = Settings(_env_file=None)
     eng = StrategyEngine(s, None)
     sig = eng.evaluate("EURUSD", ohlcv, type("T", (), {"bid": 1.085, "ask": 1.08515})(), EUR)
     assert 0.0 <= sig.proba <= 1.0
@@ -79,7 +79,7 @@ def test_strategy_signal_shape(ohlcv):
 
 @pytest.mark.asyncio
 async def test_risk_rejects_real_without_flags():
-    s = Settings()  # dry, live flags false by default
+    s = Settings(_env_file=None)  # dry, live flags false by default
     rm = RiskManager(s)
     from src.core.models import AccountState, TradeMode
     acct = AccountState(currency="USC", trade_mode=TradeMode.REAL, balance=15000, equity=15000, margin_free=15000, is_cent=True)
@@ -90,7 +90,7 @@ async def test_risk_rejects_real_without_flags():
 
 @pytest.mark.asyncio
 async def test_risk_sizing_demo_cent():
-    s = Settings()
+    s = Settings(_env_file=None)
     rm = RiskManager(s)
     from src.core.models import AccountState, TradeMode
     acct = AccountState(currency="USC", trade_mode=TradeMode.DEMO, balance=15000, equity=15000, margin_free=15000, is_cent=True)
@@ -148,6 +148,17 @@ def test_settings_safe_defaults(monkeypatch):
     assert s.allow_live_trading is False
     assert s.allow_real_cent_trading is False
     assert s.dry_run is True
+
+
+def test_settings_empty_optional_env_vars(monkeypatch):
+    for k in ("METALS_STOP_LOSS_POINTS", "METALS_TAKE_PROFIT_POINTS", "CRYPTO_STOP_LOSS_POINTS", "CRYPTO_TAKE_PROFIT_POINTS", "RISK_FIXED_AMOUNT"):
+        monkeypatch.setenv(k, "")
+    s = Settings(_env_file=None)
+    assert s.metals_stop_loss_points is None
+    assert s.metals_take_profit_points is None
+    assert s.crypto_stop_loss_points is None
+    assert s.crypto_take_profit_points is None
+    assert s.risk_fixed_amount is None
 
 
 @pytest.mark.asyncio
