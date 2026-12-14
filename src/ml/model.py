@@ -72,7 +72,7 @@ def make_model():
     if backend == "lightgbm":
         try:
             from lightgbm import LGBMClassifier
-            return LGBMClassifier(n_estimators=200, learning_rate=0.05, subsample=0.9, colsample_bytree=0.9, random_state=42, verbose=-1)
+            return LGBMClassifier(n_estimators=300, learning_rate=0.03, num_leaves=7, max_depth=3, min_child_samples=100, subsample=0.9, subsample_freq=1, colsample_bytree=0.9, reg_lambda=1.0, random_state=42, verbose=-1)
         except Exception as e:
             log.warning("LightGBM unavailable (%s), fallback numpy logistic", e)
     elif backend == "sklearn":
@@ -91,23 +91,42 @@ class MLModel:
         self.trained = False
         self.metrics: dict = {}
         from src.data.features import FEATURES
-        self.features = FEATURES + ["ema_gap"]
+        self.features = list(FEATURES)
 
     def train_walk_forward(self, df: pd.DataFrame, path: str | None = None) -> dict:
-        from src.data.features import feature_matrix
-        X, y = feature_matrix(df)
-        if len(X) < 100:
-            raise ValueError(f"not enough rows for training: {len(X)}")
-        split = int(len(X) * 0.8)
-        Xtr, Xte, ytr, yte = X.iloc[:split], X.iloc[split:], y.iloc[:split], y.iloc[split:]
-        self.model.fit(Xtr, ytr)
-        if hasattr(self.model, "classes_") and len(self.model.classes_) > 1:
-            proba = self.model.predict_proba(Xte)[:, 1]
-        else:
-            proba = np.zeros(len(Xte))
-        pred = (proba >= 0.5).astype(int)
-        acc = float(np.mean(pred == np.asarray(yte))) if len(yte) else 0.0
-        self.metrics = {"accuracy": acc, "auc": _auc(yte, proba), "train_rows": int(len(Xtr)), "test_rows": int(len(Xte))}
+        from src.data.features import FEATURES, build_features
+        from src.ml.evaluation import evaluate_models, make_numpy
+        from src.ml.labels import TRIPLE_HORIZON, triple_barrier_labels
+
+        f = build_features(df)
+        lab = triple_barrier_labels(f, horizon=TRIPLE_HORIZON)
+        X = f[FEATURES]
+        y = lab["label"]
+        mask = X.notna().all(axis=1) & y.notna()
+        if int(mask.sum()) < 100:
+            raise ValueError(f"not enough rows for training: {int(mask.sum())}")
+        ds = {
+            "symbol": "single",
+            "X": X.loc[mask].to_numpy(dtype=float),
+            "y": y.loc[mask].to_numpy(dtype=int),
+            "move_atr": lab.loc[mask, "move_atr"].to_numpy(dtype=float),
+            "cost_atr": lab.loc[mask, "cost_atr"].to_numpy(dtype=float),
+        }
+        res = evaluate_models([ds], {"numpy_logistic": make_numpy}, threshold=self.threshold, horizon=TRIPLE_HORIZON)
+        pooled = dict(res["numpy_logistic"]["pooled"])
+        self.model.fit(ds["X"], ds["y"])
+        self.metrics = {
+            "accuracy": pooled.get("accuracy", 0.0),
+            "auc": pooled.get("auc", 0.5),
+            "logloss": pooled.get("logloss", 0.0),
+            "brier": pooled.get("brier", 0.0),
+            "selective_coverage": pooled.get("selective_coverage", 0.0),
+            "selective_accuracy": pooled.get("selective_accuracy", 0.0),
+            "selective_net_expectancy_atr": pooled.get("selective_net_expectancy_atr", 0.0),
+            "train_rows": int(len(ds["y"])),
+            "test_rows": int(pooled.get("n", 0)),
+            "protocol": "purged_expanding_walk_forward_triple_barrier",
+        }
         self.trained = True
         if path:
             self.save(path)
@@ -118,12 +137,23 @@ class MLModel:
         if not self.trained or df is None or df.empty:
             return 0.5
         f = build_features(df)
+        if any(col not in f.columns for col in self.features):
+            return 0.5
         X = f[self.features].iloc[[-1]]
         if X.isna().any().any():
             return 0.5
+        coef = getattr(self.model, "coef_", None)
+        if coef is not None and np.asarray(coef).size != X.shape[1]:
+            return 0.5
+        n_feat = getattr(self.model, "n_features_in_", None)
+        if n_feat is not None and int(n_feat) != X.shape[1]:
+            return 0.5
         if hasattr(self.model, "classes_") and len(self.model.classes_) < 2:
             return float(self.model.classes_[0])
-        return float(self.model.predict_proba(X)[0, list(self.model.classes_).index(1)])
+        try:
+            return float(self.model.predict_proba(X)[0, list(self.model.classes_).index(1)])
+        except Exception:
+            return 0.5
 
     def save(self, path: str) -> None:
         Path(path).parent.mkdir(parents=True, exist_ok=True)

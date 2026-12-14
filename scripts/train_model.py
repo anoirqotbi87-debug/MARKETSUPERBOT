@@ -1,82 +1,175 @@
 import asyncio
+import hashlib
+import json
 import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-import pandas as pd
+import numpy as np
 from src.brokers.mt5_exness.bridge import ExnessMT5Bridge
 from src.core.config import get_settings
+from src.data.features import FEATURES, build_features
+from src.ml.evaluation import evaluate_models, make_lightgbm_calibrated, make_numpy
+from src.ml.labels import TRIPLE_ATR_MULT, TRIPLE_HORIZON, triple_barrier_labels
 from src.ml.model import MLModel
+
+
+def _sha256(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def _fmt(m: dict) -> str:
+    return (
+        f"n={m.get('n', 0)} acc={m.get('accuracy', 0.0):.4f} auc={m.get('auc', 0.0):.4f} "
+        f"logloss={m.get('logloss', 0.0):.4f} brier={m.get('brier', 0.0):.4f} "
+        f"frac>={0.62}={m.get('frac_above', 0.0):.3f} frac<={0.38}={m.get('frac_below', 0.0):.3f} "
+        f"sel_cov={m.get('selective_coverage', 0.0):.3f} sel_acc={m.get('selective_accuracy', 0.0):.4f} "
+        f"sel_net_exp_atr={m.get('selective_net_expectancy_atr', 0.0):.4f} sel_n={m.get('selective_n', 0)}"
+    )
+
 
 async def train_model():
     s = get_settings()
-    print(f"Settings: symbols={s.symbol_list}, timeframe={s.timeframe}")
-    
+    print(f"Settings: symbols={s.symbol_list}, timeframe={s.timeframe}, threshold={s.ml_threshold}")
+    artifact = Path(s.ml_model_path)
+    backup = artifact.read_bytes() if artifact.exists() else None
+    sha_before = _sha256(backup) if backup is not None else None
+    print(f"Artifact before: {artifact} sha256={sha_before}")
+
     bridge = ExnessMT5Bridge(s, dry_run=False)
-    await bridge.connect()
-    print("MT5 connected")
-    
-    # Get account info
-    acct = await bridge.account()
-    print(f"Account: {acct.login} {acct.server} {acct.currency} {acct.trade_mode} balance={acct.balance}")
-    
-    # Create runtime directory
-    Path("runtime").mkdir(exist_ok=True)
-    
-    all_dfs = []
-    
-    for sym in s.symbol_list:
-        print(f"\n--- Fetching rates for {sym} ---")
+    report = {"threshold": s.ml_threshold, "horizon": TRIPLE_HORIZON, "atr_mult": TRIPLE_ATR_MULT, "models": {}, "promoted": False}
+    try:
+        await bridge.connect()
+        acct = await bridge.account()
+        mode = str(getattr(acct.trade_mode, "value", acct.trade_mode)).upper()
+        print(f"Account: login={acct.login} server={acct.server} currency={acct.currency} mode={mode}")
+        if "DEMO" not in mode:
+            print("ABORT: terminal not in DEMO mode — training requires read-only DEMO data collection")
+            return
+
+        datasets = []
+        for sym in s.symbol_list:
+            print(f"\n--- {sym} ---")
+            try:
+                resolved = await bridge.resolve_symbol(sym)
+                tick = await bridge.tick(sym)
+                cost = float(tick.spread_points * tick.point) if tick is not None and tick.point else 0.0
+                print(f"Resolved: {resolved} tick_spread_points={getattr(tick, 'spread_points', None)} cost_price={cost}")
+                df = await bridge.rates(sym, count=2000)
+                print(f"Got {len(df)} bars")
+                if len(df) < 200:
+                    print(f"Insufficient data for {sym}")
+                    continue
+                f = build_features(df)
+                lab = triple_barrier_labels(f, horizon=TRIPLE_HORIZON, atr_mult=TRIPLE_ATR_MULT, cost=cost)
+                X = f[FEATURES]
+                y = lab["label"]
+                mask = X.notna().all(axis=1) & y.notna()
+                ds = {
+                    "symbol": sym,
+                    "X": X.loc[mask].to_numpy(dtype=float),
+                    "y": y.loc[mask].to_numpy(dtype=int),
+                    "move_atr": lab.loc[mask, "move_atr"].to_numpy(dtype=float),
+                    "cost_atr": lab.loc[mask, "cost_atr"].to_numpy(dtype=float),
+                }
+                print(f"Usable rows: {len(ds['y'])} of {len(df)} (dropped {len(df) - len(ds['y'])}), class1_rate={float(np.mean(ds['y'])) if len(ds['y']) else 0.0:.4f}")
+                if len(ds["y"]) >= 200:
+                    datasets.append(ds)
+            except Exception as e:
+                print(f"Error for {sym}: {e}")
+                import traceback
+
+                traceback.print_exc()
+
+        if not datasets:
+            print("No usable datasets — artifact unchanged")
+            return
+
+        makers = {"numpy_logistic": make_numpy}
         try:
-            resolved = await bridge.resolve_symbol(sym)
-            print(f"Resolved: {resolved}")
-            
-            # Get 2000 bars for training
-            df = await bridge.rates(sym, count=2000)
-            print(f"Got {len(df)} bars")
-            
-            if len(df) < 200:
-                print(f"Insufficient data for {sym}")
-                continue
-            
-            # Add symbol column
-            df['symbol'] = sym
-            all_dfs.append(df)
-            print(f"Columns: {df.columns.tolist()}")
-            
+            import lightgbm  # noqa: F401
+
+            makers["lightgbm_calibrated"] = make_lightgbm_calibrated
         except Exception as e:
-            print(f"Error for {sym}: {e}")
-            import traceback
-            traceback.print_exc()
-    
-    if not all_dfs:
-        print("No data collected")
-        return
-    
-    # Combine all symbols
-    combined = pd.concat(all_dfs, ignore_index=True)
-    print(f"\nCombined data: {combined.shape}")
-    print(f"Columns: {combined.columns.tolist()}")
-    
-    # Train model - pass raw OHLCV data
-    print("\n--- Training ML Model ---")
-    model = MLModel(threshold=s.ml_threshold)
-    metrics = model.train_walk_forward(combined)
-    print(f"Metrics: {metrics}")
-    
-    # Save model
-    model.save(s.ml_model_path)
-    print(f"Model saved to {s.ml_model_path}")
-    
-    # Test prediction
-    for sym in s.symbol_list[:2]:
-        df = await bridge.rates(sym, count=300)
-        if len(df) > 50:
-            proba = model.predict_proba_latest(df)
-            print(f"Latest proba for {sym}: {proba}")
-    
-    await bridge.shutdown()
+            print(f"LightGBM unavailable ({e}), evaluating numpy only")
+
+        print("\n--- Purged expanding walk-forward (embargo = horizon) ---")
+        results = evaluate_models(datasets, makers, threshold=float(s.ml_threshold), horizon=TRIPLE_HORIZON)
+        for name, res in results.items():
+            print(f"POOLED {name}: {_fmt(res['pooled'])}")
+            for sym, m in res["per_symbol"].items():
+                print(f"  {sym}: {_fmt(m)}")
+        report["models"] = results
+
+        candidates = []
+        for name, res in results.items():
+            m = res["pooled"]
+            ok = (
+                m.get("auc", 0.0) > 0.55
+                and m.get("selective_net_expectancy_atr", 0.0) > 0
+                and m.get("selective_coverage", 0.0) >= 0.01
+                and m.get("selective_n", 0) >= 30
+            )
+            print(f"GATE {name}: {'PASS' if ok else 'FAIL'} (auc={m.get('auc', 0.0):.4f} sel_net_exp_atr={m.get('selective_net_expectancy_atr', 0.0):.4f} sel_cov={m.get('selective_coverage', 0.0):.3f} sel_n={m.get('selective_n', 0)})")
+            if ok:
+                candidates.append((name, m.get("auc", 0.0)))
+
+        if candidates:
+            best_name, _best_auc = max(candidates, key=lambda kv: kv[1])
+            Xall = np.vstack([ds["X"] for ds in datasets])
+            yall = np.concatenate([ds["y"] for ds in datasets])
+            final_model = makers[best_name]()
+            final_model.fit(Xall, yall)
+            model = MLModel(threshold=float(s.ml_threshold))
+            model.model = final_model
+            model.features = list(FEATURES)
+            pooled = results[best_name]["pooled"]
+            model.metrics = {
+                "accuracy": pooled.get("accuracy", 0.0),
+                "auc": pooled.get("auc", 0.0),
+                "logloss": pooled.get("logloss", 0.0),
+                "brier": pooled.get("brier", 0.0),
+                "selective_coverage": pooled.get("selective_coverage", 0.0),
+                "selective_accuracy": pooled.get("selective_accuracy", 0.0),
+                "selective_net_expectancy_atr": pooled.get("selective_net_expectancy_atr", 0.0),
+                "train_rows": int(len(yall)),
+                "test_rows": int(pooled.get("n", 0)),
+                "backend": best_name,
+                "protocol": "purged_expanding_walk_forward_triple_barrier",
+            }
+            model.trained = True
+            artifact.parent.mkdir(parents=True, exist_ok=True)
+            model.save(str(artifact))
+            report["promoted"] = True
+            report["promoted_backend"] = best_name
+            print(f"PROMOTED {best_name} -> {artifact} sha256={_sha256(artifact.read_bytes())}")
+        else:
+            if backup is not None and artifact.exists() and _sha256(artifact.read_bytes()) != sha_before:
+                artifact.write_bytes(backup)
+                print("Artifact restored from in-memory backup")
+            print(f"NOT PROMOTED — artifact unchanged sha256={sha_before}")
+        report["artifact_sha256_before"] = sha_before
+        report["artifact_sha256_after"] = _sha256(artifact.read_bytes()) if artifact.exists() else None
+
+        check = MLModel(threshold=float(s.ml_threshold))
+        if artifact.exists() and check.load(str(artifact)):
+            for sym in s.symbol_list[:3]:
+                df = await bridge.rates(sym, count=300)
+                if df is not None and len(df) > 50:
+                    print(f"Latest proba for {sym}: {check.predict_proba_latest(df):.4f}")
+    finally:
+        if backup is not None and not report.get("promoted") and artifact.exists() and _sha256(artifact.read_bytes()) != sha_before:
+            artifact.write_bytes(backup)
+            print("Artifact restored from backup in finally")
+        try:
+            Path("runtime").mkdir(exist_ok=True)
+            Path("runtime/ml_evaluation_report.json").write_text(json.dumps(report, indent=2, default=str), encoding="utf-8")
+            print("Report written to runtime/ml_evaluation_report.json")
+        except Exception as e:
+            print(f"Report write failed: {e}")
+        await bridge.shutdown()
     print("\nTraining complete!")
+
 
 asyncio.run(train_model())

@@ -300,3 +300,78 @@ def test_apply_runtime_config_does_not_override_locks(tmp_path, monkeypatch):
     assert s.allow_live_trading is False
     assert s.allow_real_cent_trading is False
     assert s.dry_run == before_dry
+
+
+def test_features_stationary_scale_invariant(ohlcv):
+    from src.data.features import FEATURES, build_features
+
+    assert "ema_fast" not in FEATURES and "ema_slow" not in FEATURES
+    assert "atr_14" not in FEATURES and "macd_hist" not in FEATURES
+    scaled = ohlcv.copy()
+    for col in ("open", "high", "low", "close"):
+        scaled[col] = scaled[col] * 1000.0
+    f1 = build_features(ohlcv)[FEATURES].dropna()
+    f2 = build_features(scaled)[FEATURES].dropna()
+    assert len(f1) == len(f2) and len(f1) > 100
+    assert bool((abs(f1.to_numpy() - f2.to_numpy()) < 1e-9).all())
+
+
+def test_triple_barrier_labels_net_of_cost():
+    import numpy as np
+
+    from src.data.features import build_features
+    from src.ml.labels import triple_barrier_labels
+
+    n = 120
+    close = 100.0 + np.cumsum(np.full(n, 0.3))
+    df = pd.DataFrame({"open": close - 0.05, "high": close + 0.1, "low": close - 0.1, "close": close, "tick_volume": 100})
+    f = build_features(df)
+    lab = triple_barrier_labels(f, horizon=12, atr_mult=1.0, cost=0.05)
+    valid = lab["label"].dropna()
+    assert len(valid) > 50
+    assert float(valid.iloc[:40].mean()) > 0.8
+    lab_costly = triple_barrier_labels(f, horizon=12, atr_mult=1.0, cost=1e9)
+    assert bool(lab_costly["label"].isna().all())
+
+
+def test_purged_folds_embargo():
+    from src.ml.evaluation import purged_expanding_folds
+
+    folds = purged_expanding_folds(1000, horizon=12, n_folds=5)
+    assert len(folds) == 5
+    for train_end, test_start, test_end in folds:
+        assert train_end == test_start - 12
+        assert train_end >= 50
+        assert test_end > test_start
+    assert folds[0][1] == 500
+    assert folds[-1][2] == 1000
+
+
+def test_compute_metrics_selective_net_expectancy():
+    import numpy as np
+
+    from src.ml.evaluation import compute_metrics
+
+    y = np.array([1, 1, 0, 0, 1, 0])
+    p = np.array([0.9, 0.8, 0.1, 0.2, 0.4, 0.6])
+    move = np.array([1.0, 1.0, -1.0, -1.0, 0.5, -0.5])
+    cost = np.array([0.1] * 6)
+    m = compute_metrics(y, p, move, cost, threshold=0.62)
+    assert m["selective_n"] == 4
+    assert m["selective_accuracy"] == pytest.approx(1.0)
+    assert m["selective_net_expectancy_atr"] == pytest.approx(0.9)
+
+
+def test_model_dimension_guard_returns_neutral(ohlcv):
+    import numpy as np
+
+    from src.data.features import FEATURES
+    from src.ml.model import MLModel, NumpyLogisticClassifier
+
+    m = MLModel()
+    base = NumpyLogisticClassifier()
+    base.fit(np.zeros((20, 3)), np.array([0, 1] * 10))
+    m.model = base
+    m.features = list(FEATURES[:2])
+    m.trained = True
+    assert m.predict_proba_latest(ohlcv) == 0.5
