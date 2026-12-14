@@ -54,9 +54,10 @@ async def train_model():
             try:
                 resolved = await bridge.resolve_symbol(sym)
                 tick = await bridge.tick(sym)
-                cost = float(tick.spread_points * tick.point) if tick is not None and tick.point else 0.0
-                print(f"Resolved: {resolved} tick_spread_points={getattr(tick, 'spread_points', None)} cost_price={cost}")
                 df = await bridge.rates(sym, count=2000)
+                med_spread_pts = float(df["spread"].median()) if "spread" in df.columns else float(tick.spread_points)
+                cost = float(med_spread_pts * tick.point) if tick is not None and tick.point else 0.0
+                print(f"Resolved: {resolved} tick_spread_points={getattr(tick, 'spread_points', None)} median_hist_spread_points={med_spread_pts} cost_price={cost}")
                 print(f"Got {len(df)} bars")
                 if len(df) < 200:
                     print(f"Insufficient data for {sym}")
