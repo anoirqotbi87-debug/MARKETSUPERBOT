@@ -17,6 +17,7 @@ class RiskManager:
         self.day_start_equity: float | None = None
         self.peak_equity: float | None = None
         self._anchor_date = None
+        self.external_trades_today = 0
 
     def activate_kill(self) -> None:
         self.kill_switch = True
@@ -32,10 +33,19 @@ class RiskManager:
             self.day_start_equity = account.equity
         if rolled:
             self.peak_equity = account.equity
+            self.external_trades_today = 0
         if self.peak_equity is None or account.equity > self.peak_equity:
             self.peak_equity = account.equity
         self._anchor_date = today
         return rolled
+
+    def day_epoch_start(self) -> float:
+        if self._anchor_date is None:
+            return 0.0
+        return datetime(self._anchor_date.year, self._anchor_date.month, self._anchor_date.day, tzinfo=timezone.utc).timestamp()
+
+    def sync_external_trades(self, total_entry_today: int) -> None:
+        self.external_trades_today = max(0, int(total_entry_today))
 
     def daily_loss_pct(self, account: AccountState) -> float:
         if not self.day_start_equity:
@@ -65,7 +75,8 @@ class RiskManager:
                 return RiskDecision(allowed=False, reasons=["live_trading_not_allowed"])
             if account.is_cent and not self.s.allow_real_cent_trading:
                 return RiskDecision(allowed=False, reasons=["real_cent_not_allowed"])
-            if account.is_cent and trades_today >= self.s.real_cent_max_trades:
+            effective_trades_today = max(int(trades_today or 0), int(self.external_trades_today or 0))
+            if account.is_cent and effective_trades_today >= self.s.real_cent_max_trades:
                 return RiskDecision(allowed=False, reasons=["real_cent_max_trades"])
         if spec is None:
             return RiskDecision(allowed=False, reasons=["spec_missing"])
@@ -123,9 +134,11 @@ class RiskManager:
         if margin_estimate is not None and margin_estimate > 0:
             if account.margin_free <= 0:
                 return RiskDecision(allowed=False, reasons=["insufficient_margin"], volume=vol, risk_amount=risk_amount, loss_per_lot=lpl, estimated_margin=margin_estimate)
-            usage = margin_estimate / account.margin_free * 100
-            if usage > self.s.max_margin_usage_pct:
-                return RiskDecision(allowed=False, reasons=[f"margin_usage {usage:.1f}% > {self.s.max_margin_usage_pct}%"], volume=vol, risk_amount=risk_amount, loss_per_lot=lpl, estimated_margin=margin_estimate)
+            used_margin = max(float(getattr(account, "margin", 0.0) or 0.0), 0.0)
+            total_margin = used_margin + float(account.margin_free)
+            usage_after = (used_margin + margin_estimate) / total_margin * 100 if total_margin > 0 else 100.0
+            if usage_after > self.s.max_margin_usage_pct:
+                return RiskDecision(allowed=False, reasons=[f"margin_usage_after {usage_after:.1f}% > {self.s.max_margin_usage_pct}% (used={used_margin:.2f} est={margin_estimate:.2f} free={account.margin_free:.2f})"], volume=vol, risk_amount=risk_amount, loss_per_lot=lpl, estimated_margin=margin_estimate)
         dec.allowed = True
         dec.volume = vol
         dec.estimated_margin = margin_estimate

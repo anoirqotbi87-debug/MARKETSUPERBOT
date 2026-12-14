@@ -76,6 +76,8 @@ const initialConfig: BotConfigPayload = {
   max_total_lots: 0.1,
   max_margin_usage_pct: 30,
   max_spread_points: 300,
+  max_spread_points_metals: null,
+  max_spread_points_crypto: null,
   real_cent_max_lot: 0.01,
   allow_min_lot_override: false,
   stop_loss_points: 150,

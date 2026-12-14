@@ -538,6 +538,8 @@ class RealTelemetryProvider(TelemetryProvider):
             max_total_lots=self._settings.max_total_lots,
             max_margin_usage_pct=self._settings.max_margin_usage_pct,
             max_spread_points=self._settings.max_spread_points,
+            max_spread_points_metals=self._settings.max_spread_points_metals,
+            max_spread_points_crypto=self._settings.max_spread_points_crypto,
             real_cent_max_lot=self._settings.real_cent_max_lot,
             allow_min_lot_override=self._settings.allow_min_lot_override,
             stop_loss_points=self._settings.stop_loss_points,
@@ -572,6 +574,8 @@ class RealTelemetryProvider(TelemetryProvider):
         s.max_total_lots = config.max_total_lots
         s.max_margin_usage_pct = config.max_margin_usage_pct
         s.max_spread_points = config.max_spread_points
+        s.max_spread_points_metals = config.max_spread_points_metals
+        s.max_spread_points_crypto = config.max_spread_points_crypto
         s.real_cent_max_lot = config.real_cent_max_lot
         s.allow_min_lot_override = config.allow_min_lot_override
         s.stop_loss_points = int(config.stop_loss_points)

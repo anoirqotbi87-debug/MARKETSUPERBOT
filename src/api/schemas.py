@@ -157,6 +157,8 @@ class BotConfigPayload(BaseModel):
     max_total_lots: float = 0.10
     max_margin_usage_pct: float = 30.0
     max_spread_points: int = 300
+    max_spread_points_metals: int | None = Field(default=None, ge=0, le=100000)
+    max_spread_points_crypto: int | None = Field(default=None, ge=0, le=100000)
     real_cent_max_lot: float = 0.01
     allow_min_lot_override: bool = False
     stop_loss_points: int = 150

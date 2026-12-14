@@ -102,6 +102,8 @@ export interface BotConfigPayload {
   max_total_lots: number;
   max_margin_usage_pct: number;
   max_spread_points: number;
+  max_spread_points_metals?: number | null;
+  max_spread_points_crypto?: number | null;
   real_cent_max_lot: number;
   allow_min_lot_override: boolean;
   stop_loss_points: number;

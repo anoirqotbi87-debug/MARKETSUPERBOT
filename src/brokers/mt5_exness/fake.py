@@ -1,4 +1,5 @@
 import random
+import time
 
 from src.brokers.mt5_exness.normalize import sl_tp_prices, validate_levels
 from src.core.models import AccountState, OrderResult, Position, Side, SymbolSpec, Tick, TradeMode
@@ -13,6 +14,7 @@ class FakeBroker:
         self.is_cent = is_cent
         self.mode = mode
         self.positions_list: list[Position] = []
+        self.deals: list[dict] = []
         self.next_ticket = 1001
         self.last_ping_ms = 1
         self.prices = {"EURUSDc": 1.0850, "XAUUSDc": 2650.0, "BTCUSDc": 97000.0, "US30c": 44000.0, "EURUSD": 1.0850, "XAUUSD": 2650.0, "BTCUSD": 97000.0}
@@ -69,6 +71,7 @@ class FakeBroker:
         self.next_ticket += 1
         resolved = await self.resolve_symbol(req.symbol)
         self.positions_list.append(Position(ticket=ticket, symbol=resolved, side=req.side.value, volume=req.volume, price_open=price, sl=sl, tp=tp, magic=req.magic, comment=req.comment, time=0))
+        self.deals.append({"ticket": ticket, "entry": "IN", "magic": int(req.magic or 0), "time": int(time.time())})
         return OrderResult(ok=True, retcode=10009, ticket=ticket, volume=req.volume, price=price, message="FAKE fill")
 
     async def modify_position(self, ticket, sl, tp, symbol):
@@ -87,7 +90,20 @@ class FakeBroker:
                 return OrderResult(ok=True, retcode=10009, ticket=ticket)
         return OrderResult(ok=False, retcode=1, ticket=ticket, message="not found")
 
+    async def deals_count_since(self, epoch_from: float) -> dict:
+        bot_magic = int(get_settings().magic_number)
+        total = 0
+        bot = 0
+        for deal in self.deals:
+            if deal.get("entry") != "IN" or int(deal.get("time", 0)) < int(epoch_from):
+                continue
+            total += 1
+            if int(deal.get("magic", 0)) == bot_magic:
+                bot += 1
+        return {"total_entry": total, "bot_entry": bot}
+
     async def close_position(self, pos: Position) -> OrderResult:
+        self.deals.append({"ticket": pos.ticket, "entry": "OUT", "magic": int(pos.magic or 0), "time": int(time.time())})
         self.positions_list = [p for p in self.positions_list if p.ticket != pos.ticket]
         return OrderResult(ok=True, retcode=10009, ticket=pos.ticket, volume=pos.volume, message="FAKE close")
 

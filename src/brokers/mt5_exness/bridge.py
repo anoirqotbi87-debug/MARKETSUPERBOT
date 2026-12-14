@@ -1,6 +1,7 @@
 import asyncio
 import logging
 import time
+from datetime import datetime, timezone
 from typing import Any
 
 from src.brokers.mt5_exness.normalize import filling_mode, normalize_price, normalize_volume, sl_tp_prices, validate_levels
@@ -258,6 +259,34 @@ class ExnessMT5Bridge:
                 raise RuntimeError(f"modify order_send None {mt5.last_error()}")
             return OrderResult(ok=result.retcode == mt5.TRADE_RETCODE_DONE, retcode=int(result.retcode), ticket=int(ticket), message=str(result.comment or ""))
         return await asyncio.to_thread(_mod)
+
+    async def deals_count_since(self, epoch_from: float) -> dict | None:
+        if self.dry_run:
+            return {"total_entry": 0, "bot_entry": 0}
+
+        def _count():
+            mt5 = self.mt5 or self._load_sync()
+            try:
+                date_from = datetime.fromtimestamp(max(float(epoch_from) - 172800, 0), tz=timezone.utc)
+                date_to = datetime.now(timezone.utc)
+                deals = mt5.history_deals_get(date_from, date_to)
+                if deals is None:
+                    return None
+                total = 0
+                bot = 0
+                for deal in deals:
+                    if int(deal.entry) != DEAL_ENTRY_IN or int(deal.time) < int(epoch_from):
+                        continue
+                    total += 1
+                    if int(deal.magic) == int(self.s.magic_number):
+                        bot += 1
+                return {"total_entry": total, "bot_entry": bot}
+            except Exception as e:
+                log.warning("deals_count_since unavailable: %s", e)
+                return None
+
+        DEAL_ENTRY_IN = 0
+        return await asyncio.to_thread(_count)
 
     async def close_position(self, pos: Position) -> OrderResult:
         if self.dry_run:

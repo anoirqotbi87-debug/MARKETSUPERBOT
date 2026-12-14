@@ -48,6 +48,18 @@ class BotOrchestrator:
         elif not snap.get("kill_switch") and self.risk.kill_switch:
             self.risk.deactivate_kill()
 
+    async def _sync_external_trades(self) -> None:
+        counter = getattr(self.broker, "deals_count_since", None)
+        if counter is None:
+            return
+        try:
+            counts = await counter(self.risk.day_epoch_start())
+        except Exception as e:
+            log.warning("external trades sync unavailable: %s", e)
+            return
+        if counts is not None:
+            self.risk.sync_external_trades(int(counts.get("total_entry", 0) or 0))
+
     async def execute(self, req: OrderRequest):
         self.sync_kill_from_state()
         account = await self.broker.account()
@@ -61,6 +73,7 @@ class BotOrchestrator:
         except Exception:
             margin = None
         snap = self.state.snapshot()
+        await self._sync_external_trades()
         decision = await self.risk.evaluate_order(req, spec, account, positions, margin_estimate=margin, spread_points=spread_pts, trades_today=int(snap.get("trades_today") or 0))
         self.state.update(kill_switch=self.risk.kill_switch)
         if not decision.allowed:
@@ -104,6 +117,7 @@ class BotOrchestrator:
             rolled_day = self.risk.update_day(account)
             if rolled_day:
                 self.state.update(trades_today=0)
+            await self._sync_external_trades()
             self.state.update(account=d, connected=True, day_start_equity=self.risk.day_start_equity, peak_equity=self.risk.peak_equity, positions=[{"ticket": p.ticket, "symbol": p.symbol, "side": p.side, "volume": p.volume, "price_open": p.price_open, "sl": p.sl, "tp": p.tp, "profit": p.profit, "magic": p.magic, "time": p.time} for p in positions])
         except Exception as e:
             self.state.update(last_error=str(e), connected=False)

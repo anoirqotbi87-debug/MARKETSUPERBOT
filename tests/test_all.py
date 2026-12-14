@@ -506,3 +506,116 @@ async def test_manager_min_lot_override_respects_strategy_cap():
     dec = await rm.evaluate_order(req, EUR, acct, [], trades_today=0)
     assert not dec.allowed
     assert any("strategy_cap" in r for r in dec.reasons)
+
+
+@pytest.mark.asyncio
+async def test_manager_external_trades_count_toward_real_cent_cap():
+    from src.core.models import AccountState, OrderRequest, Side, TradeMode
+
+    s = Settings(_env_file=None, allow_live_trading=True, allow_real_cent_trading=True)
+    rm = RiskManager(s)
+    acct = AccountState(currency="USC", trade_mode=TradeMode.REAL, balance=15000, equity=15000, margin_free=15000, is_cent=True)
+    req = OrderRequest(symbol="EURUSD", side=Side.BUY, volume=0.01, stop_loss_points=150, take_profit_points=300, entry_price=1.085)
+    rm.sync_external_trades(3)
+    dec = await rm.evaluate_order(req, EUR, acct, [], trades_today=0)
+    assert not dec.allowed and dec.reasons == ["real_cent_max_trades"]
+    rm.sync_external_trades(2)
+    dec2 = await rm.evaluate_order(req, EUR, acct, [], trades_today=0)
+    assert dec2.allowed
+
+
+@pytest.mark.asyncio
+async def test_fake_broker_deals_count_since_counts_external():
+    import time as _time
+
+    from src.core.config import get_settings
+    from src.core.models import OrderRequest, Side
+
+    fake = FakeBroker(balance=10000, currency="USD", is_cent=False)
+    bot_magic = int(get_settings().magic_number)
+    req = OrderRequest(symbol="EURUSD", side=Side.BUY, volume=0.01, stop_loss_points=150, take_profit_points=300, magic=bot_magic)
+    res = await fake.open_position(req)
+    assert res.ok
+    now = int(_time.time())
+    fake.deals.append({"ticket": 9999, "entry": "IN", "magic": 1, "time": now})
+    counts = await fake.deals_count_since(now - 60)
+    assert counts["total_entry"] == 2 and counts["bot_entry"] == 1
+    future = await fake.deals_count_since(now + 60)
+    assert future["total_entry"] == 0
+    pos = fake.positions_list[0]
+    await fake.close_position(pos)
+    after_close = await fake.deals_count_since(now - 60)
+    assert after_close["total_entry"] == 2
+
+
+def test_manager_rollover_resets_external_counter_and_epoch():
+    import time as _time
+    from datetime import datetime, timedelta, timezone
+
+    from src.core.models import AccountState, TradeMode
+
+    rm = RiskManager(Settings(_env_file=None))
+    rm.sync_external_trades(5)
+    rm._anchor_date = datetime.now(timezone.utc).date() - timedelta(days=1)
+    acct = AccountState(currency="USD", trade_mode=TradeMode.DEMO, balance=500, equity=500, margin_free=500, is_cent=False)
+    rolled = rm.update_day(acct)
+    assert rolled is True
+    assert rm.external_trades_today == 0
+    epoch = rm.day_epoch_start()
+    assert epoch <= _time.time() and epoch > _time.time() - 86400
+
+
+@pytest.mark.asyncio
+async def test_manager_margin_usage_after_order_semantics():
+    from src.core.models import AccountState, OrderRequest, Side, TradeMode
+
+    rm = RiskManager(Settings(_env_file=None, max_margin_usage_pct=30.0))
+    acct = AccountState(currency="USD", trade_mode=TradeMode.DEMO, balance=500, equity=500, margin=100.0, margin_free=400.0, is_cent=False)
+    req = OrderRequest(symbol="EURUSD", side=Side.BUY, volume=0.01, stop_loss_points=150, take_profit_points=300, entry_price=1.085)
+    rejected = await rm.evaluate_order(req, EUR, acct, [], margin_estimate=60.0, spread_points=6, trades_today=0)
+    assert not rejected.allowed
+    assert any(r.startswith("margin_usage_after 32.0%") for r in rejected.reasons)
+    allowed = await rm.evaluate_order(req, EUR, acct, [], margin_estimate=40.0, spread_points=6, trades_today=0)
+    assert allowed.allowed
+
+
+def test_max_spread_for_symbol_resolution():
+    s = Settings(_env_file=None, max_spread_points=250, max_spread_points_metals=500, max_spread_points_crypto=1500)
+    assert s.max_spread_for_symbol("EURUSDm") == 250
+    assert s.max_spread_for_symbol("XAUUSDm") == 500
+    assert s.max_spread_for_symbol("BTCUSDm") == 1500
+    assert s.max_spread_for_symbol("US30m") == 250
+    s_default = Settings(_env_file=None)
+    assert s_default.max_spread_for_symbol("XAUUSDm") == 300
+    assert s_default.max_spread_for_symbol("BTCUSDm") == 300
+
+
+def test_settings_empty_spread_overrides_to_none():
+    s = Settings(_env_file=None, max_spread_points_metals="", max_spread_points_crypto="")
+    assert s.max_spread_points_metals is None
+    assert s.max_spread_points_crypto is None
+
+
+@pytest.mark.asyncio
+async def test_manager_btc_spread_gate_and_crypto_override():
+    from src.core.models import AccountState, OrderRequest, Side, SymbolSpec, TradeMode
+
+    btc = SymbolSpec(symbol="BTCUSDm", base_symbol="BTCUSD", digits=2, point=0.01, volume_min=0.01, volume_max=50, volume_step=0.01, trade_contract_size=1.0, stops_level=10000, spread_points=640, trade_tick_value=0.01, trade_tick_size=0.01)
+    acct = AccountState(currency="USD", trade_mode=TradeMode.DEMO, balance=500, equity=500, margin_free=500, is_cent=False)
+    req = OrderRequest(symbol="BTCUSD", side=Side.BUY, volume=0.01, stop_loss_points=15000, take_profit_points=30000, entry_price=67000.0)
+    blocked = await RiskManager(Settings(_env_file=None)).evaluate_order(req, btc, acct, [], spread_points=640, trades_today=0)
+    assert not blocked.allowed and any(r.startswith("max_spread") for r in blocked.reasons)
+    allowed = await RiskManager(Settings(_env_file=None, max_spread_points_crypto=1500)).evaluate_order(req, btc, acct, [], spread_points=640, trades_today=0)
+    assert allowed.allowed
+
+
+def test_bot_config_payload_spread_overrides():
+    from pydantic import ValidationError
+
+    from src.api.schemas import BotConfigPayload
+
+    assert BotConfigPayload().max_spread_points_metals is None
+    assert BotConfigPayload().max_spread_points_crypto is None
+    assert BotConfigPayload(max_spread_points_crypto=1500).max_spread_points_crypto == 1500
+    with pytest.raises(ValidationError):
+        BotConfigPayload(max_spread_points_metals=-1)
