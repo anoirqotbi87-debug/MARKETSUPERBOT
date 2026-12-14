@@ -61,8 +61,15 @@ async def main() -> int:
     positions = await bridge.positions()
     pos = next((x for x in positions if x.ticket == result.ticket), None)
     if pos:
-        mod = await bridge.modify_position(pos.ticket, pos.sl, pos.tp, pos.symbol)
-        print(f"modify ok={mod.ok} retcode={mod.retcode} {mod.message}")
+        tick2 = await bridge.tick(pos.symbol)
+        direction = 1.0 if pos.side == "BUY" else -1.0
+        new_sl = round(float(pos.sl) - direction * 20 * spec.point, spec.digits) if pos.sl else 0.0
+        new_tp = round(float(pos.tp) + direction * 20 * spec.point, spec.digits) if pos.tp else 0.0
+        mod = await bridge.modify_position(pos.ticket, new_sl, new_tp, pos.symbol)
+        print(f"modify (widen) ok={mod.ok} retcode={mod.retcode} {mod.message}")
+        bad_sl = round(tick2.ask + 10 * spec.point, spec.digits) if pos.side == "BUY" else round(tick2.bid - 10 * spec.point, spec.digits)
+        bad = await bridge.modify_position(pos.ticket, bad_sl, pos.tp, pos.symbol)
+        print(f"modify (reject expected) ok={bad.ok} retcode={bad.retcode} {bad.message}")
         close = await bridge.close_position(pos)
         print(f"close ok={close.ok} retcode={close.retcode} {close.message}")
     hist = await bridge.history_deals(days=1)
