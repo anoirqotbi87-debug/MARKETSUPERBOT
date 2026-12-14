@@ -375,3 +375,134 @@ def test_model_dimension_guard_returns_neutral(ohlcv):
     m.features = list(FEATURES[:2])
     m.trained = True
     assert m.predict_proba_latest(ohlcv) == 0.5
+
+
+class _FakeML:
+    def __init__(self, proba):
+        self._proba = proba
+
+    def predict_proba_latest(self, df):
+        return self._proba
+
+
+def _noisy_up_df():
+    import numpy as np
+
+    rng = np.random.default_rng(3)
+    close = 1.085 + np.cumsum(rng.normal(0.001, 0.0008, 200))
+    return pd.DataFrame({"time": pd.date_range("2026-01-01", periods=200, freq="5min", tz="UTC"), "open": close, "high": close + 0.001, "low": close - 0.001, "close": close, "tick_volume": 100})
+
+
+def test_signal_threshold_below_half_is_clamped_neutral_at_half(ohlcv):
+    s = Settings(_env_file=None, ml_threshold=0.3)
+    tick = type("T", (), {"bid": 1.0850, "ask": 1.08506})()
+    sig = StrategyEngine(s, _FakeML(0.5)).evaluate("EURUSD", _noisy_up_df(), tick, EUR)
+    assert sig.side is None
+
+
+def test_signal_nan_proba_sanitized_to_neutral(ohlcv):
+    s = Settings(_env_file=None)
+    tick = type("T", (), {"bid": 1.0850, "ask": 1.08506})()
+    sig = StrategyEngine(s, _FakeML(float("nan"))).evaluate("EURUSD", _noisy_up_df(), tick, EUR)
+    assert sig.side is None
+    assert sig.proba == 0.5 and sig.confidence == 0.0
+
+
+def test_signal_out_of_range_proba_clamped(ohlcv):
+    s = Settings(_env_file=None)
+    tick = type("T", (), {"bid": 1.0850, "ask": 1.08506})()
+    sig = StrategyEngine(s, _FakeML(1.4)).evaluate("EURUSD", _noisy_up_df(), tick, EUR)
+    assert sig.proba == 1.0 and sig.confidence == 1.0
+
+
+def test_signal_insufficient_bars_rsi_unavailable(ohlcv):
+    s = Settings(_env_file=None)
+    tick = type("T", (), {"bid": 1.0850, "ask": 1.08506})()
+    sig = StrategyEngine(s, _FakeML(0.99)).evaluate("EURUSD", ohlcv.iloc[:10].copy(), tick, EUR)
+    assert sig.side is None
+    assert "rsi_unavailable" in sig.reason
+
+
+def test_signal_btc_spread_blocked_by_default_allowed_with_crypto_override():
+    btc = SymbolSpec(symbol="BTCUSDm", base_symbol="BTCUSD", digits=2, point=0.01, volume_min=0.01, volume_max=50, volume_step=0.01, trade_contract_size=1.0, stops_level=10000, spread_points=640, trade_tick_value=0.01, trade_tick_size=0.01)
+    tick = type("T", (), {"bid": 67000.0, "ask": 67006.4})()
+    df = _noisy_up_df()
+    sig_default = StrategyEngine(Settings(_env_file=None), _FakeML(0.99)).evaluate("BTCUSD", df, tick, btc)
+    assert sig_default.spread_points == 640
+    assert "spread_too_high" in sig_default.reason
+    sig_override = StrategyEngine(Settings(_env_file=None, max_spread_points_crypto=1500), _FakeML(0.99)).evaluate("BTCUSD", df, tick, btc)
+    assert "spread_too_high" not in sig_override.reason
+
+
+def test_manager_modify_profit_lock_uses_current_price():
+    from src.core.models import Position
+
+    rm = RiskManager(Settings(_env_file=None))
+    pos = Position(ticket=1, symbol="EURUSDc", side="BUY", volume=0.01, price_open=1.07437, sl=1.07237, tp=1.07837, time=0)
+    allowed = rm.evaluate_levels_modify(pos, 1.07500, 1.07837, EUR, current_price=1.07600)
+    assert allowed.allowed
+    rejected = rm.evaluate_levels_modify(pos, 1.07500, 1.07837, EUR)
+    assert not rejected.allowed
+
+
+def test_manager_modify_kill_allows_tightening_blocks_loosening_and_removal():
+    from src.core.models import Position
+
+    rm = RiskManager(Settings(_env_file=None))
+    rm.activate_kill()
+    pos = Position(ticket=1, symbol="EURUSDc", side="BUY", volume=0.01, price_open=1.07437, sl=1.07237, tp=1.07837, time=0)
+    assert rm.evaluate_levels_modify(pos, 1.07350, 1.07837, EUR, current_price=1.07600).allowed
+    loosened = rm.evaluate_levels_modify(pos, 1.07100, 1.07837, EUR, current_price=1.07600)
+    assert not loosened.allowed and "kill_switch_active" in loosened.reasons
+    removed = rm.evaluate_levels_modify(pos, 0.0, 1.07837, EUR, current_price=1.07600)
+    assert not removed.allowed and "kill_switch_active" in removed.reasons
+
+
+@pytest.mark.asyncio
+async def test_manager_margin_free_zero_rejected():
+    from src.core.models import AccountState, OrderRequest, Side, TradeMode
+
+    rm = RiskManager(Settings(_env_file=None))
+    acct = AccountState(currency="USD", trade_mode=TradeMode.DEMO, balance=500, equity=500, margin_free=0.0, is_cent=False)
+    req = OrderRequest(symbol="EURUSD", side=Side.BUY, volume=0.01, stop_loss_points=150, take_profit_points=300, entry_price=1.085)
+    dec = await rm.evaluate_order(req, EUR, acct, [], margin_estimate=100.0, spread_points=6, trades_today=0)
+    assert not dec.allowed and "insufficient_margin" in dec.reasons
+
+
+@pytest.mark.asyncio
+async def test_manager_spec_missing_rejected_without_crash():
+    from src.core.models import AccountState, OrderRequest, Side, TradeMode
+
+    rm = RiskManager(Settings(_env_file=None, allow_min_lot_override=True))
+    acct = AccountState(currency="USD", trade_mode=TradeMode.DEMO, balance=500, equity=500, margin_free=500, is_cent=False)
+    req = OrderRequest(symbol="EURUSD", side=Side.BUY, volume=0.01, stop_loss_points=150, take_profit_points=300, entry_price=1.085)
+    dec = await rm.evaluate_order(req, None, acct, [], trades_today=0)
+    assert not dec.allowed and dec.reasons == ["spec_missing"]
+
+
+def test_manager_daily_rollover_resets_anchors():
+    from datetime import datetime, timedelta, timezone
+
+    from src.core.models import AccountState, TradeMode
+
+    rm = RiskManager(Settings(_env_file=None))
+    rm.day_start_equity = 1000.0
+    rm.peak_equity = 1000.0
+    rm._anchor_date = datetime.now(timezone.utc).date() - timedelta(days=1)
+    acct = AccountState(currency="USD", trade_mode=TradeMode.DEMO, balance=920, equity=920, margin_free=920, is_cent=False)
+    rolled = rm.update_day(acct)
+    assert rolled is True
+    assert rm.day_start_equity == 920 and rm.peak_equity == 920
+    assert rm.daily_loss_pct(acct) == 0.0
+
+
+@pytest.mark.asyncio
+async def test_manager_min_lot_override_respects_strategy_cap():
+    from src.core.models import AccountState, OrderRequest, Side, TradeMode
+
+    rm = RiskManager(Settings(_env_file=None, allow_min_lot_override=True, max_strategy_lots=0.001, risk_per_trade_pct=0.01))
+    acct = AccountState(currency="USD", trade_mode=TradeMode.DEMO, balance=500, equity=500, margin_free=500, is_cent=False)
+    req = OrderRequest(symbol="EURUSD", side=Side.BUY, volume=0.01, stop_loss_points=150, take_profit_points=300, entry_price=1.085)
+    dec = await rm.evaluate_order(req, EUR, acct, [], trades_today=0)
+    assert not dec.allowed
+    assert any("strategy_cap" in r for r in dec.reasons)

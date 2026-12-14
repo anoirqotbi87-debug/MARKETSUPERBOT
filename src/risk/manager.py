@@ -1,4 +1,6 @@
 import logging
+import math
+from datetime import datetime, timezone
 
 from src.brokers.mt5_exness.normalize import estimate_pnl_at_price, normalize_volume, validate_levels
 from src.core.cent import CentConverter
@@ -14,6 +16,7 @@ class RiskManager:
         self.kill_switch = False
         self.day_start_equity: float | None = None
         self.peak_equity: float | None = None
+        self._anchor_date = None
 
     def activate_kill(self) -> None:
         self.kill_switch = True
@@ -22,11 +25,17 @@ class RiskManager:
     def deactivate_kill(self) -> None:
         self.kill_switch = False
 
-    def update_day(self, account: AccountState) -> None:
-        if self.day_start_equity is None:
+    def update_day(self, account: AccountState) -> bool:
+        today = datetime.now(timezone.utc).date()
+        rolled = self._anchor_date is not None and today != self._anchor_date
+        if rolled or self.day_start_equity is None:
             self.day_start_equity = account.equity
+        if rolled:
+            self.peak_equity = account.equity
         if self.peak_equity is None or account.equity > self.peak_equity:
             self.peak_equity = account.equity
+        self._anchor_date = today
+        return rolled
 
     def daily_loss_pct(self, account: AccountState) -> float:
         if not self.day_start_equity:
@@ -58,6 +67,8 @@ class RiskManager:
                 return RiskDecision(allowed=False, reasons=["real_cent_not_allowed"])
             if account.is_cent and trades_today >= self.s.real_cent_max_trades:
                 return RiskDecision(allowed=False, reasons=["real_cent_max_trades"])
+        if spec is None:
+            return RiskDecision(allowed=False, reasons=["spec_missing"])
         sl_pts, tp_pts = resolve_sl_tp_points(req.symbol, req.stop_loss_points, req.take_profit_points, getattr(self.s, "sl_tp_profile", None), settings=self.s)
         if spec is not None:
             sl_tp_errors = validate_sl_tp_points(sl_pts, tp_pts, spec)
@@ -76,8 +87,9 @@ class RiskManager:
         if len(same_symbol) >= self.s.max_positions_per_symbol:
             return RiskDecision(allowed=False, reasons=["max_positions_per_symbol"])
         total_lots = sum(p.volume for p in positions)
-        if spread_points is not None and spread_points > self.s.max_spread_points:
-            return RiskDecision(allowed=False, reasons=[f"max_spread {spread_points} > {self.s.max_spread_points}"])
+        max_spread = int(self.s.max_spread_for_symbol(req.symbol)) if hasattr(self.s, "max_spread_for_symbol") else int(self.s.max_spread_points)
+        if spread_points is not None and spread_points > max_spread:
+            return RiskDecision(allowed=False, reasons=[f"max_spread {spread_points} > {max_spread}"])
         converter = CentConverter(account.currency, cent_mode=account.is_cent)
         risk_amount = converter.risk_amount(account.equity, self.s.risk_per_trade_pct, self.s.risk_fixed_amount)
         dec.risk_amount = risk_amount
@@ -93,6 +105,8 @@ class RiskManager:
         if status == "below_min":
             if self.s.allow_min_lot_override:
                 vol = spec.volume_min
+                if vol > self.s.max_strategy_lots + 1e-12:
+                    return RiskDecision(allowed=False, reasons=["min_lot_exceeds_strategy_cap"], volume=vol, risk_amount=risk_amount, loss_per_lot=lpl)
                 est_loss = lpl * vol
                 if est_loss > risk_amount * 1.5 and risk_amount > 0:
                     return RiskDecision(allowed=False, reasons=["min_lot_risk_exceeds_budget"], volume=vol, risk_amount=risk_amount, loss_per_lot=lpl)
@@ -106,7 +120,9 @@ class RiskManager:
                     return RiskDecision(allowed=False, reasons=["real_cent_max_lot_below_min"], risk_amount=risk_amount, loss_per_lot=lpl)
         if total_lots + vol > self.s.max_total_lots + 1e-12:
             return RiskDecision(allowed=False, reasons=[f"max_total_lots {total_lots + vol:.2f} > {self.s.max_total_lots}"], volume=vol, risk_amount=risk_amount, loss_per_lot=lpl)
-        if margin_estimate is not None and account.margin_free > 0:
+        if margin_estimate is not None and margin_estimate > 0:
+            if account.margin_free <= 0:
+                return RiskDecision(allowed=False, reasons=["insufficient_margin"], volume=vol, risk_amount=risk_amount, loss_per_lot=lpl, estimated_margin=margin_estimate)
             usage = margin_estimate / account.margin_free * 100
             if usage > self.s.max_margin_usage_pct:
                 return RiskDecision(allowed=False, reasons=[f"margin_usage {usage:.1f}% > {self.s.max_margin_usage_pct}%"], volume=vol, risk_amount=risk_amount, loss_per_lot=lpl, estimated_margin=margin_estimate)
@@ -120,16 +136,21 @@ class RiskManager:
         dec.reasons = ["ok", f"risk={risk_amount:.2f} {account.currency} loss_per_lot={lpl:.2f} raw={raw_lots:.4f}"]
         return dec
 
-    def evaluate_levels_modify(self, position, new_sl: float | None, new_tp: float | None, spec, account: AccountState | None = None) -> RiskDecision:
-        if self.kill_switch:
-            return RiskDecision(allowed=False, reasons=["kill_switch_active"])
+    def evaluate_levels_modify(self, position, new_sl: float | None, new_tp: float | None, spec, account: AccountState | None = None, current_price: float | None = None) -> RiskDecision:
         if position is None:
             return RiskDecision(allowed=False, reasons=["position_not_found"])
-        sl = float(new_sl) if new_sl is not None and new_sl > 0 else float(position.sl or 0.0)
-        tp = float(new_tp) if new_tp is not None and new_tp > 0 else float(position.tp or 0.0)
+        old_sl = float(position.sl or 0.0)
+        sl = float(new_sl) if new_sl is not None else old_sl
+        tp = float(new_tp) if new_tp is not None else float(position.tp or 0.0)
+        if self.kill_switch:
+            is_buy = str(position.side).upper() == "BUY"
+            tightened = sl > 0 and (old_sl <= 0 or (is_buy and sl >= old_sl) or (not is_buy and sl <= old_sl))
+            if not tightened:
+                return RiskDecision(allowed=False, reasons=["kill_switch_active"])
         if sl <= 0 and tp <= 0:
             return RiskDecision(allowed=False, reasons=["levels_empty"])
-        errors = validate_levels(position.side, float(position.price_open), sl if sl > 0 else None, tp if tp > 0 else None, spec)
+        reference = float(current_price) if current_price is not None and math.isfinite(float(current_price)) and float(current_price) > 0 else float(position.price_open)
+        errors = validate_levels(position.side, reference, sl if sl > 0 else None, tp if tp > 0 else None, spec)
         if errors:
             return RiskDecision(allowed=False, reasons=errors)
         dec = RiskDecision(allowed=True, reasons=["ok"])
@@ -141,8 +162,8 @@ class RiskManager:
         return dec
 
     def impact_estimate(self, position, new_sl: float | None, new_tp: float | None, spec, cent_scale: float = 1.0) -> dict:
-        sl = float(new_sl) if new_sl is not None and new_sl > 0 else float(position.sl or 0.0)
-        tp = float(new_tp) if new_tp is not None and new_tp > 0 else float(position.tp or 0.0)
+        sl = float(new_sl) if new_sl is not None else float(position.sl or 0.0)
+        tp = float(new_tp) if new_tp is not None else float(position.tp or 0.0)
         loss_raw = estimate_pnl_at_price(position.side, float(position.price_open), sl, float(position.volume), spec) if sl > 0 else 0.0
         profit_raw = estimate_pnl_at_price(position.side, float(position.price_open), tp, float(position.volume), spec) if tp > 0 else 0.0
         scale = cent_scale if cent_scale and cent_scale > 0 else 1.0

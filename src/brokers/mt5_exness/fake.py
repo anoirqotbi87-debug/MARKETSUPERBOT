@@ -73,9 +73,11 @@ class FakeBroker:
 
     async def modify_position(self, ticket, sl, tp, symbol):
         spec = await self.spec(symbol)
+        tick = await self.tick(symbol)
         for p in self.positions_list:
             if p.ticket == ticket:
-                errors = validate_levels(p.side, p.price_open, float(sl) if sl and sl > 0 else None, float(tp) if tp and tp > 0 else None, spec)
+                reference = tick.bid if str(p.side).upper() == "BUY" else tick.ask
+                errors = validate_levels(p.side, reference, float(sl) if sl and sl > 0 else None, float(tp) if tp and tp > 0 else None, spec)
                 if errors:
                     return OrderResult(ok=False, retcode=1, ticket=ticket, message=";".join(errors))
                 if sl and sl > 0:

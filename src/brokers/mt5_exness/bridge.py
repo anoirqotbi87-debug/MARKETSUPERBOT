@@ -239,7 +239,12 @@ class ExnessMT5Bridge:
                 return OrderResult(ok=False, retcode=1, ticket=int(ticket), message="position_not_found")
             pos = found[0]
             side = "BUY" if pos.type == mt5.POSITION_TYPE_BUY else "SELL"
-            errors = validate_levels(side, float(pos.price_open), float(sl) if sl and sl > 0 else None, float(tp) if tp and tp > 0 else None, spec)
+            tick_now = mt5.symbol_info_tick(resolved)
+            if tick_now is not None:
+                reference = float(tick_now.bid) if side == "BUY" else float(tick_now.ask)
+            else:
+                reference = float(pos.price_open)
+            errors = validate_levels(side, reference, float(sl) if sl and sl > 0 else None, float(tp) if tp and tp > 0 else None, spec)
             if errors:
                 return OrderResult(ok=False, retcode=1, ticket=int(ticket), message=";".join(errors))
             nsl = normalize_price(float(sl), spec.digits) if sl and sl > 0 else 0.0

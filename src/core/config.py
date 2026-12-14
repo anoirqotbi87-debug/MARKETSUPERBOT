@@ -3,7 +3,7 @@ from functools import lru_cache
 from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-from src.core.asset_class import calibrated_points
+from src.core.asset_class import AssetClass, calibrated_points, classify_symbol
 
 
 class Settings(BaseSettings):
@@ -33,6 +33,8 @@ class Settings(BaseSettings):
     max_total_lots: float = Field(default=0.10, gt=0, le=1000.0)
     max_margin_usage_pct: float = Field(default=30.0, gt=0, le=100.0)
     max_spread_points: int = Field(default=300, ge=0, le=100000)
+    max_spread_points_metals: int | None = Field(default=None, ge=0, le=100000)
+    max_spread_points_crypto: int | None = Field(default=None, ge=0, le=100000)
     max_strategy_lots: float = Field(default=0.10, gt=0, le=1000.0)
     allow_min_lot_override: bool = False
     stop_loss_points: int = Field(default=150, ge=1)
@@ -60,6 +62,8 @@ class Settings(BaseSettings):
                 "metals_take_profit_points",
                 "crypto_stop_loss_points",
                 "crypto_take_profit_points",
+                "max_spread_points_metals",
+                "max_spread_points_crypto",
             )
             updates = {k: None for k in optional_keys if data.get(k) == ""}
             if updates:
@@ -97,6 +101,14 @@ class Settings(BaseSettings):
             crypto_sl=self.crypto_stop_loss_points,
             crypto_tp=self.crypto_take_profit_points,
         )
+
+    def max_spread_for_symbol(self, symbol: str) -> int:
+        cls = classify_symbol(symbol)
+        if cls is AssetClass.METALS and self.max_spread_points_metals is not None:
+            return int(self.max_spread_points_metals)
+        if cls is AssetClass.CRYPTO and self.max_spread_points_crypto is not None:
+            return int(self.max_spread_points_crypto)
+        return int(self.max_spread_points)
 
 
 @lru_cache(maxsize=1)

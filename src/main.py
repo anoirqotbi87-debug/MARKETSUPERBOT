@@ -101,7 +101,9 @@ class BotOrchestrator:
             conv = CentConverter(account.currency, cent_mode=account.is_cent)
             d["dual"] = {k: conv.dual(getattr(account, k)) for k in ("balance", "equity", "margin_free", "profit")}
             positions = await self.broker.positions()
-            self.risk.update_day(account)
+            rolled_day = self.risk.update_day(account)
+            if rolled_day:
+                self.state.update(trades_today=0)
             self.state.update(account=d, connected=True, day_start_equity=self.risk.day_start_equity, peak_equity=self.risk.peak_equity, positions=[{"ticket": p.ticket, "symbol": p.symbol, "side": p.side, "volume": p.volume, "price_open": p.price_open, "sl": p.sl, "tp": p.tp, "profit": p.profit, "magic": p.magic, "time": p.time} for p in positions])
         except Exception as e:
             self.state.update(last_error=str(e), connected=False)

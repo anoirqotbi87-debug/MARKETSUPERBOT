@@ -602,11 +602,11 @@ class RealTelemetryProvider(TelemetryProvider):
         return True
 
     async def control_kill_switch(self, activate: bool) -> bool:
+        self._orchestrator.state.update(kill_switch=activate, running=not activate, paused=activate)
         if activate:
             self._orchestrator.risk.activate_kill()
         else:
             self._orchestrator.risk.deactivate_kill()
-        self._orchestrator.state.update(kill_switch=activate, running=not activate, paused=activate)
         self._notify({"topic": "health", "payload": self.get_system_health().model_dump(mode="json")})
         return True
 
@@ -723,7 +723,21 @@ class RealTelemetryProvider(TelemetryProvider):
                 new_sl = round(new_sl, digits)
             if new_tp > 0:
                 new_tp = round(new_tp, digits)
-            
+
+            current_ref = bid if target.side.upper() == "BUY" else ask
+            decision = self._orchestrator.risk.evaluate_levels_modify(target, new_sl, new_tp, spec, current_price=current_ref)
+            if not decision.allowed:
+                return ModifyLevelsResponse(
+                    ok=False,
+                    retcode=10016,
+                    ticket=request.ticket,
+                    sl=old_sl,
+                    tp=old_tp,
+                    rollback_to={"sl": old_sl, "tp": old_tp},
+                    error_code="RISK_REJECTED",
+                    message=";".join(decision.reasons),
+                )
+
             # Calculate impact estimate
             volume = float(target.volume)
             contract_size = spec.trade_contract_size
