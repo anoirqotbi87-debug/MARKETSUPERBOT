@@ -449,3 +449,18 @@ Voir `docs/ARCHITECTURE.md` et `docs/EXNESS_MT5_SETUP.md`.
 - **Arret propre** : backend arrete, ports `8000`/`5173` libres (HTTP 000). Sonde MT5 lecture seule confirme login 473181701, mode DEMO, 0 position.
 - **Git** : seul `docs/AGENT_STATE.md` modifie (cette entree) ; commit et push sur `origin/main` prevus.
 
+## Observation multi-cycles moteur deterministe RULES en Demo — 2026-12-15 (Kilo, base 65dc144)
+- **Objectif** : evaluer le comportement des signaux et filtres RULES sur plusieurs cycles (~90s, 18 cycles de 5s) sur le compte Demo `473181701` (`Exness-MT5Trial16`), Kill-Switch OFF pendant la fenetre. `.env` non modifie, `runtime/model.pkl` intouche, `ALLOW_LIVE_TRADING=false` / `ALLOW_REAL_CENT_TRADING=false` conserves.
+- **Pre-controles** : `git status -sb` arbre propre sur `65dc144` ; `.env` gitignore, aucun secret ; ports `8000` et `5173` libres ; terminal MT5 sur `473181701` DEMO USD, `0` position ouverte (balance 500.25).
+- **Lancement backend** : `python scripts/run_server.py` avec surcharges processus `USE_FAKE_BROKER=false`, `DRY_RUN=false`, `SIGNAL_ENGINE_MODE=RULES` sur `127.0.0.1:8000`. `/health` → `{ok:true, running:true, kill_switch:false, dry_run:false}`, `execution_mode=LIVE_MT5`. Kill-Switch desactive pour l'observation.
+- **Observation (~90 s)** :
+  - **Signal emis** : EURUSDm BUY → position ticket **2444042310**, volume 0.06 lots, open_price 1.07732, SL 1.07694 (38 pts), TP 1.07812 (80 pts). Rapport TP/SL ≈ 2.1 coherents avec `signal_atr_tp_mult/signal_atr_sl_mult = 3.0/1.5`. Stops calculates via ATR, valides par `validate_sl_tp_points`/`min_sl_tp_distance`. Position ouverte pendant le premier cycle du demarrage (avant la boucle d'observation).
+  - **Autres symboles** : XAUUSDc, BTCUSDc — aucune position sur toute la fenetre (filtres spread/RSI actifs ; BTCUSD spread 640 > seuil 300 par defaut).
+  - **Signaux bloqués / neutres** : aucun nouveau signal sur XAUUSD/BTCUSD. `last_signal` affiche None dans `/state` (signal genere lors du premier cycle de demarrage, avant le début de la boucle d'observation). Aucun signal BUY/SELL additionnel emi pendant les 90s d'observation.
+  - **Marge** : `margin_used_raw=3.23`, `margin_usage_pct≈0.645%` (stable, bien sous le plafond 30%). Equity 500.55→500.31, PnL flottant variant entre -0.48 et +0.48.
+  - **Kill-Switch** : reste OFF pendant toute l'observation (`algo_trading_enabled=true`, `bot_state=RUNNING`).
+- **Cloture securisee** : `POST /api/control/kill-switch` {activate:false} → kill_switch OFF pour permettre la fermeture. `POST /api/positions/2444042310/close` → position fermee (PnL realise -0.48, solde 499.77). Puis `POST /api/control/kill-switch` {activate:true} → `{ok:true, kill_switch:true}`, `bot_state=KILL_SWITCH_ACTIVE`, `algo_trading_enabled=false`. Verification finale : **0 position ouverte**, `margin_used_raw=0.0`, `margin_usage_pct=0.0`, solde 499.77.
+- **Arret propre** : backend arrete, ports `8000`/`5173` libres (HTTP 000). Sonde MT5 lecture seule confirme login 473181701, mode DEMO, 0 position.
+- **Git** : seul `docs/AGENT_STATE.md` modifie (cette entree) ; commit et push sur `origin/main`.
+
+
