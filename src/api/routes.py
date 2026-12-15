@@ -93,6 +93,7 @@ async def get_state_legacy() -> dict[str, Any]:
         "balance": {"standard": account.balance_standard, "raw": account.balance_raw, "label": f"{account.balance_standard:.2f} {account.currency}"},
         "equity": {"standard": account.equity_standard, "raw": account.equity_raw, "label": f"{account.equity_standard:.2f} {account.currency}"},
         "margin_free": {"standard": account.margin_free_raw / account.cent_scale, "raw": account.margin_free_raw, "label": f"{(account.margin_free_raw / account.cent_scale):.2f} {account.currency}"},
+        "margin_used": {"standard": account.margin_used_standard, "raw": account.margin_used_raw, "label": f"{account.margin_used_standard:.2f} {account.currency}"},
         "profit": {"standard": account.floating_pnl_standard, "raw": account.floating_pnl_raw, "label": f"{account.floating_pnl_standard:.2f} {account.currency}"},
     }
     return {
@@ -451,6 +452,8 @@ class RealTelemetryProvider(TelemetryProvider):
             equity_raw=acc.get("equity", 0),
             equity_standard=dual.get("equity", {}).get("standard", acc.get("equity", 0) / scale),
             margin_free_raw=acc.get("margin_free", 0),
+            margin_used_raw=acc.get("margin", 0),
+            margin_used_standard=acc.get("margin", 0) / scale,
             floating_pnl_raw=acc.get("profit", 0),
             floating_pnl_standard=dual.get("profit", {}).get("standard", acc.get("profit", 0) / scale),
             daily_pnl_raw=daily_raw,

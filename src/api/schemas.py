@@ -65,6 +65,8 @@ class AccountSnapshot(BaseModel):
     equity_raw: float = 0.0
     equity_standard: float = 0.0
     margin_free_raw: float = 0.0
+    margin_used_raw: float = 0.0
+    margin_used_standard: float = 0.0
     floating_pnl_raw: float = 0.0
     floating_pnl_standard: float = 0.0
     daily_pnl_raw: float = 0.0
@@ -75,6 +77,13 @@ class AccountSnapshot(BaseModel):
     @property
     def is_cent(self) -> bool:
         return bool(self.cent_scale and self.cent_scale > 1.0)
+
+    @property
+    def margin_usage_pct(self) -> float:
+        total = self.margin_used_raw + self.margin_free_raw
+        if total <= 0:
+            return 0.0
+        return self.margin_used_raw / total * 100.0
 
     @property
     def balance(self) -> DualAmount:

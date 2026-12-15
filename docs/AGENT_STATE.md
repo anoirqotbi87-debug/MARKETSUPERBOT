@@ -287,7 +287,7 @@ Voir `docs/ARCHITECTURE.md` et `docs/EXNESS_MT5_SETUP.md`.
   - `frontend/src/components/PositionsPanel.tsx` : onglet "Historique" renomme "Logs" / "Logs Trade & Risque"
   - `frontend/src/services/api.ts` : `getHealth` pointe `/api/health` (proxy frontend)
   - `src/api/schemas.py` : retrait champs dupliqués/redondants de `BotConfigPayload` (`max_total_lots`, `max_margin_usage_pct`, `max_positions_per_symbol`, `stop_loss_points`, `take_profit_points`, `dry_run` dupliqué)
-- **Validation technique** : pytest **45/45** vert (`USE_FAKE_BROKER=true`, BLAS threads=1) ; `ruff check src tests scripts` **clean** ; `npm run build` OK (1717 modules, ts tsc + vite) ; `scripts/test_ws.py` gere deja les listes payload (pas de correction requise) ; scan secrets vide ; verrous reels inchanges (`ALLOW_LIVE_TRADING=false`, `ALLOW_REAL_CENT_TRADING=false`, `DRY_RUN=true`) ; `runtime/model.pkl` non touche.
+- **Validation technique** : pytest **46/46** vert (`USE_FAKE_BROKER=true`, BLAS threads=1) ; `ruff check src tests scripts` **clean** ; `npm run build` OK (1717 modules, ts tsc + vite) ; `scripts/test_ws.py` gere deja les listes payload (pas de correction requise) ; scan secrets vide ; verrous reels inchanges (`ALLOW_LIVE_TRADING=false`, `ALLOW_REAL_CENT_TRADING=false`, `DRY_RUN=true`) ; `runtime/model.pkl` non touche.
 - **Push distante** : `git push origin main` reussi (`4b02ca6..281d1c5 main -> main`), `main...origin/main` synchronise, arbre propre. Precedent echec reseau resolu.
 - **Cycle Demo reel complet open/modify/close** : non rejoue ce round (aucune validation explicite `EXECUTE_REAL_CENT` recue) ; dernier cycle Demo valide reste 2026-12-14 (tickets 2434936481 / 2435016371, `open/modify/close` OK, 0 position residuelle).
 
@@ -301,3 +301,12 @@ Voir `docs/ARCHITECTURE.md` et `docs/EXNESS_MT5_SETUP.md`.
   - ConfigPanel : `isLiveLocked` lit les verrous serveur (`allow_live_trading` + `allow_real_cent_trading`), preset `ml_confidence_threshold` 0.62
 - **Kill-Switch** : `POST /api/control/kill-switch` {activate:true} -> `kill_switch=true, running=false` ; {activate:false} -> `kill_switch=false, running=true` ; 0 position maintenue toute la fenetre (aucun ordre automatique, ML sous seuil 0.62).
 - **Clôture** : Kill-Switch OFF (etat restaure), sonde finale 0 position / solde 499.66 inchangé, backend et frontend arretes proprement, ports 8000 (TIME_WAIT seul) et 5173 libres. Aucun ordre reel envoye, `.env` intact, `runtime/model.pkl` non touche.
+
+## Exposition marge utilisée & taux d'usage (P1b) — 2026-12-15 (Agent 3, base bc3e222)
+- **Objectif** : exposer la marge utilisée (`margin_used`) et le ratio d'usage face à `max_margin_usage_pct` (règle P1b : `usage = margin_used / (margin_used + margin_free) * 100`) dans l'état API et le KPIBar, affichage USD / Cent / Standard respecté.
+- **Backend `src/api/schemas.py`** (`AccountSnapshot`) : ajout `margin_used_raw: float`, `margin_used_standard: float` ; propriété `margin_usage_pct` (ratio marge utilisée / marge totale, 0 si totale nulle).
+- **Backend `src/api/routes.py`** (`RealTelemetryProvider.get_account_snapshot`) : lecture `acc.get("margin", 0)` -> `margin_used_raw`, `margin_used_standard = margin / scale` ; endpoint legacy `/state` expose `dual.margin_used` (raw + standard + label). Endpoint `/api/state` inclut les nouveaux champs via `account.model_dump`.
+- **Frontend `types/telemetry.ts`** (`AccountSnapshot`) : ajout `margin_used_raw: number`, `margin_used_standard: number`.
+- **Frontend `components/KPIBar.tsx`** : nouvelle carte KPI "Used Margin" (raw en devise compte, standard en USD, icône Target), placée après "Free Margin".
+- **Tests** : ajout `test_account_snapshot_margin_usage_pct` (usage 20% / 50% / cas zéro) ; suite **46/46** verte.
+- **Validation** : `ruff check src tests scripts` **clean** ; `npm run build` OK (1717 modules) ; aucun ordre envoyé ; `.env` non modifie (verrous `false/false`) ; `runtime/model.pkl` intouche ; ports 8000/5173 libres en fin de session ; arbre propre, push sur `origin/main`.

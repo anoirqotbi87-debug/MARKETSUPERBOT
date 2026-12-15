@@ -619,3 +619,19 @@ def test_bot_config_payload_spread_overrides():
     assert BotConfigPayload(max_spread_points_crypto=1500).max_spread_points_crypto == 1500
     with pytest.raises(ValidationError):
         BotConfigPayload(max_spread_points_metals=-1)
+
+
+def test_account_snapshot_margin_usage_pct():
+    from src.api.schemas import AccountSnapshot
+
+    snap = AccountSnapshot(margin_used_raw=100.0, margin_free_raw=400.0, cent_scale=1.0, margin_used_standard=100.0)
+    assert snap.margin_usage_pct == pytest.approx(20.0)
+
+    snap_cent = AccountSnapshot(margin_used_raw=15000.0, margin_free_raw=15000.0, cent_scale=100.0, margin_used_standard=150.0)
+    assert snap_cent.margin_usage_pct == pytest.approx(50.0)
+
+    snap_zero = AccountSnapshot(margin_used_raw=0.0, margin_free_raw=0.0)
+    assert snap_zero.margin_usage_pct == 0.0
+
+    snap_only_free = AccountSnapshot(margin_used_raw=0.0, margin_free_raw=500.0)
+    assert snap_only_free.margin_usage_pct == 0.0

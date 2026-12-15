@@ -54,6 +54,13 @@ export function KPIBar() {
       color: 'text-txt',
     },
     {
+      label: 'Used Margin',
+      raw: `${account.margin_used_raw.toLocaleString()} ${account.currency}`,
+      standard: `$${account.margin_used_standard.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`,
+      icon: Target,
+      color: 'text-txt',
+    },
+    {
       label: 'Drawdown',
       raw: `${account.daily_drawdown_pct.toFixed(2)}%`,
       standard: `Max: ${maxDailyLossPct.toFixed(1)}%`,
