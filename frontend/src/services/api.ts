@@ -25,7 +25,7 @@ export interface StateResponse {
 
 export const api = {
   getHealth: async () => {
-    const res = await fetch('/health');
+    const res = await fetch('/api/health');
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     return res.json() as Promise<HealthResponse>;
   },

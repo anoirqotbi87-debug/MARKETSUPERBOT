@@ -88,7 +88,7 @@ const PRESETS: Preset[] = [
       max_open_positions: 5,
       max_spread_points: 500,
       real_cent_max_lot: 0.05,
-      ml_confidence_threshold: 0.55,
+      ml_confidence_threshold: 0.62,
     },
   },
   {
@@ -211,7 +211,7 @@ export function ConfigPanel() {
     setError(null);
   };
 
-  const isLiveLocked = false;
+  const isLiveLocked = !(config?.allow_live_trading ?? false) || !(config?.allow_real_cent_trading ?? false);
 
   const sections: { title: string; icon: any; fields: ConfigField[] }[] = [
     {
@@ -297,8 +297,14 @@ export function ConfigPanel() {
             value={(value as number | null) ?? ''}
             onChange={(e) => {
               const raw = e.target.value;
-              const isClassOverride = field.key.startsWith('metals_') || field.key.startsWith('crypto_');
-              handleChange(field.key, raw === '' ? (isClassOverride ? null : 0) : parseFloat(raw) || 0);
+              if (raw === '') {
+                const isClassOverride = field.key.startsWith('metals_') || field.key.startsWith('crypto_');
+                if (isClassOverride) {
+                  handleChange(field.key, null);
+                }
+                return;
+              }
+              handleChange(field.key, parseFloat(raw) || 0);
             }}
             step={field.step}
             min={field.min}

@@ -76,7 +76,7 @@ export function PositionsPanel() {
         <div className="flex items-center justify-between px-4 py-2 border-b border-line bg-card/50">
           <div className="flex items-center gap-2">
             <h2 className="font-semibold text-sm uppercase tracking-wider text-mut">Live Positions</h2>
-            <button onClick={() => setActiveTab('history')} className="px-2 py-1 rounded text-xs text-mut hover:text-txt border border-line">Historique</button>
+            <button onClick={() => setActiveTab('history')} className="px-2 py-1 rounded text-xs text-mut hover:text-txt border border-line">Logs</button>
             {Object.keys(pendingLevels).length > 0 && <span className="text-[10px] font-mono text-warn animate-pulse">SL/TP en cours…</span>}
           </div>
           <div className="flex items-center gap-2">
@@ -193,7 +193,7 @@ export function PositionsPanel() {
     <div className="flex flex-col h-full">
       <div className="flex items-center gap-2 px-4 py-2 border-b border-line bg-card/50">
         <button onClick={() => setActiveTab('live')} className="px-2 py-1 rounded text-xs text-mut">Live</button>
-        <button onClick={() => setActiveTab('history')} className="px-2 py-1 rounded text-xs bg-acc/20 text-acc">Historique / Risque</button>
+        <button onClick={() => setActiveTab('history')} className="px-2 py-1 rounded text-xs bg-acc/20 text-acc">Logs Trade / Risque</button>
       </div>
       <div className="flex-1 overflow-auto p-3 space-y-1.5 font-mono text-xs">
         {tradeLogs.length === 0 ? (

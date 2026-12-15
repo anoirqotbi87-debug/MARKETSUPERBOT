@@ -174,13 +174,7 @@ class BotConfigPayload(BaseModel):
     allow_live_trading: bool = False
     allow_real_cent_trading: bool = False
     dry_run: bool = True
-    max_total_lots: float = 0.10
-    max_margin_usage_pct: float = 30.0
     max_strategy_lots: float = 0.10
-    max_positions_per_symbol: int = 1
-    stop_loss_points: float = 150
-    take_profit_points: float = 300
-    dry_run: bool = True
 
 
 class ControlAction(BaseModel):

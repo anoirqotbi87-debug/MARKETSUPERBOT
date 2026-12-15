@@ -8,6 +8,8 @@ import type { Symbol, Timeframe, ImpactEstimate } from '@/types/telemetry';
 const SYMBOLS: Symbol[] = ['EURUSDc', 'XAUUSDc', 'BTCUSDc'];
 const TIMEFRAMES: Timeframe[] = ['M1', 'M5', 'M15', 'H1', 'H4', 'D1'];
 
+const TF_SECONDS: Record<Timeframe, number> = { M1: 60, M5: 300, M15: 900, H1: 3600, H4: 14400, D1: 86400 };
+
 const SYMBOL_SPECS: Record<string, { digits: number; point: number; contract: number }> = {
   EURUSDc: { digits: 5, point: 0.00001, contract: 100000 },
   EURUSD: { digits: 5, point: 0.00001, contract: 100000 },
@@ -52,6 +54,7 @@ export function ChartPanel() {
   const ticks = useTelemetryStore((s) => s.ticks);
   const showMlMarkers = useTelemetryStore((s) => s.showMlMarkers);
   const lastLevelsError = useTelemetryStore((s) => s.lastLevelsError);
+  const health = useTelemetryStore((s) => s.health);
   const setSelectedSymbol = useTelemetryStore((s) => s.setSelectedSymbol);
   const setSelectedTimeframe = useTelemetryStore((s) => s.setSelectedTimeframe);
   const setChartType = useTelemetryStore((s) => s.setChartType);
@@ -165,9 +168,10 @@ export function ChartPanel() {
     const series = equitySeriesRef.current;
     if (!series || equityCurve.length === 0) return;
     const lastCandleTime = symbolCandles.length > 0 ? symbolCandles[symbolCandles.length - 1].time : Math.floor(Date.now() / 1000);
-    const t0 = lastCandleTime - equityCurve.length * 60;
-    series.setData(equityCurve.map((value, i) => ({ time: (t0 + i * 60) as UTCTimestamp, value })));
-  }, [equityCurve, symbolCandles]);
+    const tfSeconds = TF_SECONDS[selectedTimeframe] ?? 300;
+    const t0 = lastCandleTime - equityCurve.length * tfSeconds;
+    series.setData(equityCurve.map((value, i) => ({ time: (t0 + i * tfSeconds) as UTCTimestamp, value })));
+  }, [equityCurve, symbolCandles, selectedTimeframe]);
 
   useEffect(() => {
     if (!candleSeriesRef.current || !equitySeriesRef.current) return;
@@ -278,6 +282,7 @@ export function ChartPanel() {
     const onDown = (e: MouseEvent) => {
       const series = candleSeriesRef.current;
       if (!series || chartType === 'equity') return;
+      if (health?.bot_state === 'KILL_SWITCH_ACTIVE') return;
       const rect = container.getBoundingClientRect();
       const y = e.clientY - rect.top;
       let best: { ticket: number; kind: 'sl' | 'tp'; price: number; dist: number } | null = null;
@@ -306,7 +311,7 @@ export function ChartPanel() {
       window.removeEventListener('mouseup', onUp);
       container.style.cursor = '';
     };
-  }, [selectedSymbol, chartType, spec.digits, symbolPositions, estimateImpact, beginLevelsOptimistic, rollbackLevels]);
+  }, [selectedSymbol, chartType, spec.digits, symbolPositions, estimateImpact, beginLevelsOptimistic, rollbackLevels, health?.bot_state]);
 
   const currentPrice = symbolCandles.length > 0 ? symbolCandles[symbolCandles.length - 1].close : 0;
   const prevClose = symbolCandles.length > 1 ? symbolCandles[symbolCandles.length - 2].close : currentPrice;

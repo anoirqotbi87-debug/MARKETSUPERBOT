@@ -1,5 +1,5 @@
 import { useTelemetryStore } from '@/store/useTelemetryStore';
-import { TrendingUp, TrendingDown, Target, Brain, Shield } from 'lucide-react';
+import { TrendingUp, TrendingDown, Target, Brain, Shield, AlertTriangle } from 'lucide-react';
 
 const KPI_ITEM_STYLE = 'flex flex-col min-w-0 px-3 py-2.5 rounded-lg bg-card border border-line';
 
@@ -9,6 +9,9 @@ export function KPIBar() {
   const config = useTelemetryStore((s) => s.config);
 
   if (!account || !health) return null;
+
+  const dryRun = config?.dry_run ?? true;
+  const killSwitchActive = health.bot_state === 'KILL_SWITCH_ACTIVE';
 
   const dailyDrawdownPct = account.daily_drawdown_pct;
   const maxDailyLossPct = config?.max_daily_loss_pct || 2.0;
@@ -70,6 +73,20 @@ export function KPIBar() {
       standard: health.active_agents.includes('RiskGuard') ? 'RiskGuard actif' : 'RiskGuard inactif',
       icon: Brain,
       color: 'text-acc',
+    },
+    {
+      label: 'Mode',
+      raw: dryRun ? 'DRY_RUN' : 'LIVE',
+      standard: dryRun ? 'Aucun ordre réel' : 'Ordres réels autorisés',
+      icon: Shield,
+      color: dryRun ? 'text-ok' : 'text-bad',
+    },
+    {
+      label: 'Kill Switch',
+      raw: killSwitchActive ? 'ACTIF' : 'INACTIF',
+      standard: killSwitchActive ? 'Trading arrêté' : 'Trading autorisé',
+      icon: AlertTriangle,
+      color: killSwitchActive ? 'text-bad' : 'text-ok',
     },
   ];
 
