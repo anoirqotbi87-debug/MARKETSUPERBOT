@@ -635,3 +635,8 @@ def test_account_snapshot_margin_usage_pct():
 
     snap_only_free = AccountSnapshot(margin_used_raw=0.0, margin_free_raw=500.0)
     assert snap_only_free.margin_usage_pct == 0.0
+
+    dumped = snap.model_dump(mode="json")
+    assert dumped["margin_usage_pct"] == pytest.approx(20.0)
+    assert dumped["margin_used_raw"] == 100.0
+    assert dumped["margin_used_standard"] == 100.0

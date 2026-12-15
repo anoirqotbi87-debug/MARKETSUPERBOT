@@ -28,6 +28,7 @@ export interface AccountSnapshot {
   margin_free_raw: number;
   margin_used_raw: number;
   margin_used_standard: number;
+  margin_usage_pct: number;
   floating_pnl_raw: number;
   floating_pnl_standard: number;
   daily_pnl_raw: number;

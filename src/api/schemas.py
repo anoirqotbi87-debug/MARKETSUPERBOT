@@ -1,7 +1,7 @@
 from datetime import datetime, timezone
 from enum import Enum
 from typing import Any
-from pydantic import BaseModel, Field, ConfigDict
+from pydantic import BaseModel, computed_field, Field, ConfigDict
 
 
 class AccountMode(str, Enum):
@@ -78,6 +78,7 @@ class AccountSnapshot(BaseModel):
     def is_cent(self) -> bool:
         return bool(self.cent_scale and self.cent_scale > 1.0)
 
+    @computed_field
     @property
     def margin_usage_pct(self) -> float:
         total = self.margin_used_raw + self.margin_free_raw

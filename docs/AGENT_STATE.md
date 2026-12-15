@@ -310,3 +310,16 @@ Voir `docs/ARCHITECTURE.md` et `docs/EXNESS_MT5_SETUP.md`.
 - **Frontend `components/KPIBar.tsx`** : nouvelle carte KPI "Used Margin" (raw en devise compte, standard en USD, icône Target), placée après "Free Margin".
 - **Tests** : ajout `test_account_snapshot_margin_usage_pct` (usage 20% / 50% / cas zéro) ; suite **46/46** verte.
 - **Validation** : `ruff check src tests scripts` **clean** ; `npm run build` OK (1717 modules) ; aucun ordre envoyé ; `.env` non modifie (verrous `false/false`) ; `runtime/model.pkl` intouche ; ports 8000/5173 libres en fin de session ; arbre propre, push sur `origin/main`.
+
+## Verification Demo live margin_used (P1b) & logique Fake vs MT5 reel — 2026-12-15 (Agent 3, base 6e17de9)
+- **Cadre** : backend 127.0.0.1:8000 (`USE_FAKE_BROKER=false`/`DRY_RUN=false` au niveau processus uniquement, `.env` non modifie) + frontend Vite 127.0.0.1:5173, compte Demo 473181701 / Exness-MT5Trial16 (USD, cent_scale=1.0, solde 499.66), verrous `ALLOW_LIVE_TRADING=false` / `ALLOW_REAL_CENT_TRADING=false` confirmes, `.env` et `runtime/model.pkl` intouches.
+- **Logique de demarrage `src/api/app.py:_use_fake_provider()`** :
+  1. Si env `USE_FAKE_BROKER` est "1"/"true"/"yes" -> Fournisseur simule (MockExnessCentStream).
+  2. Si env `USE_FAKE_BROKER` est "0"/"false"/"no" -> Fournisseur reel (RealTelemetryProvider + pont MT5).
+  3. Sinon, si `settings.use_fake_broker` est vrai -> Fournisseur simule.
+  4. Sinon, repli sur `bool(settings.dry_run)` : comme `.env` contient `DRY_RUN=true`, un lancement **sans surcharge de processus** (`USE_FAKE_BROKER` non defini) bascule sur le fournisseur simule, meme si le terminal MT5 est connecte. Pour forcer le pont MT5 reel, il faut lancer avec `USE_FAKE_BROKER=false` et `DRY_RUN=false` en surcharge processus (`.env` jamais modifie).
+- **Verification `/api/state` (pont MT5 reel)** : `GET /api/state` retourne `account.login=473181701`, `server=Exness-MT5Trial16`, `account_mode=DEMO`, `currency=USD`, `margin_free_raw=499.66`, `margin_used_raw=0.0`, `margin_used_standard=0.0`, `margin_usage_pct=0.0`, `positions=0`, `health.bot_state=RUNNING`, `health.execution_mode=LIVE_MT5`.
+- **Correction de serialisation** : `margin_usage_pct` passe de `@property` simple a `@computed_field` + `@property` (Pydantic v2) pour etre incluse dans `account.model_dump(mode="json")` et donc visible dans `/api/state`. Auparavant, le champ etait calculé mais non serialize (retournait `None` cote client).
+- **Frontend `types/telemetry.ts`** : ajout `margin_usage_pct: number` sur `AccountSnapshot` (en plus de `margin_used_raw`/`margin_used_standard` deja ajoutes).
+- **Tests** : `test_account_snapshot_margin_usage_pct` inclut maintenant la verification `model_dump(mode="json")` (champ serialize a 20.0) ; suite **46/46** verte.
+- **Clôture** : backend arrete proprement, sonde finale 0 position / solde 499.66 inchangé, ports 8000 (TIME_WAIT seul) et 5173 libres. Aucun ordre reel envoye, `.env` intact, `runtime/model.pkl` non touche.
