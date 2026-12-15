@@ -323,3 +323,17 @@ Voir `docs/ARCHITECTURE.md` et `docs/EXNESS_MT5_SETUP.md`.
 - **Frontend `types/telemetry.ts`** : ajout `margin_usage_pct: number` sur `AccountSnapshot` (en plus de `margin_used_raw`/`margin_used_standard` deja ajoutes).
 - **Tests** : `test_account_snapshot_margin_usage_pct` inclut maintenant la verification `model_dump(mode="json")` (champ serialize a 20.0) ; suite **46/46** verte.
 - **Clôture** : backend arrete proprement, sonde finale 0 position / solde 499.66 inchangé, ports 8000 (TIME_WAIT seul) et 5173 libres. Aucun ordre reel envoye, `.env` intact, `runtime/model.pkl` non touche.
+
+## Mesure performance & strategie Demo live (compte 473181701) — 2026-12-15 (Agent 3, base 9593b28)
+- **Cadre** : backend 127.0.0.1:8000 + frontend Vite 127.0.0.1:5173 (`USE_FAKE_BROKER=false`/`DRY_RUN=false` au niveau processus uniquement, `.env` non modifie), Kill-Switch OFF pendant la fenetre d'observation, compte Demo 473181701 / Exness-MT5Trial16 (USD, solde 499.66), verrous `ALLOW_LIVE_TRADING=false` / `ALLOW_REAL_CENT_TRADING=false` confirmes.
+- **Latence telemetrie (60 s, 24 echantillons /api/state)** :
+  - /api/state : moyenne 161 ms, min 2 ms, max 3762 ms (pic isolement)
+  - /health : moyenne 2 ms, min 2 ms, max 8 ms
+- **Etat compte (temps reel MT5)** : login=473181701, server=Exness-MT5Trial16, account_mode=DEMO, currency=USD, cent_scale=1.0
+- **Marge** : margin_free_raw=499.66, margin_used_raw=0.0, margin_used_standard=0.0, margin_usage_pct=0.0 (0 position ouverte, aucun ordre)
+- **Deals journaux (P1a)** : 0 deal d'entree aujourd'hui (compteur bot et externe à 0, cohérent avec aucun trade emis)
+- **Signaux / strategie** : 0 signaux par symbole (EURUSDc/XAUUSDc/BTCUSDc) — proba ML toutes sous le seuil 0.62 (historique ~0.44-0.52), aucun ordre automatique emis, comportement attendu et sain
+- **Flux WebSocket /ws/telemetry (60 s)** : 265 messages — tick×204, positions×26, account×26, candles×3, signals×3, log×1, equity_curve×1, init×1 ; aucun erreur de flux
+- **Sante** : bot_state=RUNNING, execution_mode=LIVE_MT5, mt5_connected=True, ping_ms=146, tick_lag_ms=2195 (pics isolement, retour <1s)
+- **Frontend** : servi sur localhost:5173 (HTTP 200, racine avec racine React + assets)
+- **Clôture** : Kill-Switch ON via API (kill_switch=true, running=false), sonde finale 0 position / solde 499.66 inchangé, backend et frontend arretes proprement, ports 8000 (TIME_WAIT seul) et 5173 libres. Aucun ordre reel envoye, `.env` intact, `runtime/model.pkl` non touche.
