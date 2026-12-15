@@ -377,3 +377,17 @@ Voir `docs/ARCHITECTURE.md` et `docs/EXNESS_MT5_SETUP.md`.
 - **Compatibilité** : aucun garde-fou retire ; `RiskManager.evaluate_order`, validations de niveau, `max_margin_usage_pct`, `max_spread_points` inchanges. Tests existants non impactes (cycle non invoque par les tests unitaires).
 - **Validation** : pytest **46/46** vert ; `ruff check src tests scripts` **clean** ; `npm run build` OK (1717 modules).
 - **Clôture** : 0 position ouverte (sonde MT5 lecture seule confirme, solde 499.6 inchangé), Kill-Switch ON via API (`kill_switch=true, running=false`), backend arrete proprement, ports 8000 (TIME_WAIT seul, aucun listener) et 5173 libres. `.env` non modifie (verrous surcharges processus uniquement), `runtime/model.pkl` non touche, arbre propre, push sur `origin/main`.
+
+## Mesure comparative latence /api/state (cache TTL 60s) — 2026-12-15 (Agent 3, base 0eed95a)
+- **Objectif** : mesurer l'effet réel du cache TTL 60s (`0eed95a`) sur la latence de `/api/state` en mode Démo, comparer au pic precedent de 3762 ms.
+- **Cadre** : backend 127.0.0.1:8000 (`USE_FAKE_BROKER=false`/`DRY_RUN=false` en surcharge processus uniquement, `.env` non modifie) + pont MT5 reel, compte Demo 473181701 / Exness-MT5Trial16 (USD, solde 499.6), Kill-Switch OFF pendant la mesure, verrous `ALLOW_LIVE_TRADING=false` / `ALLOW_REAL_CENT_TRADING=false` conserves.
+- **Methode** : echantillonnage sur 60 s, requete `/api/state` et `/health` alternees chaque seconde (30 echantillons chacun), couvrant le chargement initial des barres (cache froid) puis les cycles en cache TTL et le renouvellement a 60 s.
+- **Resultats** :
+  - `/api/state` : 30 echantillons, 0 erreur — moyenne 42.5 ms, mediane 13.7 ms, min 2.1 ms, max 752 ms. Le max de 752 ms correspond au chargement initial froid (t=0.8s) ; les echantillons suivants sont majoritairement < 30 ms.
+  - `/health` : 30 echantillons, 0 erreur — moyenne 12.6 ms, mediane 13.8 ms, min 2.0 ms, max 26.6 ms. Aucun appel MT5, latence stable.
+- **Comparaison avant/apres cache TTL** :
+  - `/api/state` max : 3762 ms (avant) → 752 ms (après), reduction ~80% du pic.
+  - `/api/state` moyenne : 161 ms (avant) → 42.5 ms (après), reduction ~74%.
+  - `/health` max : 8 ms (avant) → 26.6 ms (après), toujours tres faible, aucune degradation fonctionnelle.
+- **Interpretation** : le cache TTL 60s sur `copy_rates_from_pos(count=300)` reduit drastiquement la contention IPC MT5 (~960 appels/min → ~4 appels/min) et supprime les pics de latence multi-secondes sur `/api/state`. Le pic residuel (752 ms, chargement froid initial) est acceptable car il ne se produit qu'au demarrage.
+- **Clôture** : Kill-Switch ON via API (`kill_switch=true, running=false`), sonde finale 0 position / solde 499.6 inchangé, backend arrete proprement, ports 8000 (TIME_WAIT seul, aucun listener) et 5173 libres. Aucun ordre reel envoye, `.env` intact, `runtime/model.pkl` non touche, aucun code modifie dans cette mesure (seul AGENT_STATE.md mis a jour), push sur `origin/main`.
