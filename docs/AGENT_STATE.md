@@ -434,3 +434,18 @@ Voir `docs/ARCHITECTURE.md` et `docs/EXNESS_MT5_SETUP.md`.
 - **`src/main.py`** : `cycle_symbol` utilise `signal.stop_loss_points`/`signal.take_profit_points` quand présents, sinon repli `points_for_symbol` ; `last_signal` expose `sl_points`/`tp_points`.
 - **Tests** : `tests/test_all.py` — 9 tests ajoutés (moteur OFF neutre, RULES BUY en uptrend, RULES SELL en downtrend, kill-switch bloque, spread trop haut bloque, stops ATR calculés, overlay ML rejette direction adverse, min_confidence bloque, stops calculés+validés) ; les 2 tests ML-clamping existants passés en mode `OFF`/`RULES` pour cohérence avec le nouveau défaut. Suite **55/55** verte.
 - **Validation** : `pytest` **55/55** vert (`USE_FAKE_BROKER=true`, BLAS threads=1) ; `ruff check src tests scripts` **clean** ; `npm run build` OK (1717 modules) ; aucun ordre envoyé ; `.env` non modifié (verrous `false/false`) ; `runtime/model.pkl` intouché (SHA-256 `4B0EF195A4284DEAA920C3909D3A6D37B63C5299EA5CA56BCEB28DF956D12D99`) ; arbre propre.
+
+## Test supervise moteur deterministe RULES en Demo — 2026-12-15 (Kilo)
+- **Objectif** : valider le moteur deterministe en mode `RULES` sur le compte Demo `473181701` (`Exness-MT5Trial16`) avec pont MT5 reel, Kill-Switch OFF pendant la fenetre d'observation, puis ON a la cloture. `.env` non modifie, `runtime/model.pkl` intouche, `ALLOW_LIVE_TRADING=false` / `ALLOW_REAL_CENT_TRADING=false` conserves.
+- **Pre-controles** : `git status -sb` arbre propre sur `db6f44f` ; `.env` gitignore, aucun secret ; ports `8000` et `5173` libres ; terminal MT5 sur `473181701` DEMO USD, `0` position ouverte (balance 499.6).
+- **Lancement backend** : `python scripts/run_server.py` avec surcharges processus `USE_FAKE_BROKER=false`, `DRY_RUN=false`, `SIGNAL_ENGINE_MODE=RULES` sur `127.0.0.1:8000`. `/health` → `{ok:true, running:true, kill_switch:false, dry_run:false}`, `execution_mode=LIVE_MT5`.
+- **Observation (~40 s)** :
+  - **Signal emis** : EURUSDm BUY → position ticket **2443916245**, volume 0.05 lots, open_price 1.07706, SL 1.07664 (42 pts), TP 1.07789 (83 pts). Rapport TP/SL ≈ 2.0 cohérent avec `signal_atr_tp_mult/signal_atr_sl_mult = 3.0/1.5`. Stops calculates via ATR (mode `ATR`-base), valides par `validate_sl_tp_points`/`min_sl_tp_distance`.
+  - **Autres symboles** : XAUUSDc, BTCUSDc — aucune position (filtres spread/RSI neutres ; BTCUSD spread 640 > seuil 300 par defaut).
+  - **Marge** : `margin_used_raw=2.69`, `margin_usage_pct≈0.54%` (stable, bien sous le plafond 30%). Equity 499.95→500.25, PnL flottant +0.65.
+  - **Signaux bloqués** : aucun nouveau signal sur XAUUSD/BTCUSD ; `signals` vide dans `/api/state` pour ces symboles.
+  - **0 ordre sur compte reel** ; compte reste Demo.
+- **Cloture securisee** : `POST /api/control/kill-switch` {activate:true} → `{ok:true, kill_switch:true}`, `bot_state=KILL_SWITCH_ACTIVE`, `algo_trading_enabled=false`. `POST /api/positions/2443916245/close` → `{ok:true}`. Verification finale : **0 position ouverte**, `margin_used_raw=0.0`, `margin_usage_pct=0.0`, solde 500.25 (PnL realise +0.65 sur la cloture).
+- **Arret propre** : backend arrete, ports `8000`/`5173` libres (HTTP 000). Sonde MT5 lecture seule confirme login 473181701, mode DEMO, 0 position.
+- **Git** : seul `docs/AGENT_STATE.md` modifie (cette entree) ; commit et push sur `origin/main` prevus.
+
