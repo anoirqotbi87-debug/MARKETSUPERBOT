@@ -478,5 +478,19 @@ Voir `docs/ARCHITECTURE.md` et `docs/EXNESS_MT5_SETUP.md`.
 - **Arret propre** : aucun backend frontend laisse en cours, ports `8000`/`5173` libres. Sonde MT5 lecture seule confirme login 473181701, mode DEMO, 0 position.
 - **Git** : seul `docs/AGENT_STATE.md` modifie (cette entree) ; commit et push sur `origin/main`.
 
+## Essai micro-lot Demo borne (0.01 lot) — 2026-12-15 (Kilo, base 208db4f)
+- **Objectif** : executer un cycle complet open -> modify -> close sur un micro-lot 0.01 lot EURUSD sur le compte Demo `473181701` (`Exness-MT5Trial16`) avec pont MT5 reel, verrous reels conserves a `false` (compte DEMO, `EXECUTE_DEMO` ne requiert pas les verrous live/cent). `.env` non modifie, `runtime/model.pkl` intouche (`SHA-256: 4B0EF195A4284DEAA920C3909D3A6D37B63C5299EA5CA56BCEB28DF956D12D99`), `ALLOW_LIVE_TRADING=false` / `ALLOW_REAL_CENT_TRADING=false` conserves, Kill-Switch deja ON (session precedente) et resté ON.
+- **Pre-controles** : `git status -sb` arbre propre sur `208db4f` ; `.env` gitignore, aucun secret ; ports `8000` et `5173` libres ; terminal MT5 sur `473181701` DEMO USD, solde 499.71, **0 position** ouverte, **0 ordre en attente**.
+- **Execution** : `python scripts/test_real_mt5.py --live --confirm EXECUTE_DEMO --symbol EURUSD` avec `USE_FAKE_BROKER=false`, `DRY_RUN=false` en surcharge processus uniquement.
+  - **open** : ok=True, retcode=10009, ticket=**2444257436**, prix=1.07722, volume=0.01 lot, SL/TP calibres Forex (150/300 pts via `points_for_symbol`).
+  - **modify (widen)** : ok=True, retcode=10009 (SL/TP elargis de 20 pts).
+  - **modify (reject attendu)** : ok=False, retcode=1, motif `sl_direction_invalid_buy_requires_sl_below_entry` (SL place au-dessus de l'ask pour un BUY, rejete pre-envoi broker).
+  - **close** : ok=True, retcode=10009.
+  - **historique deals (1j)** : 10 deals (cumul des cycles du jour).
+- **Spread** : bid=1.07716 / ask=1.07722 → **6 points** (0.6 pip).
+- **Impact solde/marge** : solde 499.71 → **499.65** (coût aller-retour spread = -0.06 USD). `margin_used_raw=0.0`, `margin_usage_pct=0.0` avant et après.
+- **Verrouillage post-test** : `.env` **non modifie** (verrous deja `false/false`, compte DEMO donc aucun verrou live/cent a desactiver). Kill-Switch **déjà ON** (`kill_switch=true, running=false`), n'a pas ete desactive pendant le test (pas d'ordre automatique emis). Verification finale : **0 position ouverte**, solde 499.65, **0 ordre en attente**.
+- **Arret propre** : aucun backend frontend laisse en cours, ports `8000`/`5173` libres. Sonde MT5 lecture seule confirme login 473181701, mode DEMO, 0 position.
+- **Git** : seul `docs/AGENT_STATE.md` modifie (cette entree) ; commit et push sur `origin/main`.
 
 
