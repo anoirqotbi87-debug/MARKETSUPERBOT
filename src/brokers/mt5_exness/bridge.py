@@ -263,6 +263,8 @@ class ExnessMT5Bridge:
     async def deals_count_since(self, epoch_from: float) -> dict | None:
         if self.dry_run:
             return {"total_entry": 0, "bot_entry": 0}
+        if not epoch_from or float(epoch_from) <= 0:
+            epoch_from = time.time() - 86400
 
         def _count():
             mt5 = self.mt5 or self._load_sync()
