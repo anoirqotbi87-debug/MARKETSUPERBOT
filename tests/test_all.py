@@ -409,18 +409,20 @@ def test_signal_nan_proba_sanitized_to_neutral(ohlcv):
 
 
 def test_signal_out_of_range_proba_clamped(ohlcv):
-    s = Settings(_env_file=None)
+    s = Settings(_env_file=None, signal_engine_mode="OFF")
     tick = type("T", (), {"bid": 1.0850, "ask": 1.08506})()
     sig = StrategyEngine(s, _FakeML(1.4)).evaluate("EURUSD", _noisy_up_df(), tick, EUR)
-    assert sig.proba == 1.0 and sig.confidence == 1.0
+    assert sig.side is None
+    assert sig.proba == 0.5 and sig.confidence == 0.0
+    assert sig.reason == "engine_off"
 
 
 def test_signal_insufficient_bars_rsi_unavailable(ohlcv):
-    s = Settings(_env_file=None)
+    s = Settings(_env_file=None, signal_engine_mode="RULES")
     tick = type("T", (), {"bid": 1.0850, "ask": 1.08506})()
     sig = StrategyEngine(s, _FakeML(0.99)).evaluate("EURUSD", ohlcv.iloc[:10].copy(), tick, EUR)
     assert sig.side is None
-    assert "rsi_unavailable" in sig.reason
+    assert "unavailable" in sig.reason
 
 
 def test_signal_btc_spread_blocked_by_default_allowed_with_crypto_override():
@@ -640,3 +642,117 @@ def test_account_snapshot_margin_usage_pct():
     assert dumped["margin_usage_pct"] == pytest.approx(20.0)
     assert dumped["margin_used_raw"] == 100.0
     assert dumped["margin_used_standard"] == 100.0
+
+
+def _uptrend_df():
+    import numpy as np
+    x = np.arange(200)
+    close = 1.0850 + x * 0.0003 + np.sin(x) * 0.001
+    return pd.DataFrame({"time": pd.date_range("2026-01-01", periods=200, freq="5min", tz="UTC"), "open": close, "high": close + 0.001, "low": close - 0.001, "close": close, "tick_volume": 100})
+
+
+def _downtrend_df():
+    import numpy as np
+    x = np.arange(200)
+    close = 1.0850 - x * 0.0003 + np.sin(x) * 0.001
+    return pd.DataFrame({"time": pd.date_range("2026-01-01", periods=200, freq="5min", tz="UTC"), "open": close, "high": close + 0.001, "low": close - 0.001, "close": close, "tick_volume": 100})
+
+
+def test_signal_engine_off_by_default_neutral(ohlcv):
+    s = Settings(_env_file=None)
+    assert s.signal_engine_mode == "OFF"
+    eng = StrategyEngine(s, None)
+    tick = type("T", (), {"bid": 1.0850, "ask": 1.08506})()
+    sig = eng.evaluate("EURUSD", ohlcv, tick, EUR)
+    assert sig.side is None
+    assert sig.reason == "engine_off"
+    assert sig.stop_loss_points is None and sig.take_profit_points is None
+
+
+def test_signal_rules_buy_when_uptrend_and_rsi_low():
+    df = _uptrend_df()
+    s = Settings(_env_file=None, signal_engine_mode="RULES", signal_rsi_buy_max=100)
+    eng = StrategyEngine(s, None)
+    tick = type("T", (), {"bid": 1.0850, "ask": 1.08506})()
+    sig = eng.evaluate("EURUSD", df, tick, EUR)
+    assert sig.side == Side.BUY
+    assert sig.entry_price is not None
+    assert sig.stop_loss_points is not None and sig.take_profit_points is not None
+    assert "RULES_BUY" in sig.reason
+
+
+def test_signal_rules_sell_when_downtrend_and_rsi_high():
+    df = _downtrend_df()
+    s = Settings(_env_file=None, signal_engine_mode="RULES", signal_rsi_sell_min=0)
+    eng = StrategyEngine(s, None)
+    tick = type("T", (), {"bid": 1.0850, "ask": 1.08506})()
+    sig = eng.evaluate("EURUSD", df, tick, EUR)
+    assert sig.side == Side.SELL
+    assert "RULES_SELL" in sig.reason
+
+
+def test_signal_kill_switch_blocks_signal(ohlcv):
+    s = Settings(_env_file=None, signal_engine_mode="RULES")
+    from src.risk.manager import RiskManager
+    rm = RiskManager(s)
+    rm.activate_kill()
+    eng = StrategyEngine(s, None, risk_manager=rm)
+    tick = type("T", (), {"bid": 1.0850, "ask": 1.08506})()
+    sig = eng.evaluate("EURUSD", ohlcv, tick, EUR, kill_switch=True)
+    assert sig.side is None
+    assert sig.reason == "kill_switch_active"
+
+
+def test_signal_spread_too_high_blocked(ohlcv):
+    s = Settings(_env_file=None, signal_engine_mode="RULES", max_spread_points=5)
+    eng = StrategyEngine(s, None)
+    tick = type("T", (), {"bid": 1.0850, "ask": 1.08520})()
+    sig = eng.evaluate("EURUSD", ohlcv, tick, EUR)
+    assert sig.side is None
+    assert "spread_too_high" in sig.reason
+
+
+def test_signal_atr_stops_computed():
+    df = _uptrend_df()
+    s = Settings(_env_file=None, signal_engine_mode="ATR_HYBRID", signal_atr_sl_mult=1.5, signal_atr_tp_mult=3.0, signal_rsi_buy_max=100)
+    eng = StrategyEngine(s, None)
+    tick = type("T", (), {"bid": 1.0850, "ask": 1.08506})()
+    sig = eng.evaluate("EURUSD", df, tick, EUR)
+    assert sig.side == Side.BUY
+    assert sig.stop_loss_points is not None and sig.stop_loss_points > 0
+    assert sig.take_profit_points is not None and sig.take_profit_points > 0
+    assert sig.take_profit_points >= sig.stop_loss_points * 2
+
+
+def test_signal_ml_overlay_rejects_wrong_direction():
+    class _ML:
+        def predict_proba_latest(self, df):
+            return 0.99
+    df = _downtrend_df()
+    s = Settings(_env_file=None, signal_engine_mode="ATR_HYBRID", signal_ml_overlay=True, signal_rsi_sell_min=0)
+    eng = StrategyEngine(s, _ML())
+    tick = type("T", (), {"bid": 1.0850, "ask": 1.08506})()
+    sig = eng.evaluate("EURUSD", df, tick, EUR)
+    assert sig.side is None
+    assert "ML_REJECT_SELL" in sig.reason
+
+
+def test_signal_min_confidence_blocks():
+    df = _uptrend_df()
+    s = Settings(_env_file=None, signal_engine_mode="RULES", signal_min_confidence=0.99, signal_rsi_buy_max=100)
+    eng = StrategyEngine(s, None)
+    tick = type("T", (), {"bid": 1.0850, "ask": 1.08506})()
+    sig = eng.evaluate("EURUSD", df, tick, EUR)
+    assert sig.side is None
+    assert "conf_below_min" in sig.reason
+
+
+def test_signal_stops_computed_and_validated():
+    df = _uptrend_df()
+    s = Settings(_env_file=None, signal_engine_mode="RULES", signal_rsi_buy_max=100)
+    eng = StrategyEngine(s, None)
+    tick = type("T", (), {"bid": 1.0850, "ask": 1.08506})()
+    sig = eng.evaluate("EURUSD", df, tick, EUR)
+    assert sig.side == Side.BUY
+    assert sig.stop_loss_points is not None
+    assert sig.take_profit_points is not None

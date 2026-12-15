@@ -116,11 +116,12 @@ class BotOrchestrator:
             if cached is not None:
                 df = cached[1]
         signal = self.strategy.evaluate(symbol, df, tick, spec)
-        self.state.update(last_signal={"symbol": signal.symbol, "side": signal.side.value if signal.side else None, "proba": signal.proba, "confidence": signal.confidence, "reason": signal.reason, "spread_points": signal.spread_points})
+        self.state.update(last_signal={"symbol": signal.symbol, "side": signal.side.value if signal.side else None, "proba": signal.proba, "confidence": signal.confidence, "reason": signal.reason, "spread_points": signal.spread_points, "sl_points": signal.stop_loss_points, "tp_points": signal.take_profit_points})
         await self.bus.publish("signal", {"symbol": signal.symbol, "side": signal.side.value if signal.side else None, "proba": signal.proba, "reason": signal.reason})
         snap = self.state.snapshot()
         if signal.side and snap.get("running") and not snap.get("paused") and not snap.get("kill_switch") and not self.risk.kill_switch:
-            sl_pts, tp_pts = self.s.points_for_symbol(symbol)
+            sl_pts = signal.stop_loss_points if signal.stop_loss_points is not None else self.s.points_for_symbol(symbol)[0]
+            tp_pts = signal.take_profit_points if signal.take_profit_points is not None else self.s.points_for_symbol(symbol)[1]
             req = OrderRequest(symbol=symbol, side=signal.side, volume=spec.volume_min, stop_loss_points=sl_pts, take_profit_points=tp_pts, comment=f"ML{signal.proba:.2f} MSB", magic=self.s.magic_number, entry_price=tick.ask if signal.side.value == "BUY" else tick.bid)
             await self.execute(req)
 

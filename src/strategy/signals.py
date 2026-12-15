@@ -1,6 +1,7 @@
 import math
 
 from src.core.models import Signal, Side
+from src.core.sl_tp import min_sl_tp_distance, validate_sl_tp_points
 from src.data.features import build_features
 
 
@@ -10,6 +11,14 @@ def _finite_float(value, default: float) -> float:
     except (TypeError, ValueError):
         return default
     return v if math.isfinite(v) else default
+
+
+def _engine_mode(settings) -> str:
+    return str(getattr(settings, "signal_engine_mode", "OFF")).strip().upper()
+
+
+def _engine_active(settings) -> bool:
+    return _engine_mode(settings) in {"RULES", "ATR_HYBRID"}
 
 
 def _effective_threshold(settings) -> float:
@@ -27,24 +36,38 @@ def _max_spread_for(settings, symbol: str) -> int:
     return int(getattr(settings, "max_spread_points", 300))
 
 
+def _atr_points(spec, atr_value: float) -> float:
+    if spec is None or not spec.point or spec.point <= 0:
+        return 0.0
+    return float(atr_value) / float(spec.point)
+
+
 class StrategyEngine:
-    def __init__(self, settings, ml_model=None):
+    def __init__(self, settings, ml_model=None, risk_manager=None):
         self.s = settings
         self.ml = ml_model
+        self.risk = risk_manager
 
-    def evaluate(self, symbol: str, df, tick, spec) -> Signal:
-        raw_proba = self.ml.predict_proba_latest(df) if self.ml and df is not None and not df.empty else 0.5
-        proba = min(max(_finite_float(raw_proba, 0.5), 0.0), 1.0)
-        conf = abs(proba - 0.5) * 2
-        threshold = _effective_threshold(self.s)
+    def evaluate(self, symbol: str, df, tick, spec, kill_switch: bool = False) -> Signal:
         spread_pts = spec.spread_points if spec else 0
-        if spec and tick:
-            spread_pts = int(round((tick.ask - tick.bid) / spec.point)) if spec.point else spread_pts
+        if spec and tick and spec.point:
+            spread_pts = int(round((tick.ask - tick.bid) / spec.point))
         max_spread = _max_spread_for(self.s, symbol)
+        if spread_pts > max_spread:
+            return Signal(symbol=symbol, side=None, confidence=0.0, proba=0.5, reason=f"spread_too_high {spread_pts}>{max_spread}", entry_price=None, spread_points=spread_pts)
+
+        if kill_switch or (self.risk is not None and getattr(self.risk, "kill_switch", False)):
+            return Signal(symbol=symbol, side=None, confidence=0.0, proba=0.5, reason="kill_switch_active", entry_price=None, spread_points=spread_pts)
+
+        if not _engine_active(self.s):
+            return Signal(symbol=symbol, side=None, confidence=0.0, proba=0.5, reason="engine_off", entry_price=None, spread_points=spread_pts)
+
         trend_up = False
         trend_down = False
         rsi = 50.0
         rsi_valid = False
+        atr_value = float("nan")
+        atr_valid = False
         if df is not None and not df.empty:
             f = build_features(df)
             last = f.iloc[-1]
@@ -57,21 +80,88 @@ class StrategyEngine:
             if len(f) >= 15 and math.isfinite(rsi_value):
                 rsi = min(max(rsi_value, 0.0), 100.0)
                 rsi_valid = True
-        side = None
+            atr_value = _finite_float(last.get("atr_14", float("nan")), float("nan"))
+            atr_valid = math.isfinite(atr_value) and atr_value > 0
+
         rsi_label = f"{rsi:.1f}" if rsi_valid else "unavailable"
-        reason = f"proba={proba:.3f} rsi={rsi_label} spread={spread_pts}pts"
-        if spread_pts > max_spread:
-            reason += " spread_too_high"
-        elif not rsi_valid:
-            reason += " rsi_unavailable"
-        elif proba >= threshold and proba > 0.5 and trend_up and rsi < 72:
-            side = Side.BUY
-            reason += " ML_BUY+trend"
-        elif proba <= (1 - threshold) and proba < 0.5 and trend_down and rsi > 28:
-            side = Side.SELL
-            reason += " ML_SELL+trend"
-        entry = tick.ask if side == Side.BUY else tick.bid if side == Side.SELL else None
-        return Signal(symbol=symbol, side=side, confidence=conf, proba=proba, reason=reason, entry_price=entry, spread_points=spread_pts)
+        reason = f"rsi={rsi_label} spread={spread_pts}pts mode={_engine_mode(self.s)}"
+
+        side = None
+        if rsi_valid:
+            rsi_buy_max = _finite_float(getattr(self.s, "signal_rsi_buy_max", 60.0), 60.0)
+            rsi_sell_min = _finite_float(getattr(self.s, "signal_rsi_sell_min", 40.0), 40.0)
+            if trend_up and rsi < rsi_buy_max:
+                side = Side.BUY
+                reason += " RULES_BUY"
+            elif trend_down and rsi > rsi_sell_min:
+                side = Side.SELL
+                reason += " RULES_SELL"
+
+        if side is not None and getattr(self.s, "signal_ml_overlay", False) and self.ml is not None and df is not None and not df.empty:
+            raw_proba = self.ml.predict_proba_latest(df)
+            proba = min(max(_finite_float(raw_proba, 0.5), 0.0), 1.0)
+            if side == Side.BUY and proba < _effective_threshold(self.s):
+                side = None
+                reason += " ML_REJECT_BUY"
+            elif side == Side.SELL and proba > (1 - _effective_threshold(self.s)):
+                side = None
+                reason += " ML_REJECT_SELL"
+            else:
+                reason += f" ML_OK proba={proba:.3f}"
+
+        entry = None
+        sl_points = None
+        tp_points = None
+        if side is not None and tick is not None:
+            entry = tick.ask if side == Side.BUY else tick.bid
+            sl_points, tp_points = self._stops(symbol, side, entry, atr_value if atr_valid else None, spec)
+            if sl_points is None or tp_points is None:
+                side = None
+                entry = None
+                reason += " stops_invalid"
+            else:
+                errs = validate_sl_tp_points(sl_points, tp_points, spec)
+                if errs:
+                    side = None
+                    entry = None
+                    sl_points = None
+                    tp_points = None
+                    reason += " " + ",".join(errs)
+
+        conf = abs((rsi - 50.0) / 50.0) if rsi_valid else 0.0
+        conf = min(max(conf, 0.0), 1.0)
+        min_conf = _finite_float(getattr(self.s, "signal_min_confidence", 0.0), 0.0)
+        if side is not None and conf < min_conf:
+            side = None
+            entry = None
+            sl_points = None
+            tp_points = None
+            reason += f" conf_below_min {conf:.2f}<{min_conf:.2f}"
+
+        return Signal(symbol=symbol, side=side, confidence=conf, proba=0.5, reason=reason.strip(), entry_price=entry, spread_points=spread_pts, stop_loss_points=sl_points, take_profit_points=tp_points)
+
+    def _stops(self, symbol: str, side: Side, entry: float, atr_value, spec) -> tuple[float | None, float | None]:
+        if spec is None or not spec.point or spec.point <= 0 or entry is None:
+            return None, None
+        sl_mult = _finite_float(getattr(self.s, "signal_atr_sl_mult", 1.5), 1.5)
+        tp_mult = _finite_float(getattr(self.s, "signal_atr_tp_mult", 3.0), 3.0)
+        if atr_value is not None and math.isfinite(atr_value) and atr_value > 0:
+            sl_pts = sl_mult * _atr_points(spec, atr_value)
+            tp_pts = tp_mult * _atr_points(spec, atr_value)
+        else:
+            try:
+                sl_pts, tp_pts = self.s.points_for_symbol(symbol)
+            except Exception:
+                return None, None
+        sl_pts = max(float(sl_pts), spec.point)
+        tp_pts = max(float(tp_pts), spec.point)
+        min_dist = min_sl_tp_distance(spec)
+        eps = spec.point * 0.5
+        if sl_pts * spec.point < min_dist - eps:
+            sl_pts = min_dist / spec.point
+        if tp_pts * spec.point < min_dist - eps:
+            tp_pts = min_dist / spec.point
+        return sl_pts, tp_pts
 
     def breakeven_sl(self, side: str, entry: float, current: float, spec, trigger_points: float = 50) -> float | None:
         if spec is None or not spec.point:

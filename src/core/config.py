@@ -46,6 +46,15 @@ class Settings(BaseSettings):
     crypto_take_profit_points: float | None = Field(default=None, ge=1, le=1_000_000)
     ml_threshold: float = Field(default=0.62, ge=0.0, le=1.0)
     ml_model_path: str = "runtime/model.pkl"
+    signal_engine_mode: str = Field(default="OFF")
+    signal_min_confidence: float = Field(default=0.0, ge=0.0, le=1.0)
+    signal_atr_sl_mult: float = Field(default=1.5, gt=0)
+    signal_atr_tp_mult: float = Field(default=3.0, gt=0)
+    signal_rsi_buy_max: float = Field(default=60.0, ge=0, le=100)
+    signal_rsi_sell_min: float = Field(default=40.0, ge=0, le=100)
+    signal_trend_ema_fast: int = Field(default=12, ge=1)
+    signal_trend_ema_slow: int = Field(default=26, ge=1)
+    signal_ml_overlay: bool = Field(default=False)
     api_host: str = "127.0.0.1"
     api_port: int = Field(default=8000, ge=1, le=65535)
     log_level: str = "INFO"
@@ -81,6 +90,14 @@ class Settings(BaseSettings):
         v = (v or "AUTO").strip().upper()
         if v not in {"AUTO", "FOREX", "METALS", "CRYPTO"}:
             raise ValueError("sl_tp_profile must be one of AUTO, FOREX, METALS, CRYPTO")
+        return v
+
+    @field_validator("signal_engine_mode")
+    @classmethod
+    def _signal_engine_mode(cls, v: str) -> str:
+        v = (v or "OFF").strip().upper()
+        if v not in {"OFF", "RULES", "ATR_HYBRID"}:
+            raise ValueError("signal_engine_mode must be one of OFF, RULES, ATR_HYBRID")
         return v
 
     @property

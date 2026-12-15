@@ -128,3 +128,5 @@ class Signal:
     reason: str = ""
     entry_price: float | None = None
     spread_points: int = 0
+    stop_loss_points: float | None = None
+    take_profit_points: float | None = None
