@@ -347,3 +347,21 @@ Voir `docs/ARCHITECTURE.md` et `docs/EXNESS_MT5_SETUP.md`.
 - **Historique deals (1j)** : 10 deals (cumul des cycles du jour).
 - **Impact solde/marge** : solde 499.66 → 499.60 (cout aller-retour spread = 0.06 USD), margin_used_raw=0.0, margin_usage_pct=0.0, 0 position ouverte en fin de cycle.
 - **Clôture securisee** : Kill-Switch ON via API (`kill_switch=true, running=false`), sonde finale 0 position / solde 499.60 inchangé, backend arrete proprement, ports 8000 (TIME_WAIT seul) et 5173 libres. Aucun ordre reel hors compte Demo, `.env` intact, `runtime/model.pkl` non touche.
+
+## Diagnostic signaux ML & latence /api/state — 2026-12-15 (Agent 3, base 7f7aa5b)
+- **Objectif** : expliquer pourquoi les signaux restent à 0 en observation Démo et identifier l'origine du pic de latence à 3762 ms sur `/api/state`, sans modifier `.env`, sans toucher à `runtime/model.pkl`, verrous `ALLOW_LIVE_TRADING=false` / `ALLOW_REAL_CENT_TRADING=false` conserves.
+- **Contexte** : backend 127.0.0.1:8000 (pont MT5 reel, `USE_FAKE_BROKER=false`/`DRY_RUN=false` en surcharge processus), compte Demo 473181701 / Exness-MT5Trial16 (USD, solde 499.60), 0 position ouverte, MT5 connecte.
+- **Signaux à 0 — cause racine : modèle non entraine** :
+  - `main.py:34-35` : `self.ml = MLModel(settings.ml_threshold)` puis `self.ml.load(settings.ml_model_path)` (`runtime/model.pkl`).
+  - `MLModel.__init__` (model.py:88) : `self.trained = False`. `load()` (model.py:163) passe `trained=True` uniquement si le fichier existe et se decharge, mais le modele reste **non entraine** (`coef_ = None`, `runtime/model.pkl` ne fait que 1030 octets, trop petit pour un `NumpyLogisticClassifier` fitte avec `coef_`).
+  - `signals.py:36` (`StrategyEngine.evaluate`) : `raw_proba = self.ml.predict_proba_latest(df) ... else 0.5`.
+  - `model.py:137` (`MLModel.predict_proba_latest`) : si `not self.trained` -> `return 0.5`. Si entraine mais `coef_` est None -> `predict_proba` leve une exception attrapee en retour -> `0.5`.
+  - Conséquence : `proba = 0.5`, `conf = 0`, seuil `ml_confidence_threshold = 0.62` (config.py:47). Ni la condition BUY (`proba >= 0.62 and proba > 0.5 and trend_up and rsi < 72`, signals.py:67) ni la condition SELL (`proba <= 0.38 and proba < 0.5 and trend_down and rsi > 28`, signals.py:70) ne peuvent etre verifies. Résultat : **0 signaux, par conception, tant que le modele n'est pas entraine**.
+  - Filtres secondaires signales.py qui ne bloquent pas ici (proba ne depasse jamais le seuil) : spread > `max_spread_points` (300 pts, config.py:35, classe via `max_spread_for_symbol` config.py:105), RSI invalide (`len(f) < 15` ou NaN, features.py), RSI extremes (< 28 ou > 72).
+- **Latence /api/state — pic 3762 ms** :
+  - `/api/state` (routes.py:106) lit uniquement l'instantane en memoire (`state.snapshot()`) + caches `candles`/`signals` du provider : pas d'appel MT5 direct, reponse typique ~2-160 ms.
+  - `/health` (routes.py:76) lit uniquement `SystemHealth` en memoire : stable ~2 ms, aucun pic.
+  - Le pic de 3762 ms est correle au cycle orchestrateur (`main.py:141` `run_forever`, boucle 5 s) qui appelle, pour chacun des 3 symboles : `refresh_state` -> `broker.account()` + `broker.positions()`, puis `cycle_symbol` -> `broker.rates(count=300)` + `broker.spec()` + `broker.tick()` (bridge.py:128-182). Tous ces appels MT5 s'exécutent via `asyncio.to_thread` (threads) mais le terminal MT5 (`terminal64.exe`) **serialise les appels IPC** d'un seul processus, et `copy_rates_from_pos(count=300)` × 3 symboles par cycle est l'operations la plus lourde (~900 barres récupérées toutes les 5 s).
+  - L'encombrement IPC/terminal MT5 pendant un cycle retarde la completion des threads `to_thread` et le traitement de la requete `/api/state` arrivant au meme instant, d'où le pic ponctuel à 3762 ms. `/health` est epargne car il ne touche aucun appel MT5.
+  - Atténuation possible (hors scope, ne modifie pas les garde-fous) : espacer les fetches `rates`, mettre en cache courte duree les cotes/spread, ou limiter le `count` de `copy_rates_from_pos`.
+- **Clôture** : 0 position ouverte (sonde MT5 lecture seule confirme), Kill-Switch laissé ON depuis la fermeture precedente (`kill_switch=true, running=false`), backend et frontend arretes, ports 8000 (TIME_WAIT seul, aucun listener) et 5173 libres. Aucun code modifie, `.env` intact, `runtime/model.pkl` non touche.
