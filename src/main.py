@@ -15,6 +15,13 @@ from src.strategy.signals import StrategyEngine
 log = logging.getLogger(__name__)
 
 
+# Intervalle minimal (secondes) entre deux rafraîchissements complets de barres
+# par symbole dans le cycle de l'orchestrateur. Reduit la contention IPC vers
+# MetaTrader 5 (copy_rates_from_pos count=300 x symboles x cycle de 5s) tout en
+# conservant la fraicheur des ticks/cours et des garde-fous risque/marge/deals.
+RATES_REFRESH_INTERVAL = 60.0
+
+
 def _use_fake(settings) -> bool:
     env = os.environ.get("USE_FAKE_BROKER", "").strip().lower()
     if env in {"1", "true", "yes"}:
@@ -40,6 +47,7 @@ class BotOrchestrator:
         self.agents = [HealthWatchdogAgent(state, bus), RiskGuardAgent(self.risk, state, bus), LogRetentionAgent(log_dir, settings.log_retention_days)]
         self._tasks: list[asyncio.Task] = []
         self._stop = False
+        self._rates_cache: dict[str, tuple[float, object | None]] = {}
 
     def sync_kill_from_state(self) -> None:
         snap = self.state.snapshot()
@@ -95,9 +103,18 @@ class BotOrchestrator:
         await self.bus.publish("tick", {"symbol": tick.symbol, "bid": tick.bid, "ask": tick.ask, "time": tick.time})
         df = None
         try:
-            df = await self.broker.rates(symbol, count=300)
+            now = time.time()
+            cached = self._rates_cache.get(symbol)
+            if cached is None or (now - cached[0]) > RATES_REFRESH_INTERVAL:
+                df = await self.broker.rates(symbol, count=300)
+                self._rates_cache[symbol] = (now, df)
+            else:
+                df = cached[1]
         except Exception as e:
             log.warning("rates %s: %s", symbol, e)
+            cached = self._rates_cache.get(symbol)
+            if cached is not None:
+                df = cached[1]
         signal = self.strategy.evaluate(symbol, df, tick, spec)
         self.state.update(last_signal={"symbol": signal.symbol, "side": signal.side.value if signal.side else None, "proba": signal.proba, "confidence": signal.confidence, "reason": signal.reason, "spread_points": signal.spread_points})
         await self.bus.publish("signal", {"symbol": signal.symbol, "side": signal.side.value if signal.side else None, "proba": signal.proba, "reason": signal.reason})
