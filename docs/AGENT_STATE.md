@@ -337,3 +337,13 @@ Voir `docs/ARCHITECTURE.md` et `docs/EXNESS_MT5_SETUP.md`.
 - **Sante** : bot_state=RUNNING, execution_mode=LIVE_MT5, mt5_connected=True, ping_ms=146, tick_lag_ms=2195 (pics isolement, retour <1s)
 - **Frontend** : servi sur localhost:5173 (HTTP 200, racine avec racine React + assets)
 - **Clôture** : Kill-Switch ON via API (kill_switch=true, running=false), sonde finale 0 position / solde 499.66 inchangé, backend et frontend arretes proprement, ports 8000 (TIME_WAIT seul) et 5173 libres. Aucun ordre reel envoye, `.env` intact, `runtime/model.pkl` non touche.
+
+## Cycle micro-lot Démo contrôle (open/modify/close) — 2026-12-15 (Agent 3, base 91f67d9)
+- **Cadre** : backend 127.0.0.1:8000 (`USE_FAKE_BROKER=false`/`DRY_RUN=false`/`ALLOW_LIVE_TRADING=false`/`ALLOW_REAL_CENT_TRADING=false` en surcharge processus uniquement, `.env` non modifie), script `scripts/test_real_mt5.py --live --confirm EXECUTE_DEMO --symbol EURUSD`, compte Demo 473181701 / Exness-MT5Trial16 (USD, solde initial 499.66), verrous `ALLOW_LIVE_TRADING=false` / `ALLOW_REAL_CENT_TRADING=false` effectifs.
+- **Ouverture** : `order_send` sur EURUSDm, volume=0.01 lot (spec.volume_min), SL/TP calibres Forex (150/300 pts via `points_for_symbol`) -> `ok=True retcode=10009 ticket=2442979882 price=1.07658 msg=ok`.
+- **Modification (elargir SL/TP)** : `modify_position` SL/TP elargis de 20 pts -> `ok=True retcode=10009`.
+- **Modification (rejet attendu)** : SL place au-dessus de l'ask pour un BUY -> `ok=False retcode=1 sl_direction_invalid_buy_requires_sl_below_entry` (validation RiskManager + bridge, rejet pre-envoi broker).
+- **Clôture** : `close_position` -> `ok=True retcode=10009 ok`.
+- **Historique deals (1j)** : 10 deals (cumul des cycles du jour).
+- **Impact solde/marge** : solde 499.66 → 499.60 (cout aller-retour spread = 0.06 USD), margin_used_raw=0.0, margin_usage_pct=0.0, 0 position ouverte en fin de cycle.
+- **Clôture securisee** : Kill-Switch ON via API (`kill_switch=true, running=false`), sonde finale 0 position / solde 499.60 inchangé, backend arrete proprement, ports 8000 (TIME_WAIT seul) et 5173 libres. Aucun ordre reel hors compte Demo, `.env` intact, `runtime/model.pkl` non touche.
