@@ -391,3 +391,21 @@ Voir `docs/ARCHITECTURE.md` et `docs/EXNESS_MT5_SETUP.md`.
   - `/health` max : 8 ms (avant) → 26.6 ms (après), toujours tres faible, aucune degradation fonctionnelle.
 - **Interpretation** : le cache TTL 60s sur `copy_rates_from_pos(count=300)` reduit drastiquement la contention IPC MT5 (~960 appels/min → ~4 appels/min) et supprime les pics de latence multi-secondes sur `/api/state`. Le pic residuel (752 ms, chargement froid initial) est acceptable car il ne se produit qu'au demarrage.
 - **Clôture** : Kill-Switch ON via API (`kill_switch=true, running=false`), sonde finale 0 position / solde 499.6 inchangé, backend arrete proprement, ports 8000 (TIME_WAIT seul, aucun listener) et 5173 libres. Aucun ordre reel envoye, `.env` intact, `runtime/model.pkl` non touche, aucun code modifie dans cette mesure (seul AGENT_STATE.md mis a jour), push sur `origin/main`.
+
+## Exploration ML Round 3 (hors production) — 2026-12-15 (Agent 3, base dba8279)
+- **Objectif** : passe d'exploration ML Round 3 via `scripts/explore_ml_edge.py` sur l'historique MT5 Demo en lecture seule, tester variantes (horizons triple-barrier 6/12/24, atr_mult 0.75/1.0/1.5, filtre session 07-21, slices regime/volatilite/tendance, grille pooled vs per-symbol, numpy + lgbm_calibrate) en validation walk-forward purgée, confirmer que le gate de promotion reste bloqué.
+- **Cadre** : `scripts/explore_ml_edge.py` — compte Demo 473181701 / Exness-MT5Trial16 (USD), 2000 barres/symbole (EURUSD, XAUUSD, BTCUSD, US30), coûts spread realistes (EURUSD 0.00006, XAUUSD 0.2, BTCUSD 6.4, US30 1.3), seuil `ml_confidence_threshold=0.62`, `runtime/model.pkl` **jamais ecrit ni promouvoir** (artifact_unchanged=True, SHA-256 `4B0EF195A4284DEAA920C3909D3A6D37B63C5299EA5CA56BCEB28DF956D12D99` avant == apres), `.env` non modifie, verrous `ALLOW_LIVE_TRADING=false` / `ALLOW_REAL_CENT_TRADING=false` conserves.
+- **Gate de promotion** : `auc > 0.55` AND `selective_net_expectancy_atr > 0` AND `selective_coverage >= 0.01` AND `selective_n >= 30`. Applique aux resultats pools (pas aux tranches).
+- **Resultats Round 3 (tous les gates POOLED FAIL)** :
+  - A OOF pooled : numpy auc=0.4738 (FAIL), lgbm_cal pooled auc=0.4899 selexp=-0.0540 seln=585 (FAIL)
+  - B session-filtre 07-21 pooled : numpy auc=0.4452 (FAIL), lgbm_cal pooled auc=0.4955 selexp=+0.0311 seln=206 (FAIL, meilleur AUC mais < 0.55)
+  - C grille horizons numpy : H6/m1.0 auc=0.4839, H12/m0.75 auc=0.4836, H12/m1.0 auc=0.4738, H12/m1.5 auc=0.4605, H24/m1.0 auc=0.4762, H24/m1.5 auc=0.4732 (tous FAIL)
+  - D modele unique pooled : numpy auc=0.4602 (FAIL), lgbm_cal auc=0.4946 selexp=+0.3882 seln=28 (FAIL seln<30 et auc<0.55)
+  - Meilleur AUC pooled toutes confondus : lgbm_cal session-filtre **0.4955** (toujours sous le seuil 0.55)
+- **Tranches interessantes (non-pooled, indicatives seulement, gate ne s'applique pas)** :
+  - BTCUSD nuit (22-06) lgbm_cal : auc=0.6486 selexp=+0.1574 seln=191 (auc > 0.55 mais tranche restreinte n=320, pas le gate pooled)
+  - Midday 12-16 lgbm_cal : auc=0.5313 selexp=+0.1595 seln=110
+  - Nuit 22-06 lgbm_cal : auc=0.5234 selexp=+0.0988 seln=239
+  - XAUUSD session-filtre lgbm_cal : auc=0.5762 selexp=+0.2693 seln=70 (par symbole, pas pooled)
+- **Interpretation** : aucune configuration passee le gate de promotion (AUC > 0.55 requise). Le modele reste non entraine/promotable ; `runtime/model.pkl` inchangé. Aucune decision de trading impactee. Les signaux restent à 0 (conforme au diagnostic precedent).
+- **Clôture** : `runtime/model.pkl` SHA-256 verifie inchangee (`4B0EF195A4284DEAA920C3909D3A6D37B63C5299EA5CA56BCEB28DF956D12D99`), 0 position ouverte (sonde MT5 confirme), Kill-Switch reste ON (`kill_switch=true, running=false`), backend arrete proprement, ports 8000 (TIME_WAIT seul) et 5173 libres. Aucun ordre reel, `.env` intact, aucun code modifie (seul AGENT_STATE.md et `runtime/ml_edge_exploration.json` gitignore mis a jour), push sur `origin/main`.
