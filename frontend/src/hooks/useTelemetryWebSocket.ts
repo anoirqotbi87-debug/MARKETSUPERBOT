@@ -1,5 +1,6 @@
 import { useEffect, useRef, useCallback } from 'react';
 import { useTelemetryStore } from '@/store/useTelemetryStore';
+import { getApiAccessToken } from '@/services/api';
 
 const WS_URL = `${window.location.protocol === 'https:' ? 'wss:' : 'ws:'}//${window.location.host}/ws/telemetry`;
 
@@ -17,12 +18,18 @@ export function useTelemetryWebSocket() {
   const connect = useCallback(() => {
     if (wsRef.current?.readyState === WebSocket.OPEN) return;
 
+    const token = getApiAccessToken();
+    if (!token) {
+      setWsError('API access token is required');
+      return;
+    }
+
     setWsConnecting(true);
     const ws = new WebSocket(WS_URL);
     wsRef.current = ws;
 
     ws.onopen = () => {
-      setWsConnected(true);
+      ws.send(JSON.stringify({ type: 'auth', token }));
       reconnectAttempts.current = 0;
     };
 
@@ -30,13 +37,19 @@ export function useTelemetryWebSocket() {
       try {
         const msg = JSON.parse(event.data);
         handleMessage(msg);
+        setWsConnected(true);
       } catch (e) {
         console.error('Failed to parse WS message:', e);
       }
     };
 
-    ws.onclose = () => {
+    ws.onclose = (event) => {
       setWsConnected(false);
+      if (event.code === 1008) {
+        sessionStorage.removeItem('apiAccessToken');
+        setWsError('API access token rejected');
+        return;
+      }
       if (reconnectAttempts.current < maxReconnectAttempts) {
         const delay = Math.min(1000 * 2 ** reconnectAttempts.current, 30000);
         reconnectTimeoutRef.current = window.setTimeout(() => {

@@ -24,6 +24,7 @@ class Settings(BaseSettings):
     real_cent_max_trades: int = Field(default=3, ge=0, le=1000)
     dry_run: bool = True
     use_fake_broker: bool = False
+    use_paper_broker: bool = False
     risk_per_trade_pct: float = Field(default=0.5, gt=0, le=10.0)
     risk_fixed_amount: float | None = Field(default=None, gt=0)
     max_daily_loss_pct: float = Field(default=2.0, gt=0, le=50.0)
@@ -46,6 +47,8 @@ class Settings(BaseSettings):
     crypto_take_profit_points: float | None = Field(default=None, ge=1, le=1_000_000)
     ml_threshold: float = Field(default=0.62, ge=0.0, le=1.0)
     ml_model_path: str = "runtime/model.pkl"
+    ml_model_sha256: str | None = None
+    paper_ticks_csv: str | None = None
     signal_engine_mode: str = Field(default="OFF")
     signal_min_confidence: float = Field(default=0.0, ge=0.0, le=1.0)
     signal_atr_sl_mult: float = Field(default=1.5, gt=0)
@@ -57,6 +60,7 @@ class Settings(BaseSettings):
     signal_ml_overlay: bool = Field(default=False)
     api_host: str = "127.0.0.1"
     api_port: int = Field(default=8000, ge=1, le=65535)
+    api_access_token: SecretStr | None = None
     log_level: str = "INFO"
     log_file: str = "logs/bot.log"
     log_retention_days: int = Field(default=14, ge=1, le=3650)
@@ -73,6 +77,8 @@ class Settings(BaseSettings):
                 "crypto_take_profit_points",
                 "max_spread_points_metals",
                 "max_spread_points_crypto",
+                "ml_model_sha256",
+                "paper_ticks_csv",
             )
             updates = {k: None for k in optional_keys if data.get(k) == ""}
             if updates:

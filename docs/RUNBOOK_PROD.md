@@ -2,6 +2,7 @@
 
 ## 0. Principes non negociables
 - Aucun secret dans Git : `.env` local uniquement, `.env.example` a valeurs vides. Mot de passe en `SecretStr`, jamais logge.
+- Les artefacts ML pickle ne sont charges que si `ML_MODEL_SHA256` (digest de confiance configure hors du stockage modifiable du modele) correspond au fichier; un sidecar `*.sha256` peut servir de reference de saisie mais n'est jamais une racine de confiance. Sans digest configure, le modele reste decharge; ne jamais placer un modele non verifie ou modifiable dans `runtime/`.
 - Defauts surs : `DRY_RUN=true`, `ALLOW_LIVE_TRADING=false`, `ALLOW_REAL_CENT_TRADING=false`.
 - Aucun ordre reel sans `RiskManager.evaluate_order` + `order_check` MT5. Aucun retry aveugle apres `order_send`.
 - Kill-Switch prioritaire : bloque toute nouvelle ouverture et toute modification SL/TP (provider reel synchronise `RiskManager` et `AppState`).
@@ -18,10 +19,24 @@ cd frontend; npm install; npm run build; cd ..
 ## 2. Demarrage sur (par defaut : simule, aucun MT5 requis)
 ```powershell
 $env:USE_FAKE_BROKER="true"; $env:DRY_RUN="true"
+# Generate a local token, then save it as API_ACCESS_TOKEN in .env.
+python -c "import secrets; print(secrets.token_urlsafe(32))"
 python -m uvicorn src.api.app:app --host 127.0.0.1 --port 8000
 # Dashboard : http://127.0.0.1:8000/   API : /docs   WS : ws://127.0.0.1:8000/ws/telemetry
 ```
 `start_demo.bat` fait exactement cela.
+`FakeBroker` reste reserve aux tests de flux; il utilise des ticks synthetiques, n'a aucune commission/slippage realiste et ne constitue pas une preuve de performance. Pour un replay paper reproductible, fournir un CSV de ticks horodates `timestamp,symbol,mid[,spread_points]` via `PAPER_TICKS_CSV`, puis activer uniquement `USE_PAPER_BROKER=true` avec `DRY_RUN=true`; le broker persiste les evenements JSONL dans `runtime/paper-trades.jsonl`, applique spread/slippage/commission et calcule P&L realise/mark-to-market. Sans CSV, il utilise une courbe synthétique de démonstration qui n'est pas une preuve de performance. Si `DRY_RUN=false`, le demarrage paper echoue ferme.
+Un `API_ACCESS_TOKEN` aleatoire d'au moins 32 caracteres est obligatoire avant le demarrage : `/health` reste public, tandis que les routes d'etat/configuration, toutes les mutations et `/ws/telemetry` exigent le bearer token. Le dashboard le demande et le conserve dans `sessionStorage` uniquement pour l'onglet courant. Le WebSocket attend un premier message JSON `{"type":"auth","token":"..."}` avant d'envoyer toute telemetrie. Garder l'API sur loopback; toute exposition distante exige TLS et un proxy/configuration securisee.
+
+Replay historique hors broker (simulation locale, aucune connexion MT5) :
+```powershell
+$env:USE_FAKE_BROKER="true"; $env:USE_PAPER_BROKER="false"; $env:DRY_RUN="true"
+$env:ALLOW_LIVE_TRADING="false"; $env:ALLOW_REAL_CENT_TRADING="false"
+python scripts/replay_paper.py --csv data\history.csv --trades-out runtime\replay.jsonl `
+  --report-out runtime\replay-summary.json --source-name "Provider / dataset / version" `
+  --source-url "URL publique 1" --source-url "URL publique 2 si applicable"
+```
+CSV accepte `timestamp,symbol,mid` ou `timestamp,symbol,open,high,low,close`; `spread_points` est facultatif. Une colonne explicite `signal` (`BUY`/`SELL`) peut definir l'entree au prix d'ouverture; aucune strategie n'est inferee. Le rapport persistant inclut couts, mark-to-market, drawdown, exposition et P&L. OHLC est developpe par un chemin fixe open-low-high-close (hypothese, pas ticks observes); swaps/financement sont exclus. Fournir un dataset dont les termes autorisent cet usage et conserver sa provenance. Les fixtures/tests synthétiques ne sont pas des donnees de marche ni des preuves de performance.
 
 ## 3. Demarrage reel controle (Demo d'abord)
 1. Terminal MT5 Exness ouvert et connecte manuellement au compte vise (Demo en premier).
@@ -64,7 +79,7 @@ Un mot de passe MT5 reel avait ete trouve dans le working tree local de `.env.ex
 
 ## 9. Limites connues
 - Modele ML actuel ~50% d'accuracy : proba ~0.50 < seuil 0.62, donc pas d'ordre automatique tant qu'il n'a pas d'avantage predictif (voulu).
-- Authentification API absente : service a lier sur `127.0.0.1` uniquement en l'etat ; ajouter auth avant toute exposition reseau.
+- L'API utilise un bearer token statique partage (`API_ACCESS_TOKEN`) ; le garder secret, le renouveler en cas d'exposition, et ne pas exposer le service hors loopback sans TLS et controles de proxy adaptes.
 - `runtime/model.pkl` et `config/runtime_config.json` sont generes localement et ignores par Git.
 
 ## 10. Protocole de reouverture Demo (semaine, marche ouverte)
@@ -108,7 +123,7 @@ Regles : ajuster la reference Forex met a l'echelle les autres classes proportio
 
 - [ ] **Rotation du mot de passe MT5 (SEC-001)** confirmee par l'utilisateur apres l'incident secret du 2026-12-13. Aucun test reel sur compte reel avant cette confirmation.
 - [ ] **`.env` local present et gitignore** : cree depuis `.env.example` (`Copy-Item .env.example .env`), verifie absent du depot (`git ls-files`) et couvert par `.gitignore` ; aucun secret dans les fichiers suivis.
-- [ ] **Ecoute locale uniquement** : API liee a `127.0.0.1` (`uvicorn --host 127.0.0.1 --port 8000`) ; jamais d'exposition reseau (aucune authentification en l'etat).
+- [ ] **Acces API securise** : `API_ACCESS_TOKEN` aleatoire configure, jamais commite ni journalise ; API liee a `127.0.0.1` (`uvicorn --host 127.0.0.1 --port 8000`) ; toute exposition distante exige TLS.
 - [ ] **Port 8000 libre** avant demarrage (`Get-NetTCPConnection -LocalPort 8000`) ; aucun processus orphelin.
 - [ ] **Terminal MT5 connecte au bon compte** et trading algorithmique active (`Outils > Options > Conseillers experts > Autoriser le trading algorithmique`).
 - [ ] **Verrou reel explicite** : `ALLOW_LIVE_TRADING=true` dans `.env` uniquement au moment du test reel controle ; pour un compte **Real Cent** ajouter `ALLOW_REAL_CENT_TRADING=true` (avec plafonds `REAL_CENT_MAX_LOT` / `REAL_CENT_MAX_TRADES`).

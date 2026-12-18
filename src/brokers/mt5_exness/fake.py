@@ -2,12 +2,17 @@ import random
 import time
 
 from src.brokers.mt5_exness.normalize import sl_tp_prices, validate_levels
-from src.core.models import AccountState, OrderResult, Position, Side, SymbolSpec, Tick, TradeMode
+from src.core.models import AccountState, OrderResult, OrderStatus, Position, Side, SymbolSpec, Tick, TradeMode
 from src.core.sl_tp import resolve_sl_tp_points
 from src.core.config import get_settings
 
 
 class FakeBroker:
+    """Flow-only synthetic broker: random ticks, no commission/slippage/persistence.
+
+    Use only for unit and API lifecycle tests. Use ReproduciblePaperBroker for
+    repeatable paper fills and performance records.
+    """
     def __init__(self, balance=10000.0, currency="USC", is_cent=True, mode=TradeMode.DEMO):
         self.balance = balance
         self.currency = currency
@@ -72,7 +77,7 @@ class FakeBroker:
         resolved = await self.resolve_symbol(req.symbol)
         self.positions_list.append(Position(ticket=ticket, symbol=resolved, side=req.side.value, volume=req.volume, price_open=price, sl=sl, tp=tp, magic=req.magic, comment=req.comment, time=0))
         self.deals.append({"ticket": ticket, "entry": "IN", "magic": int(req.magic or 0), "time": int(time.time())})
-        return OrderResult(ok=True, retcode=10009, ticket=ticket, volume=req.volume, price=price, message="FAKE fill")
+        return OrderResult(ok=True, retcode=10009, ticket=ticket, volume=req.volume, price=price, message="FAKE fill", status=OrderStatus.FILLED, requested_volume=req.volume, filled_volume=req.volume)
 
     async def modify_position(self, ticket, sl, tp, symbol):
         spec = await self.spec(symbol)
@@ -87,7 +92,7 @@ class FakeBroker:
                     p.sl = float(sl)
                 if tp and tp > 0:
                     p.tp = float(tp)
-                return OrderResult(ok=True, retcode=10009, ticket=ticket)
+                return OrderResult(ok=True, retcode=10009, ticket=ticket, status=OrderStatus.ACCEPTED)
         return OrderResult(ok=False, retcode=1, ticket=ticket, message="not found")
 
     async def deals_count_since(self, epoch_from: float) -> dict:
@@ -105,7 +110,7 @@ class FakeBroker:
     async def close_position(self, pos: Position) -> OrderResult:
         self.deals.append({"ticket": pos.ticket, "entry": "OUT", "magic": int(pos.magic or 0), "time": int(time.time())})
         self.positions_list = [p for p in self.positions_list if p.ticket != pos.ticket]
-        return OrderResult(ok=True, retcode=10009, ticket=pos.ticket, volume=pos.volume, message="FAKE close")
+        return OrderResult(ok=True, retcode=10009, ticket=pos.ticket, volume=pos.volume, message="FAKE close", status=OrderStatus.FILLED, requested_volume=pos.volume, filled_volume=pos.volume)
 
     async def calc_margin(self, req):
         return req.volume * 100.0
