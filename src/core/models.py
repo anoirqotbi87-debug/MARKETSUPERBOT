@@ -14,6 +14,14 @@ class TradeMode(str, Enum):
     UNKNOWN = "UNKNOWN"
 
 
+class OrderStatus(str, Enum):
+    ACCEPTED = "accepted"
+    PENDING = "pending"
+    PARTIAL = "partial"
+    FILLED = "filled"
+    FAILED = "failed"
+
+
 @dataclass
 class SymbolSpec:
     symbol: str
@@ -78,6 +86,8 @@ class OrderRequest:
     comment: str = "MARKETSUPERBOT"
     magic: int = 20261211
     entry_price: float | None = None
+    planned_risk_amount: float | None = None
+    planned_stop_loss: float | None = None
 
 
 @dataclass
@@ -91,6 +101,23 @@ class OrderResult:
     message: str = ""
     raw: Any = None
     dry_run: bool = False
+    status: OrderStatus | None = None
+    requested_volume: float | None = None
+    filled_volume: float = 0.0
+    reconciliation_required: bool = False
+
+    def __post_init__(self) -> None:
+        if self.status is None:
+            if not self.ok:
+                self.status = OrderStatus.FAILED
+            elif self.volume > 0:
+                self.status = OrderStatus.FILLED
+            else:
+                self.status = OrderStatus.ACCEPTED
+        if self.requested_volume is None and self.volume > 0:
+            self.requested_volume = self.volume
+        if self.status == OrderStatus.FILLED and self.filled_volume == 0:
+            self.filled_volume = self.volume
 
 
 @dataclass

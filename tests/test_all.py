@@ -5,7 +5,7 @@ from src.brokers.mt5_exness.fake import FakeBroker
 from src.brokers.mt5_exness.normalize import normalize_volume, sl_tp_prices
 from src.core.cent import CentConverter
 from src.core.config import Settings
-from src.core.models import OrderRequest, Side, SymbolSpec
+from src.core.models import OrderRequest, OrderStatus, Side, SymbolSpec
 from src.data.features import build_features
 from src.ml.model import MLModel
 from src.risk.manager import RiskManager
@@ -13,6 +13,89 @@ from src.strategy.signals import StrategyEngine
 
 
 EUR = SymbolSpec(symbol="EURUSDc", base_symbol="EURUSD", digits=5, point=0.00001, volume_min=0.01, volume_max=50, volume_step=0.01, trade_contract_size=100000, stops_level=20, spread_points=15, trade_tick_value=1.0, trade_tick_size=0.00001)
+TEST_API_TOKEN = "test-api-token-0123456789abcdef0123456789"
+
+
+class _StubMT5:
+    TRADE_ACTION_DEAL = 1
+    ORDER_TYPE_BUY = 0
+    ORDER_TIME_GTC = 0
+    ORDER_FILLING_IOC = 1
+    TRADE_RETCODE_DONE = 10009
+    TRADE_RETCODE_DONE_PARTIAL = 10010
+    TRADE_RETCODE_PLACED = 10008
+    POSITION_TYPE_BUY = 0
+
+    def __init__(self, *, margin=100.0, positions=(), account=True, retcode=10009, fill_volume=0.1):
+        from types import SimpleNamespace
+
+        self.margin = margin
+        self.positions_value = positions
+        self.account_value = SimpleNamespace() if account else None
+        self.order_send_calls = 0
+        self.margin_args = None
+        self.order_result = SimpleNamespace(
+            retcode=retcode,
+            order=123,
+            deal=456,
+            volume=fill_volume,
+            price=1.10002,
+            comment="stub",
+        )
+
+    def last_error(self):
+        return (-1, "stub error")
+
+    def account_info(self):
+        return self.account_value
+
+    def positions_get(self, **kwargs):
+        return self.positions_value
+
+    def symbol_info(self, symbol):
+        from types import SimpleNamespace
+
+        return SimpleNamespace(
+            digits=5,
+            point=0.00001,
+            volume_min=0.01,
+            volume_max=50.0,
+            volume_step=0.01,
+            trade_contract_size=100000.0,
+            trade_stops_level=20,
+            trade_tick_value=1.0,
+            trade_tick_size=0.00001,
+            filling_mode=2,
+            margin_initial=100.0,
+        )
+
+    def symbol_info_tick(self, symbol):
+        from types import SimpleNamespace
+
+        return SimpleNamespace(bid=1.10000, ask=1.10002, time=1767225600)
+
+    def order_check(self, request):
+        from types import SimpleNamespace
+
+        return SimpleNamespace(retcode=0, comment="ok")
+
+    def order_calc_margin(self, order_type, symbol, volume, price):
+        self.margin_args = (order_type, symbol, volume, price)
+        return self.margin
+
+    def order_send(self, request):
+        self.order_send_calls += 1
+        return self.order_result
+
+
+def _stub_mt5_bridge(*, margin=100.0, positions=(), account=True, retcode=10009, fill_volume=0.1):
+    from src.brokers.mt5_exness.bridge import ExnessMT5Bridge
+
+    bridge = ExnessMT5Bridge(Settings(_env_file=None), dry_run=False)
+    bridge._resolved["EURUSD"] = "EURUSDc"
+    stub = _StubMT5(margin=margin, positions=positions, account=account, retcode=retcode, fill_volume=fill_volume)
+    bridge.mt5 = stub
+    return bridge, stub
 
 
 def test_cent_usc():
@@ -89,6 +172,28 @@ async def test_risk_rejects_real_without_flags():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("trade_mode", ["UNKNOWN", "CONTEST"])
+async def test_risk_rejects_unknown_account_mode_even_when_live_flags_enabled(trade_mode):
+    from src.core.models import AccountState, TradeMode
+
+    settings = Settings(_env_file=None, allow_live_trading=True, allow_real_cent_trading=True)
+    risk = RiskManager(settings)
+    account = AccountState(
+        currency="USD",
+        trade_mode=TradeMode.UNKNOWN if trade_mode == "UNKNOWN" else trade_mode,
+        balance=10000,
+        equity=10000,
+        margin_free=10000,
+    )
+    request = OrderRequest(symbol="EURUSD", side=Side.BUY, volume=0.01, stop_loss_points=150)
+
+    decision = await risk.evaluate_order(request, EUR, account, [])
+
+    assert not decision.allowed
+    assert decision.reasons == ["account_trade_mode_unknown"]
+
+
+@pytest.mark.asyncio
 async def test_risk_sizing_demo_cent():
     s = Settings(_env_file=None)
     rm = RiskManager(s)
@@ -97,6 +202,150 @@ async def test_risk_sizing_demo_cent():
     req = OrderRequest(symbol="EURUSD", side=Side.BUY, volume=0.01, stop_loss_points=150)
     dec = await rm.evaluate_order(req, EUR, acct, [])
     assert dec.allowed and dec.volume >= EUR.volume_min
+
+
+@pytest.mark.asyncio
+async def test_risk_allows_real_only_when_live_lock_is_explicitly_enabled():
+    from src.core.models import AccountState, TradeMode
+
+    settings = Settings(_env_file=None, allow_live_trading=True, allow_real_cent_trading=False)
+    risk = RiskManager(settings)
+    account = AccountState(
+        currency="USD",
+        trade_mode=TradeMode.REAL,
+        balance=10000,
+        equity=10000,
+        margin_free=10000,
+    )
+    request = OrderRequest(symbol="EURUSD", side=Side.BUY, volume=0.01, stop_loss_points=150)
+
+    decision = await risk.evaluate_order(request, EUR, account, [], margin_estimate=100)
+
+    assert decision.allowed
+
+
+@pytest.mark.asyncio
+async def test_orchestrator_rejects_disconnected_account_before_order_checks():
+    from types import SimpleNamespace
+
+    from src.core.models import AccountState
+    from src.main import BotOrchestrator
+
+    class UnavailableAccountBroker:
+        def __init__(self):
+            self.called_after_account = False
+
+        async def account(self):
+            return AccountState(connected=False)
+
+        async def spec(self, symbol):
+            self.called_after_account = True
+            raise AssertionError("spec must not be queried when account is unavailable")
+
+    orchestrator = BotOrchestrator.__new__(BotOrchestrator)
+    broker = UnavailableAccountBroker()
+    orchestrator.broker = broker
+    orchestrator.state = SimpleNamespace(snapshot=lambda: {"kill_switch": False})
+    orchestrator.risk = RiskManager(Settings(_env_file=None))
+
+    with pytest.raises(RuntimeError, match="account data unavailable"):
+        await orchestrator.execute(OrderRequest(symbol="EURUSD", side=Side.BUY, volume=0.1))
+
+    assert broker.called_after_account is False
+
+
+def _orchestrator_with_broker(broker):
+    from types import SimpleNamespace
+
+    from src.main import BotOrchestrator
+
+    orchestrator = BotOrchestrator.__new__(BotOrchestrator)
+    orchestrator.broker = broker
+    orchestrator.state = SimpleNamespace(snapshot=lambda: {"kill_switch": False, "trades_today": 0}, update=lambda **kw: None)
+    orchestrator.risk = RiskManager(Settings(_env_file=None))
+
+    async def _publish(topic, payload):
+        orchestrator._published = getattr(orchestrator, "_published", [])
+        orchestrator._published.append((topic, payload))
+
+    orchestrator.bus = SimpleNamespace(publish=_publish)
+    return orchestrator
+
+
+class MarginProbeBroker:
+    """Broker memoire qui trace les volumes passes a calc_margin/open_position."""
+
+    def __init__(self, margins):
+        self.margins = list(margins)
+        self.margin_volumes = []
+        self.open_volumes = []
+        self.sent = False
+
+    async def account(self):
+        from src.core.models import AccountState, TradeMode
+
+        return AccountState(currency="USD", trade_mode=TradeMode.DEMO, balance=100000, equity=100000, margin_free=100000, connected=True)
+
+    async def spec(self, symbol):
+        return EUR
+
+    async def tick(self, symbol):
+        from src.core.models import Tick
+
+        return Tick(symbol="EURUSDc", bid=1.08500, ask=1.08501, point=0.00001)
+
+    async def positions(self):
+        return []
+
+    async def calc_margin(self, req):
+        self.margin_volumes.append(req.volume)
+        return self.margins.pop(0) if self.margins else req.volume * 100.0
+
+    async def open_position(self, req):
+        from src.core.models import OrderResult, OrderStatus
+
+        self.open_volumes.append(req.volume)
+        self.sent = True
+        return OrderResult(ok=True, status=OrderStatus.FILLED, volume=req.volume, filled_volume=req.volume, requested_volume=req.volume, ticket=1, price=1.08501)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("bad_margin", [None, 0.0, -1.0, float("nan"), float("inf")])
+async def test_orchestrator_invalid_margin_returns_failed_result_no_unbound_local(bad_margin):
+    from src.core.models import OrderStatus
+
+    broker = MarginProbeBroker(margins=[bad_margin])
+    orch = _orchestrator_with_broker(broker)
+    result = await orch.execute(OrderRequest(symbol="EURUSD", side=Side.BUY, volume=0.1, stop_loss_points=150, take_profit_points=300))
+    assert result.ok is False
+    assert result.status == OrderStatus.FAILED
+    assert result.message == "margin_unavailable"
+    assert broker.sent is False and broker.open_volumes == []
+
+
+@pytest.mark.asyncio
+async def test_orchestrator_margin_rechecked_on_final_volume():
+    broker = MarginProbeBroker(margins=[])
+    orch = _orchestrator_with_broker(broker)
+    result = await orch.execute(OrderRequest(symbol="EURUSD", side=Side.BUY, volume=0.01, stop_loss_points=150, take_profit_points=300))
+    assert result.ok is True
+    assert broker.sent is True
+    assert broker.margin_volumes[0] == pytest.approx(0.01)
+    assert broker.margin_volumes[-1] == pytest.approx(result.volume) if result.volume else True
+    assert len(broker.margin_volumes) == 2
+
+
+@pytest.mark.asyncio
+async def test_orchestrator_rejects_when_final_margin_exceeds_decision():
+    from src.core.models import OrderStatus
+
+    broker = MarginProbeBroker(margins=[1.0, 1_000_000.0])
+    orch = _orchestrator_with_broker(broker)
+    result = await orch.execute(OrderRequest(symbol="EURUSD", side=Side.BUY, volume=0.01, stop_loss_points=150, take_profit_points=300))
+    assert result.ok is False
+    assert result.status == OrderStatus.FAILED
+    assert result.message == "margin_exceeds_risk_decision"
+    assert broker.sent is False and broker.open_volumes == []
 
 
 @pytest.mark.asyncio
@@ -116,15 +365,134 @@ async def test_fake_broker_e2e():
 
 
 @pytest.mark.asyncio
+async def test_mt5_positions_none_is_error_but_empty_result_is_flat():
+    from src.brokers.mt5_exness.bridge import BrokerDataUnavailableError
+
+    bridge, _ = _stub_mt5_bridge(positions=None)
+    with pytest.raises(BrokerDataUnavailableError, match="positions_get unavailable"):
+        await bridge.positions()
+
+    bridge, _ = _stub_mt5_bridge(positions=())
+    assert await bridge.positions() == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("margin", [None, 0.0, float("nan"), float("inf")])
+async def test_mt5_unavailable_margin_never_sends_order(margin):
+    from src.brokers.mt5_exness.bridge import BrokerDataUnavailableError
+
+    bridge, mt5 = _stub_mt5_bridge(margin=margin)
+    request = OrderRequest(
+        symbol="EURUSD",
+        side=Side.BUY,
+        volume=0.1,
+        stop_loss_points=150,
+        take_profit_points=300,
+    )
+
+    with pytest.raises(BrokerDataUnavailableError, match="order_calc_margin"):
+        await bridge.open_position(request)
+
+    assert mt5.order_send_calls == 0
+    assert mt5.margin_args is not None
+    assert len(mt5.margin_args) == 4
+
+
+@pytest.mark.asyncio
+async def test_mt5_missing_account_or_positions_never_sends_order():
+    from src.brokers.mt5_exness.bridge import BrokerDataUnavailableError
+
+    request = OrderRequest(
+        symbol="EURUSD",
+        side=Side.BUY,
+        volume=0.1,
+        stop_loss_points=150,
+        take_profit_points=300,
+    )
+    for bridge, mt5 in (
+        _stub_mt5_bridge(account=False),
+        _stub_mt5_bridge(positions=None),
+    ):
+        with pytest.raises(BrokerDataUnavailableError):
+            await bridge.open_position(request)
+        assert mt5.order_send_calls == 0
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("retcode", "fill_volume", "expected_status", "expected_ok", "expected_fill", "needs_reconciliation"),
+    [
+        (10009, 0.1, OrderStatus.FILLED, True, 0.1, False),
+        (10009, 0.0, OrderStatus.ACCEPTED, False, 0.0, True),
+        (10010, 0.04, OrderStatus.PARTIAL, False, 0.04, True),
+        (10008, 0.1, OrderStatus.PENDING, False, 0.0, True),
+        (10030, 0.0, OrderStatus.FAILED, False, 0.0, False),
+    ],
+)
+async def test_mt5_order_retcode_is_not_misreported_as_full_fill(
+    retcode, fill_volume, expected_status, expected_ok, expected_fill, needs_reconciliation
+):
+    bridge, mt5 = _stub_mt5_bridge(retcode=retcode, fill_volume=fill_volume)
+    request = OrderRequest(
+        symbol="EURUSD",
+        side=Side.BUY,
+        volume=0.1,
+        stop_loss_points=150,
+        take_profit_points=300,
+    )
+
+    result = await bridge.open_position(request)
+
+    assert mt5.order_send_calls == 1
+    assert result.ok is expected_ok
+    assert result.status is expected_status
+    assert result.requested_volume == pytest.approx(0.1)
+    assert result.volume == pytest.approx(expected_fill)
+    assert result.filled_volume == pytest.approx(expected_fill)
+    assert result.reconciliation_required is needs_reconciliation
+
+
+@pytest.mark.asyncio
+async def test_mt5_unknown_order_send_outcome_requires_reconciliation_without_retry():
+    from src.brokers.mt5_exness.bridge import BrokerOutcomeUnknownError
+
+    bridge, mt5 = _stub_mt5_bridge()
+    mt5.order_result = None
+    request = OrderRequest(
+        symbol="EURUSD",
+        side=Side.BUY,
+        volume=0.1,
+        stop_loss_points=150,
+        take_profit_points=300,
+    )
+
+    with pytest.raises(BrokerOutcomeUnknownError, match="reconcile broker state before retry"):
+        await bridge.open_position(request)
+
+    assert mt5.order_send_calls == 1
+
+
+@pytest.mark.asyncio
 async def test_api_health_and_state(monkeypatch):
     monkeypatch.setenv("USE_FAKE_BROKER", "true")
+    monkeypatch.setenv("DRY_RUN", "true")
+    monkeypatch.setenv("API_ACCESS_TOKEN", TEST_API_TOKEN)
+    from src.core.config import get_settings
+    get_settings.cache_clear()
     from fastapi.testclient import TestClient
     from src.api.app import app
     with TestClient(app) as client:
         h = client.get("/health")
-        assert h.status_code == 200 and h.json()["ok"] is True
-        st = client.get("/state")
+        assert h.status_code == 200 and h.json()["ok"] is True and h.json()["dry_run"] is True
+        assert client.get("/state").status_code == 401
+        assert client.get("/api/state").status_code == 401
+        st = client.get("/state", headers={"Authorization": f"Bearer {TEST_API_TOKEN}"})
         assert st.status_code == 200
+        state = client.get("/api/state", headers={"Authorization": f"Bearer {TEST_API_TOKEN}"}).json()
+        assert state["account"]["server"] == "FAKE_BROKER_SIMULATION"
+        assert state["account"]["account_mode"] == "DEMO"
+        assert state["health"]["mt5_connected"] is False
+        assert state["health"]["execution_mode"] == "PAPER"
         page = client.get("/")
         assert page.status_code == 200 and "MARKETSUPERBOT" in page.text
 
@@ -142,12 +510,13 @@ def test_tick_spread_points():
 
 
 def test_settings_safe_defaults(monkeypatch):
-    for k in ("ALLOW_LIVE_TRADING", "ALLOW_REAL_CENT_TRADING", "DRY_RUN"):
+    for k in ("ALLOW_LIVE_TRADING", "ALLOW_REAL_CENT_TRADING", "DRY_RUN", "USE_PAPER_BROKER"):
         monkeypatch.delenv(k, raising=False)
     s = Settings(_env_file=None)
     assert s.allow_live_trading is False
     assert s.allow_real_cent_trading is False
     assert s.dry_run is True
+    assert s.use_paper_broker is False
 
 
 def test_settings_empty_optional_env_vars(monkeypatch):
@@ -197,6 +566,9 @@ async def test_risk_kill_drawdown_spread_and_real_cent_caps():
 @pytest.mark.asyncio
 async def test_api_modify_levels_mock_ok_and_rollback(monkeypatch):
     monkeypatch.setenv("USE_FAKE_BROKER", "true")
+    monkeypatch.setenv("API_ACCESS_TOKEN", TEST_API_TOKEN)
+    from src.core.config import get_settings
+    get_settings.cache_clear()
     from fastapi.testclient import TestClient
     from src.api.app import app
     with TestClient(app) as client:
@@ -204,7 +576,7 @@ async def test_api_modify_levels_mock_ok_and_rollback(monkeypatch):
             "ticket": 987654321, "request_id": "t-bad", "symbol": "EURUSDc",
             "sl": 1.0900, "tp": 1.0870, "source": "CHART_DRAG",
             "client_timestamp": "2026-12-13T00:00:00Z", "expected_version": 0,
-        })
+        }, headers={"Authorization": f"Bearer {TEST_API_TOKEN}"})
         assert bad.status_code == 200
         assert bad.json()["ok"] is False
         assert bad.json()["rollback_to"]["sl"] == 1.083
@@ -212,9 +584,360 @@ async def test_api_modify_levels_mock_ok_and_rollback(monkeypatch):
             "ticket": 987654321, "request_id": "t-ok", "symbol": "EURUSDc",
             "sl": 1.0840, "tp": 1.0880, "source": "CHART_DRAG",
             "client_timestamp": "2026-12-13T00:00:00Z", "expected_version": 0,
-        })
+        }, headers={"Authorization": f"Bearer {TEST_API_TOKEN}"})
         assert ok.status_code == 200 and ok.json()["ok"] is True
         assert ok.json()["impact"] is not None
+
+
+def test_api_mutations_require_token(monkeypatch):
+    monkeypatch.setenv("USE_FAKE_BROKER", "true")
+    monkeypatch.setenv("API_ACCESS_TOKEN", TEST_API_TOKEN)
+    from src.core.config import get_settings
+    get_settings.cache_clear()
+    from fastapi.testclient import TestClient
+    from src.api.app import app
+
+    with TestClient(app) as client:
+        assert client.post("/api/control/pause").status_code == 401
+        assert client.post("/api/control/pause", headers={"Authorization": "Bearer wrong"}).status_code == 401
+        assert client.post("/api/control/pause", headers={"Authorization": f"Bearer {TEST_API_TOKEN}"}).status_code == 200
+        assert client.get("/api/config").status_code == 401
+        assert client.get("/api/config", headers={"Authorization": f"Bearer {TEST_API_TOKEN}"}).status_code == 200
+
+
+def test_api_fails_closed_without_configured_token(monkeypatch):
+    from starlette.websockets import WebSocketDisconnect
+
+    monkeypatch.setenv("USE_FAKE_BROKER", "true")
+    from src.core.config import get_settings
+    from fastapi.testclient import TestClient
+    from src.api.app import app
+
+    monkeypatch.setenv("API_ACCESS_TOKEN", "too-short")
+    get_settings.cache_clear()
+    with TestClient(app) as client:
+        assert client.get("/health").status_code == 200
+        assert client.post("/api/control/pause", headers={"Authorization": f"Bearer {TEST_API_TOKEN}"}).status_code == 503
+        with pytest.raises(WebSocketDisconnect):
+            with client.websocket_connect("/ws/telemetry") as ws:
+                ws.receive_json()
+    monkeypatch.setenv("API_ACCESS_TOKEN", "")
+    get_settings.cache_clear()
+    with TestClient(app) as client:
+        assert client.post("/api/control/pause", headers={"Authorization": f"Bearer {TEST_API_TOKEN}"}).status_code == 503
+
+
+def test_websocket_telemetry_requires_token(monkeypatch):
+    from starlette.websockets import WebSocketDisconnect
+
+    monkeypatch.setenv("API_ACCESS_TOKEN", TEST_API_TOKEN)
+    monkeypatch.setenv("USE_FAKE_BROKER", "true")
+    from src.core.config import get_settings
+    get_settings.cache_clear()
+    from fastapi.testclient import TestClient
+    from src.api.app import app
+
+    with TestClient(app) as client:
+        with pytest.raises(WebSocketDisconnect):
+            with client.websocket_connect("/ws/telemetry") as ws:
+                ws.receive_json()
+        with client.websocket_connect("/ws/telemetry") as ws:
+            ws.send_json({"type": "auth", "token": "wrong"})
+            with pytest.raises(WebSocketDisconnect):
+                ws.receive_json()
+        with client.websocket_connect("/ws/telemetry") as ws:
+            ws.send_json({"type": "auth", "token": TEST_API_TOKEN})
+            assert ws.receive_json()["topic"] == "init"
+
+
+@pytest.mark.asyncio
+async def test_reproducible_paper_broker_records_fill_pnl_and_reject(tmp_path):
+    from src.brokers.paper import ReproduciblePaperBroker
+    from src.core.models import TradeMode
+
+    ticks = [
+        {"timestamp": 1767225600, "symbol": "EURUSD", "mid": 1.0850, "spread_points": 15},
+        {"timestamp": 1767225900, "symbol": "EURUSD", "mid": 1.0830, "spread_points": 15},
+    ]
+    broker = ReproduciblePaperBroker(
+        initial_balance=10000,
+        ticks=ticks,
+        commission_bps=1,
+        slippage_points=1,
+        record_path=str(tmp_path / "paper.jsonl"),
+    )
+    first = await broker.tick("EURUSD")
+    assert first.time == 1767225600
+    result = await broker.open_position(OrderRequest(
+        symbol="EURUSD",
+        side=Side.BUY,
+        volume=0.10,
+        stop_loss_points=150,
+        take_profit_points=300,
+        planned_risk_amount=50,
+        planned_stop_loss=15,
+    ))
+    assert result.ok and result.dry_run
+    assert broker.positions_list[0].profit < 0
+    second = await broker.tick("EURUSD")
+    assert second.time == 1767225900
+    assert not broker.positions_list
+    assert broker.realized_pnl != 0
+    reject = await broker.open_position(OrderRequest(symbol="EURUSD", side=Side.BUY, volume=0.001))
+    assert not reject.ok
+    records = (tmp_path / "paper.jsonl").read_text(encoding="utf-8").splitlines()
+    events = [__import__("json").loads(line)["event"] for line in records]
+    assert "open" in events and "close" in events and "reject" in events and "trigger" in events
+    close_record = next(__import__("json").loads(line) for line in records if __import__("json").loads(line)["event"] == "close")
+    assert close_record["reason"] == "stop_loss_gap"
+    assert close_record["actual_loss_to_planned_stop_ratio"] > 1
+    assert close_record["data_source"] == "provided_ticks"
+    account = await broker.account()
+    assert account.trade_mode == TradeMode.DEMO and account.connected
+
+
+def test_model_load_requires_trusted_sha256(tmp_path):
+    import hashlib
+
+    from src.ml.model import MLModel
+
+    model_path = tmp_path / "model.pkl"
+    model = MLModel()
+    model.save(str(model_path))
+    expected = hashlib.sha256(model_path.read_bytes()).hexdigest()
+    assert model.load(str(model_path)) is False
+    assert model.load(str(model_path), expected_sha256="0" * 64) is False
+    assert model.load(str(model_path), expected_sha256=expected) is True
+    model_path.write_bytes(model_path.read_bytes() + b"tampered")
+    assert model.load(str(model_path), expected_sha256=expected) is False
+    model_path.with_name(model_path.name + ".sha256").unlink()
+    assert model.load(str(model_path), expected_sha256=expected) is False
+
+
+def test_paper_broker_loads_timestamped_csv(tmp_path):
+    from src.brokers.paper import ReproduciblePaperBroker
+
+    csv_path = tmp_path / "ticks.csv"
+    csv_path.write_text(
+        "timestamp,symbol,mid,spread_points\n"
+        "2026-01-01T00:00:00Z,EURUSD,1.085,15\n"
+        "2026-01-01T00:05:00Z,EURUSD,1.086,18\n",
+        encoding="utf-8",
+    )
+    ticks = ReproduciblePaperBroker.load_ticks_csv(str(csv_path))
+    assert ticks[0]["timestamp"] == 1767225600
+    assert ticks[1]["spread_points"] == 18
+
+    bad_csv = tmp_path / "unordered.csv"
+    bad_csv.write_text(
+        "timestamp,symbol,mid\n"
+        "2026-01-01T00:05:00Z,EURUSD,1.085\n"
+        "2026-01-01T00:00:00Z,EURUSD,1.086\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError, match="chronological"):
+        ReproduciblePaperBroker.load_ticks_csv(str(bad_csv))
+
+
+@pytest.mark.asyncio
+async def test_historical_replay_multisymbol_reports_costs_drawdown_and_exposure(tmp_path):
+    import csv
+    import json
+
+    from src.brokers.replay import run_replay
+
+    market_csv = tmp_path / "market.csv"
+    with market_csv.open("w", newline="", encoding="utf-8") as stream:
+        writer = csv.DictWriter(
+            stream,
+            fieldnames=[
+                "timestamp", "symbol", "open", "high", "low", "close",
+                "spread_points", "signal", "volume", "stop_loss_points", "take_profit_points",
+            ],
+        )
+        writer.writeheader()
+        writer.writerow({
+            "timestamp": "2026-01-01T00:00:00Z", "symbol": "EURUSD",
+            "open": 1.085, "high": 1.086, "low": 1.082, "close": 1.084,
+            "spread_points": 15, "signal": "BUY", "volume": 0.1,
+            "stop_loss_points": 150, "take_profit_points": 300,
+        })
+        writer.writerow({
+            "timestamp": "2026-01-01T00:00:00Z", "symbol": "XAUUSD",
+            "open": 2000, "high": 2002, "low": 1998, "close": 2001,
+            "spread_points": 25, "signal": "SELL", "volume": 0.1,
+            "stop_loss_points": 150, "take_profit_points": 300,
+        })
+
+    journal = tmp_path / "trades.jsonl"
+    report = await run_replay(
+        market_csv,
+        journal,
+        initial_balance=10000,
+        commission_bps=1,
+        slippage_points=1,
+        source_name="local deterministic two-symbol OHLC fixture",
+    )
+    performance = report["performance"]
+    assert report["data"]["symbols"] == ["EURUSD", "XAUUSD"]
+    assert report["data"]["events"] == 8
+    assert performance["opening_fills"] == 2
+    assert performance["closed_trades"] == 2
+    assert performance["rejected_orders"] == 0
+    assert performance["commission_paid"] > 0
+    assert performance["net_pnl"] < 0
+    assert performance["net_pnl"] == pytest.approx(performance["realized_net_pnl"])
+    assert performance["max_drawdown"] > 0
+    assert performance["max_drawdown_pct"] > 0
+    assert performance["max_gross_exposure"] > 20000
+    assert performance["max_realized_loss_to_planned_stop_ratio"] > 1
+    assert report["assumptions"]["financing_or_swap_included"] is False
+    events = [json.loads(line) for line in journal.read_text(encoding="utf-8").splitlines()]
+    assert {event["symbol"] for event in events if event["event"] == "open"} == {"EURUSD", "XAUUSD"}
+    assert all(event["data_source"] == "csv_replay" for event in events)
+
+    with pytest.raises(FileExistsError, match="Refusing to append"):
+        await run_replay(market_csv, journal)
+
+
+def test_historical_replay_rejects_inconsistent_ohlc(tmp_path):
+    from src.brokers.replay import load_replay_csv
+
+    market_csv = tmp_path / "bad.csv"
+    market_csv.write_text(
+        "timestamp,symbol,open,high,low,close\n"
+        "2026-01-01T00:00:00Z,EURUSD,1.08,1.07,1.09,1.085\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError, match="OHLC"):
+        load_replay_csv(market_csv)
+
+
+def test_historical_replay_loads_timestamped_ticks_and_rejects_bad_signal_values(tmp_path):
+    from src.brokers.replay import load_replay_csv
+
+    ticks_csv = tmp_path / "ticks.csv"
+    ticks_csv.write_text(
+        "timestamp,symbol,mid,spread_points,signal,volume\n"
+        "2026-01-01T00:00:00Z,EURUSD,1.085,15,BUY,0.01\n"
+        "2026-01-01T00:00:01Z,XAUUSD,2000,25,,\n",
+        encoding="utf-8",
+    )
+    events = load_replay_csv(ticks_csv)
+    assert [(event["symbol"], event["mid"]) for event in events] == [("EURUSD", 1.085), ("XAUUSD", 2000)]
+    assert events[0]["signal"] == "BUY" and events[0]["volume"] == 0.01
+    assert events[1].get("signal") is None
+
+    invalid_csv = tmp_path / "invalid-signal.csv"
+    invalid_csv.write_text(
+        "timestamp,symbol,mid,signal\n"
+        "2026-01-01T00:00:00Z,EURUSD,1.085,SHORT\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError, match="Invalid replay CSV row"):
+        load_replay_csv(invalid_csv)
+
+
+@pytest.mark.asyncio
+async def test_paper_broker_replays_symbols_independently(tmp_path):
+    from src.brokers.paper import ReproduciblePaperBroker
+
+    broker = ReproduciblePaperBroker(
+        ticks=[
+            {"timestamp": 1767225600, "symbol": "EURUSD", "mid": 1.0850},
+            {"timestamp": 1767225600, "symbol": "XAUUSD", "mid": 2000.0},
+            {"timestamp": 1767225600, "symbol": "GBPUSD", "mid": 1.2700},
+            {"timestamp": 1767225900, "symbol": "EURUSD", "mid": 1.0860},
+            {"timestamp": 1767225900, "symbol": "XAUUSD", "mid": 2001.0},
+            {"timestamp": 1767225900, "symbol": "GBPUSD", "mid": 1.2710},
+        ],
+        record_path=str(tmp_path / "multi-symbol.jsonl"),
+    )
+    eur_first = await broker.tick("EURUSD")
+    gold_first = await broker.tick("XAUUSD")
+    gbp_first = await broker.tick("GBPUSD")
+    eur_second = await broker.tick("EURUSD")
+    gold_second = await broker.tick("XAUUSD")
+    gbp_second = await broker.tick("GBPUSD")
+
+    assert eur_first.ask == pytest.approx(1.0850 + 15 * 0.00001 / 2)
+    assert eur_second.ask == pytest.approx(1.0860 + 15 * 0.00001 / 2)
+    assert gold_first.ask == pytest.approx(2000.0 + 25 * 0.01 / 2)
+    assert gold_second.ask == pytest.approx(2001.0 + 25 * 0.01 / 2)
+    assert gbp_first.ask == pytest.approx(1.2700 + 15 * 0.00001 / 2)
+    assert gbp_second.ask == pytest.approx(1.2710 + 15 * 0.00001 / 2)
+    with pytest.raises(ValueError, match="No paper ticks"):
+        await broker.tick("BTCUSD")
+
+
+def test_paper_health_does_not_claim_mt5_connection(tmp_path):
+    from types import SimpleNamespace
+
+    from src.api.routes import RealTelemetryProvider
+    from src.brokers.paper import ReproduciblePaperBroker
+
+    broker = ReproduciblePaperBroker(
+        ticks=[{"timestamp": 1767225600, "symbol": "EURUSD", "mid": 1.0850}],
+        record_path=str(tmp_path / "health.jsonl"),
+    )
+    orchestrator = SimpleNamespace(
+        broker=broker,
+        state=SimpleNamespace(snapshot=lambda: {"connected": True, "running": True}),
+        risk=SimpleNamespace(kill_switch=False),
+    )
+    provider = RealTelemetryProvider(orchestrator, SimpleNamespace(exness_symbol_suffix="c"))
+    health = provider.get_system_health()
+
+    assert health.execution_mode.value == "PAPER"
+    assert health.mt5_connected is False
+    assert health.bot_state.value == "RUNNING"
+
+
+@pytest.mark.asyncio
+async def test_mock_provider_account_amounts_follow_declared_cent_scale(monkeypatch):
+    import src.api.provider as provider_module
+
+    provider = provider_module.MockExnessCentStream()
+    provider._running = True
+    sleep_calls = 0
+
+    async def stop_after_one_update(_delay):
+        nonlocal sleep_calls
+        sleep_calls += 1
+        if sleep_calls > 1:
+            provider._running = False
+
+    monkeypatch.setattr(provider_module.asyncio, "sleep", stop_after_one_update)
+    await provider._position_loop()
+
+    scale = provider._account.cent_scale
+    total_pnl = sum(position.profit_raw for position in provider._positions)
+    assert provider._account.equity_raw == pytest.approx(provider._account.balance_raw + total_pnl)
+    assert provider._account.equity_standard == pytest.approx(provider._account.equity_raw / scale)
+    assert provider._account.floating_pnl_standard == pytest.approx(total_pnl / scale)
+    assert all(position.profit_standard == pytest.approx(position.profit_raw / scale) for position in provider._positions)
+
+    ticket = provider._positions[0].ticket
+    assert await provider.close_position(ticket)
+    assert provider._account.balance_standard == pytest.approx(provider._account.balance_raw / scale)
+
+
+def test_conservative_risk_stress_includes_gap_and_costs():
+    s = Settings(_env_file=None)
+    rm = RiskManager(s)
+    stress = rm.conservative_execution_stress(
+        risk_amount=50,
+        sl_points=150,
+        spread_points=20,
+        gap_points=40,
+        commission_per_lot=3,
+        volume=0.2,
+        point_value_per_lot=1,
+    )
+    assert stress["stressed_stop_points"] == 210
+    assert stress["estimated_extra_cost"] == 12.6
+    assert stress["stressed_loss_estimate"] == 42.6
+    assert stress["budget_exceeded"] is False
 
 
 def test_asset_class_classification_and_calibration():

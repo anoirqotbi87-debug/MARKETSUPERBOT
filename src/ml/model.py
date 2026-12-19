@@ -1,4 +1,6 @@
 import logging
+import hashlib
+import hmac
 import os
 import pickle
 from pathlib import Path
@@ -159,13 +161,31 @@ class MLModel:
         Path(path).parent.mkdir(parents=True, exist_ok=True)
         with open(path, "wb") as fh:
             pickle.dump({"model": self.model, "metrics": self.metrics, "features": self.features, "threshold": self.threshold}, fh)
+        digest = hashlib.sha256(Path(path).read_bytes()).hexdigest()
+        Path(str(path) + ".sha256").write_text(digest + "\n", encoding="ascii")
 
-    def load(self, path: str) -> bool:
+    def load(self, path: str, expected_sha256: str | None = None) -> bool:
         p = Path(path)
         if not p.exists():
             return False
-        with open(p, "rb") as fh:
-            data = pickle.load(fh)
+        checksum = Path(str(p) + ".sha256")
+        if not expected_sha256 or len(expected_sha256.strip()) != 64:
+            log.warning("Model artifact rejected: trusted ML_MODEL_SHA256 is required")
+            return False
+        try:
+            expected = expected_sha256.strip().lower()
+            actual = hashlib.sha256(p.read_bytes()).hexdigest()
+            if not expected or not hmac.compare_digest(actual, expected):
+                log.warning("Model artifact rejected: SHA-256 verification failed")
+                return False
+            if checksum.exists() and not hmac.compare_digest(checksum.read_text(encoding="ascii").strip().lower(), expected):
+                log.warning("Model artifact rejected: checksum sidecar does not match trusted digest")
+                return False
+            with open(p, "rb") as fh:
+                data = pickle.load(fh)
+        except Exception as e:
+            log.warning("Model artifact rejected: %s", e)
+            return False
         self.model = data["model"]
         self.metrics = data.get("metrics", {})
         self.features = data.get("features", self.features)

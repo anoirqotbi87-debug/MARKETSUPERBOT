@@ -2,13 +2,34 @@ import type { AccountSnapshot, BotConfigPayload, HealthResponse, ModifyLevelsReq
 
 const API_BASE = '/api';
 
+export function getApiAccessToken(): string | null {
+  const stored = sessionStorage.getItem('apiAccessToken');
+  if (stored && stored.trim().length >= 32) return stored;
+  if (stored) sessionStorage.removeItem('apiAccessToken');
+  const entered = window.prompt('Enter the API access token configured in .env');
+  const token = entered?.trim();
+  if (!token) return null;
+  sessionStorage.setItem('apiAccessToken', token);
+  return token;
+}
+
+export function clearApiAccessToken(): void {
+  sessionStorage.removeItem('apiAccessToken');
+}
+
 async function request<T>(endpoint: string, options?: RequestInit): Promise<T> {
+  const token = getApiAccessToken();
+  if (!token) throw new Error('API access token is required');
+  const headers = new Headers(options?.headers);
+  headers.set('Content-Type', 'application/json');
+  headers.set('Authorization', `Bearer ${token}`);
   const res = await fetch(`${API_BASE}${endpoint}`, {
-    headers: { 'Content-Type': 'application/json', ...options?.headers },
     ...options,
+    headers,
   });
   if (!res.ok) {
     const err = await res.json().catch(() => ({ message: res.statusText }));
+    if (res.status === 401) sessionStorage.removeItem('apiAccessToken');
     throw new Error(err.message || (err as { detail?: string }).detail || `HTTP ${res.status}`);
   }
   return res.json() as Promise<T>;

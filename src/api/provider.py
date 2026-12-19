@@ -122,28 +122,28 @@ class MockExnessCentStream(TelemetryProvider):
         self._callbacks: list[callable] = []
         self._config = BotConfigPayload()
         self._account = AccountSnapshot(
-            login=12345678,
-            server="Exness-MT5-Real",
-            account_mode=AccountMode.REAL_CENT,
-            currency="USC",
-            cent_scale=100.0,
-            balance_raw=15420.50,
+            login=None,
+            server="FAKE_BROKER_SIMULATION",
+            account_mode=AccountMode.DEMO,
+            currency="USD",
+            cent_scale=1.0,
+            balance_raw=154.21,
             balance_standard=154.21,
-            equity_raw=15580.75,
+            equity_raw=155.81,
             equity_standard=155.81,
-            margin_free_raw=12340.00,
-            floating_pnl_raw=160.25,
+            margin_free_raw=123.40,
+            floating_pnl_raw=1.60,
             floating_pnl_standard=1.60,
-            daily_pnl_raw=45.30,
+            daily_pnl_raw=0.45,
             daily_pnl_standard=0.45,
             daily_drawdown_pct=0.29,
             max_drawdown_pct=2.15,
         )
         self._health = SystemHealth(
-            mt5_connected=True,
+            mt5_connected=False,
             algo_trading_enabled=True,
             bot_state=BotState.RUNNING,
-            execution_mode=ExecutionMode.LIVE_MT5,
+            execution_mode=ExecutionMode.PAPER,
             ping_ms=12,
             tick_lag_ms=3,
             active_agents=["HealthWatchdog", "RiskGuard", "LogRetention", "DocSync"],
@@ -332,12 +332,12 @@ class MockExnessCentStream(TelemetryProvider):
                         pos.profit_raw = (pos.current_price - pos.open_price) * pos.volume_lots * 100000 / pos.current_price
                     else:
                         pos.profit_raw = (pos.open_price - pos.current_price) * pos.volume_lots * 100000 / pos.current_price
-                    pos.profit_standard = pos.profit_raw / 100.0
+                    pos.profit_standard = pos.profit_raw / self._account.cent_scale
                 total_pnl = sum(p.profit_raw for p in self._positions)
                 self._account.equity_raw = self._account.balance_raw + total_pnl
-                self._account.equity_standard = self._account.equity_raw / 100.0
+                self._account.equity_standard = self._account.equity_raw / self._account.cent_scale
                 self._account.floating_pnl_raw = total_pnl
-                self._account.floating_pnl_standard = total_pnl / 100.0
+                self._account.floating_pnl_standard = total_pnl / self._account.cent_scale
                 self._equity_curve.append(self._account.equity_raw)
                 self._notify({"topic": "positions", "payload": [p.model_dump(mode="json") for p in self._positions]})
                 self._notify({"topic": "account", "payload": self._account.model_dump(mode="json")})
@@ -428,7 +428,7 @@ class MockExnessCentStream(TelemetryProvider):
             if pos.ticket == ticket:
                 pnl = pos.profit_raw
                 self._account.balance_raw += pnl
-                self._account.balance_standard = self._account.balance_raw / 100.0
+                self._account.balance_standard = self._account.balance_raw / self._account.cent_scale
                 self._positions.pop(i)
                 self._add_log(LogLevel.TRADE, "Control", "Position closed", {"ticket": ticket, "pnl_raw": pnl})
                 self._notify({"topic": "positions", "payload": [p.model_dump(mode="json") for p in self._positions]})

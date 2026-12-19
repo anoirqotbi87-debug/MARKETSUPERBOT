@@ -1,13 +1,15 @@
 import asyncio
 import logging
+import math
 import os
 import time
 
 from src.agents.agents import HealthWatchdogAgent, LogRetentionAgent, RiskGuardAgent
 from src.brokers.mt5_exness.bridge import ExnessMT5Bridge
 from src.brokers.mt5_exness.fake import FakeBroker
+from src.brokers.paper import ReproduciblePaperBroker
 from src.core.cent import CentConverter
-from src.core.models import OrderRequest
+from src.core.models import OrderRequest, OrderResult, OrderStatus
 from src.ml.model import MLModel
 from src.risk.manager import RiskManager
 from src.strategy.signals import StrategyEngine
@@ -37,9 +39,16 @@ class BotOrchestrator:
         self.state = state
         self.bus = bus
         self.risk = RiskManager(settings)
-        self.broker = FakeBroker() if _use_fake(settings) else ExnessMT5Bridge(settings)
+        if getattr(settings, "use_paper_broker", False):
+            if not settings.dry_run:
+                raise RuntimeError("Paper broker requires DRY_RUN=true")
+            self.broker = ReproduciblePaperBroker(ticks_csv_path=settings.paper_ticks_csv)
+        elif _use_fake(settings):
+            self.broker = FakeBroker()
+        else:
+            self.broker = ExnessMT5Bridge(settings)
         self.ml = MLModel(settings.ml_threshold)
-        self.ml.load(settings.ml_model_path)
+        self.ml.load(settings.ml_model_path, expected_sha256=settings.ml_model_sha256)
         self.strategy = StrategyEngine(settings, self.ml)
         log_dir = settings.log_file.rsplit("/", 1)[0] if "/" in settings.log_file else "logs"
         if "\\" in log_dir:
@@ -71,27 +80,46 @@ class BotOrchestrator:
     async def execute(self, req: OrderRequest):
         self.sync_kill_from_state()
         account = await self.broker.account()
+        if not account.connected:
+            raise RuntimeError("account data unavailable; refusing order")
         spec = await self.broker.spec(req.symbol)
         tick = await self.broker.tick(req.symbol)
         spread_pts = tick.spread_points if tick.point else spec.spread_points
         positions = await self.broker.positions()
-        margin = None
-        try:
-            margin = await self.broker.calc_margin(req)
-        except Exception:
-            margin = None
+        margin = await self.broker.calc_margin(req)
+        if margin is None or not math.isfinite(float(margin)) or float(margin) <= 0:
+            return OrderResult(
+                ok=False,
+                message="margin_unavailable",
+                status=OrderStatus.FAILED,
+                requested_volume=req.volume,
+            )
         snap = self.state.snapshot()
         await self._sync_external_trades()
         decision = await self.risk.evaluate_order(req, spec, account, positions, margin_estimate=margin, spread_points=spread_pts, trades_today=int(snap.get("trades_today") or 0))
         self.state.update(kill_switch=self.risk.kill_switch)
         if not decision.allowed:
             await self.bus.publish("risk.rejected", {"symbol": req.symbol, "side": req.side.value, "reasons": decision.reasons})
-            from src.core.models import OrderResult
             return OrderResult(ok=False, message=";".join(decision.reasons))
         req.volume = decision.volume
+        req.planned_risk_amount = decision.risk_amount
+        req.planned_stop_loss = decision.loss_per_lot * decision.volume
+        final_margin = await self.broker.calc_margin(req)
+        if final_margin is None or not math.isfinite(float(final_margin)) or float(final_margin) <= 0:
+            await self.bus.publish("risk.rejected", {"symbol": req.symbol, "side": req.side.value, "reasons": ["margin_unavailable_at_final_volume"]})
+            return OrderResult(
+                ok=False,
+                message="margin_unavailable_at_final_volume",
+                status=OrderStatus.FAILED,
+                requested_volume=req.volume,
+            )
+        if decision.estimated_margin is not None and final_margin > decision.estimated_margin * 1.05 + 1e-9:
+            await self.bus.publish("risk.rejected", {"symbol": req.symbol, "side": req.side.value, "reasons": [f"margin_grew_after_sizing est={decision.estimated_margin:.2f} final={final_margin:.2f}"]})
+            return OrderResult(ok=False, message="margin_exceeds_risk_decision", status=OrderStatus.FAILED, requested_volume=req.volume)
         result = await self.broker.open_position(req)
-        await self.bus.publish("trade.opened" if result.ok else "trade.failed", {"symbol": req.symbol, "side": req.side.value, "volume": req.volume, "ticket": result.ticket, "price": result.price, "decision": decision.reasons})
-        if result.ok:
+        event_topic = "trade.opened" if result.status == OrderStatus.FILLED else "trade.reconciliation_required" if result.reconciliation_required else "trade.failed"
+        await self.bus.publish(event_topic, {"symbol": req.symbol, "side": req.side.value, "volume": result.volume, "requested_volume": result.requested_volume or req.volume, "filled_volume": result.filled_volume, "status": result.status.value if result.status else "unknown", "reconciliation_required": result.reconciliation_required, "ticket": result.ticket, "price": result.price, "decision": decision.reasons})
+        if result.filled_volume > 0:
             self.state.incr_trades(1)
         return result
 

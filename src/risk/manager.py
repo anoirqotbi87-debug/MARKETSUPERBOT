@@ -47,6 +47,38 @@ class RiskManager:
     def sync_external_trades(self, total_entry_today: int) -> None:
         self.external_trades_today = max(0, int(total_entry_today))
 
+    def conservative_execution_stress(
+        self,
+        risk_amount: float,
+        sl_points: float,
+        spread_points: float,
+        gap_points: float,
+        commission_per_lot: float = 0.0,
+        volume: float = 1.0,
+        point_value_per_lot: float = 1.0,
+    ) -> dict:
+        """Compare expected loss with conservative spread/gap/commission costs."""
+        risk_amount = max(float(risk_amount), 0.0)
+        sl_points = max(float(sl_points), 0.0)
+        spread_points = max(float(spread_points), 0.0)
+        gap_points = max(float(gap_points), 0.0)
+        commission_per_lot = max(float(commission_per_lot), 0.0)
+        volume = max(float(volume), 0.0)
+        point_value_per_lot = max(float(point_value_per_lot), 0.0)
+        base_loss = sl_points * point_value_per_lot * volume
+        stressed_distance = sl_points + spread_points + gap_points
+        extra_cost = (spread_points + gap_points) * point_value_per_lot * volume + commission_per_lot * volume
+        stressed_loss = base_loss + extra_cost
+        return {
+            "planned_risk": round(risk_amount, 8),
+            "base_stop_loss_estimate": round(base_loss, 8),
+            "stressed_stop_points": round(stressed_distance, 8),
+            "estimated_extra_cost": round(extra_cost, 8),
+            "stressed_loss_estimate": round(stressed_loss, 8),
+            "loss_to_budget_ratio": round(stressed_loss / risk_amount, 8) if risk_amount > 0 else None,
+            "budget_exceeded": stressed_loss > risk_amount,
+        }
+
     def daily_loss_pct(self, account: AccountState) -> float:
         if not self.day_start_equity:
             return 0.0
@@ -70,6 +102,8 @@ class RiskManager:
         dec = RiskDecision(allowed=False)
         if self.kill_switch:
             return RiskDecision(allowed=False, reasons=["kill_switch_active"])
+        if account.trade_mode not in (TradeMode.DEMO, TradeMode.REAL):
+            return RiskDecision(allowed=False, reasons=["account_trade_mode_unknown"])
         if account.trade_mode == TradeMode.REAL:
             if not self.s.allow_live_trading:
                 return RiskDecision(allowed=False, reasons=["live_trading_not_allowed"])

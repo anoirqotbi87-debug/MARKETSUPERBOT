@@ -1,16 +1,25 @@
 import asyncio
 import logging
+import math
 import time
 from datetime import datetime, timezone
 from typing import Any
 
 from src.brokers.mt5_exness.normalize import filling_mode, normalize_price, normalize_volume, sl_tp_prices, validate_levels
 from src.core.cent import CentConverter, is_cent_currency
-from src.core.models import AccountState, OrderRequest, OrderResult, Position, Side, SymbolSpec, Tick, TradeMode
+from src.core.models import AccountState, OrderRequest, OrderResult, OrderStatus, Position, Side, SymbolSpec, Tick, TradeMode
 from src.core.sl_tp import resolve_sl_tp_points
 
 log = logging.getLogger(__name__)
 TIMEFRAMES = {"M1": "TIMEFRAME_M1", "M5": "TIMEFRAME_M5", "M15": "TIMEFRAME_M15", "H1": "TIMEFRAME_H1", "H4": "TIMEFRAME_H4", "D1": "TIMEFRAME_D1"}
+
+
+class BrokerDataUnavailableError(RuntimeError):
+    """A required account, exposure, or margin observation is unavailable."""
+
+
+class BrokerOutcomeUnknownError(RuntimeError):
+    """The broker did not return an order result; do not retry before reconciliation."""
 
 
 class ExnessMT5Bridge:
@@ -117,7 +126,7 @@ class ExnessMT5Bridge:
         mt5 = self.mt5 or self._load_sync()
         ai = mt5.account_info()
         if ai is None:
-            raise RuntimeError(f"account_info failed {mt5.last_error()}")
+            raise BrokerDataUnavailableError(f"account_info unavailable: {mt5.last_error()}")
         mode = TradeMode.DEMO if ai.trade_mode == mt5.ACCOUNT_TRADE_MODE_DEMO else TradeMode.REAL if ai.trade_mode == mt5.ACCOUNT_TRADE_MODE_REAL else TradeMode.UNKNOWN
         server_is_cent = "cent" in (ai.server or "").lower()
         is_cent = is_cent_currency(ai.currency) or (server_is_cent and mode == TradeMode.REAL and is_cent_currency(ai.currency))
@@ -185,15 +194,51 @@ class ExnessMT5Bridge:
         def _pos():
             mt5 = self.mt5 or self._load_sync()
             raw = mt5.positions_get()
+            if raw is None:
+                raise BrokerDataUnavailableError(f"positions_get unavailable: {mt5.last_error()}")
             out = []
-            if raw:
-                for p in raw:
-                    out.append(Position(ticket=int(p.ticket), symbol=p.symbol, side="BUY" if p.type == mt5.POSITION_TYPE_BUY else "SELL", volume=float(p.volume), price_open=float(p.price_open), sl=float(p.sl), tp=float(p.tp), profit=float(p.profit), magic=int(p.magic), comment=p.comment or "", time=int(getattr(p, "time", 0) or 0)))
+            for p in raw:
+                out.append(Position(ticket=int(p.ticket), symbol=p.symbol, side="BUY" if p.type == mt5.POSITION_TYPE_BUY else "SELL", volume=float(p.volume), price_open=float(p.price_open), sl=float(p.sl), tp=float(p.tp), profit=float(p.profit), magic=int(p.magic), comment=p.comment or "", time=int(getattr(p, "time", 0) or 0)))
             return out
         return await asyncio.to_thread(_pos)
 
+    @staticmethod
+    def _order_result(mt5, result, requested_volume: float) -> OrderResult:
+        retcode = int(result.retcode)
+        volume = float(getattr(result, "volume", 0.0) or 0.0)
+        if retcode == mt5.TRADE_RETCODE_DONE and volume > 0:
+            status, ok, reconciliation_required = OrderStatus.FILLED, True, False
+        elif retcode == mt5.TRADE_RETCODE_DONE:
+            status, ok, reconciliation_required = OrderStatus.ACCEPTED, False, True
+        elif retcode == mt5.TRADE_RETCODE_DONE_PARTIAL:
+            status, ok, reconciliation_required = OrderStatus.PARTIAL, False, True
+        elif retcode == mt5.TRADE_RETCODE_PLACED:
+            status, ok, reconciliation_required = OrderStatus.PENDING, False, True
+            volume = 0.0
+        else:
+            status, ok, reconciliation_required = OrderStatus.FAILED, False, False
+            volume = 0.0
+        return OrderResult(
+            ok=ok,
+            retcode=retcode,
+            ticket=int(getattr(result, "order", 0) or 0),
+            deal=int(getattr(result, "deal", 0) or 0),
+            volume=volume,
+            price=float(getattr(result, "price", 0.0) or 0.0),
+            message=str(getattr(result, "comment", "") or ""),
+            raw=result,
+            status=status,
+            requested_volume=float(requested_volume),
+            filled_volume=volume,
+            reconciliation_required=reconciliation_required,
+        )
+
     def _build_request_sync(self, req: OrderRequest, resolved: str):
         mt5 = self.mt5 or self._load_sync()
+        if mt5.account_info() is None:
+            raise BrokerDataUnavailableError(f"account_info unavailable before order: {mt5.last_error()}")
+        if mt5.positions_get() is None:
+            raise BrokerDataUnavailableError(f"positions_get unavailable before order: {mt5.last_error()}")
         spec = self._specs.get(resolved) or self._spec_sync(resolved)
         tick = self._tick_sync(resolved)
         entry = tick.ask if req.side == Side.BUY else tick.bid
@@ -208,7 +253,18 @@ class ExnessMT5Bridge:
             raise RuntimeError(f"order_check failed {mt5.last_error()}")
         if check.retcode != 0:
             raise RuntimeError(f"order_check rejected retcode={check.retcode} comment={check.comment}")
-        margin = mt5.order_calc_margin(request)
+        margin = mt5.order_calc_margin(
+            request["type"],
+            request["symbol"],
+            request["volume"],
+            request["price"],
+        )
+        try:
+            margin = float(margin)
+        except (TypeError, ValueError) as exc:
+            raise BrokerDataUnavailableError("order_calc_margin returned no usable margin") from exc
+        if not math.isfinite(margin) or margin <= 0:
+            raise BrokerDataUnavailableError(f"order_calc_margin returned invalid margin: {margin}")
         return request, margin, spec
 
     async def open_position(self, req: OrderRequest) -> OrderResult:
@@ -217,15 +273,14 @@ class ExnessMT5Bridge:
         if self.dry_run:
             tick = await self.tick(req.symbol)
             price = tick.ask if req.side == Side.BUY else tick.bid
-            return OrderResult(ok=True, retcode=10009, ticket=999001, volume=req.volume, price=price, message="DRY_RUN simulated fill", dry_run=True)
+            return OrderResult(ok=True, retcode=10009, ticket=999001, volume=req.volume, price=price, message="DRY_RUN simulated fill", dry_run=True, status=OrderStatus.FILLED, requested_volume=req.volume, filled_volume=req.volume)
         def _send():
             mt5 = self.mt5 or self._load_sync()
             request, margin, spec = self._build_request_sync(req, resolved)
             result = mt5.order_send(request)
             if result is None:
-                raise RuntimeError(f"order_send None (outcome unknown, reconcile) {mt5.last_error()}")
-            ok = result.retcode in (mt5.TRADE_RETCODE_DONE, mt5.TRADE_RETCODE_DONE_PARTIAL, mt5.TRADE_RETCODE_PLACED)
-            return OrderResult(ok=ok, retcode=int(result.retcode), ticket=int(result.order or 0), deal=int(result.deal or 0), volume=float(result.volume or req.volume), price=float(result.price or 0), message=str(result.comment or ""), raw=result)
+                raise BrokerOutcomeUnknownError(f"order_send outcome unknown; reconcile broker state before retry: {mt5.last_error()}")
+            return self._order_result(mt5, result, float(request["volume"]))
         return await asyncio.to_thread(_send)
 
     async def modify_position(self, ticket: int, sl: float, tp: float, symbol: str) -> OrderResult:
@@ -236,6 +291,8 @@ class ExnessMT5Bridge:
         def _mod():
             mt5 = self.mt5 or self._load_sync()
             found = mt5.positions_get(ticket=int(ticket))
+            if found is None:
+                raise BrokerDataUnavailableError(f"positions_get(ticket={ticket}) unavailable: {mt5.last_error()}")
             if not found:
                 return OrderResult(ok=False, retcode=1, ticket=int(ticket), message="position_not_found")
             pos = found[0]
@@ -257,7 +314,8 @@ class ExnessMT5Bridge:
             result = mt5.order_send(request)
             if result is None:
                 raise RuntimeError(f"modify order_send None {mt5.last_error()}")
-            return OrderResult(ok=result.retcode == mt5.TRADE_RETCODE_DONE, retcode=int(result.retcode), ticket=int(ticket), message=str(result.comment or ""))
+            ok = result.retcode == mt5.TRADE_RETCODE_DONE
+            return OrderResult(ok=ok, retcode=int(result.retcode), ticket=int(ticket), message=str(result.comment or ""), status=OrderStatus.ACCEPTED if ok else OrderStatus.FAILED)
         return await asyncio.to_thread(_mod)
 
     async def deals_count_since(self, epoch_from: float) -> dict | None:
@@ -292,7 +350,7 @@ class ExnessMT5Bridge:
 
     async def close_position(self, pos: Position) -> OrderResult:
         if self.dry_run:
-            return OrderResult(ok=True, retcode=10009, ticket=pos.ticket, volume=pos.volume, message="DRY_RUN close", dry_run=True)
+            return OrderResult(ok=True, retcode=10009, ticket=pos.ticket, volume=pos.volume, message="DRY_RUN close", dry_run=True, status=OrderStatus.FILLED, requested_volume=pos.volume, filled_volume=pos.volume)
         resolved = pos.symbol
         spec = await self.spec(pos.symbol)
         tick = await self.tick(pos.symbol)
@@ -302,8 +360,8 @@ class ExnessMT5Bridge:
             request = {"action": mt5.TRADE_ACTION_DEAL, "position": int(pos.ticket), "symbol": resolved, "volume": float(pos.volume), "type": mt5.ORDER_TYPE_SELL if is_buy else mt5.ORDER_TYPE_BUY, "price": normalize_price(tick.bid if is_buy else tick.ask, spec.digits), "deviation": 20, "magic": int(self.s.magic_number), "comment": "close MARKETSUPERBOT", "type_time": mt5.ORDER_TIME_GTC, "type_filling": filling_mode(mt5, spec.filling_mode_mask)}
             result = mt5.order_send(request)
             if result is None:
-                raise RuntimeError(f"close order_send None {mt5.last_error()}")
-            return OrderResult(ok=result.retcode in (mt5.TRADE_RETCODE_DONE, mt5.TRADE_RETCODE_DONE_PARTIAL), retcode=int(result.retcode), ticket=int(result.order or 0), deal=int(result.deal or 0), volume=float(result.volume or pos.volume), price=float(result.price or 0), message=str(result.comment or ""))
+                raise BrokerOutcomeUnknownError(f"close order_send outcome unknown; reconcile broker state before retry: {mt5.last_error()}")
+            return self._order_result(mt5, result, float(pos.volume))
         return await asyncio.to_thread(_close)
 
     async def history_deals(self, days: int = 1):
@@ -316,14 +374,11 @@ class ExnessMT5Bridge:
             return deals
         return await asyncio.to_thread(_hist)
 
-    async def calc_margin(self, req: OrderRequest) -> float | None:
+    async def calc_margin(self, req: OrderRequest) -> float:
         resolved = await self.resolve_symbol(req.symbol)
         await self.spec(req.symbol)
         def _calc():
             self.mt5 or self._load_sync()
             request, margin, _ = self._build_request_sync(req, resolved)
-            return float(margin) if margin is not None else None
-        try:
-            return await asyncio.to_thread(_calc)
-        except Exception:
-            return None
+            return margin
+        return await asyncio.to_thread(_calc)

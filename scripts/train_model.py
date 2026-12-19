@@ -154,7 +154,8 @@ async def train_model():
         report["artifact_sha256_after"] = _sha256(artifact.read_bytes()) if artifact.exists() else None
 
         check = MLModel(threshold=float(s.ml_threshold))
-        if artifact.exists() and check.load(str(artifact)):
+        expected_sha = _sha256(artifact.read_bytes()) if artifact.exists() and report.get("promoted") else s.ml_model_sha256
+        if artifact.exists() and check.load(str(artifact), expected_sha256=expected_sha):
             for sym in s.symbol_list[:3]:
                 df = await bridge.rates(sym, count=300)
                 if df is not None and len(df) > 50:

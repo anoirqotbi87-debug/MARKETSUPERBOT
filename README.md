@@ -7,9 +7,27 @@ Bot de trading algorithmique temps reel MetaTrader 5 (Exness, comptes Cent et St
 Copy-Item .env.example .env   # remplir les identifiants MT5, jamais commits
 pip install -e ".[dev]"
 $env:USE_FAKE_BROKER="true"   # demo simulee sans terminal
+python -c "import secrets; print(secrets.token_urlsafe(32))"
+# Copier le token affiche dans API_ACCESS_TOKEN dans .env avant le demarrage
 python -m uvicorn src.api.app:app --host 127.0.0.1 --port 8000
 ```
 Dashboard : http://127.0.0.1:8000/ — Securite par defaut : `DRY_RUN=true`, live et Real Cent desactives.
+`USE_FAKE_BROKER=true` est reserve aux tests fonctionnels de flux. Pour un replay paper reproductible sur donnees, configurer `PAPER_TICKS_CSV` avec un CSV horodate (`timestamp,symbol,mid[,spread_points]`) puis `USE_PAPER_BROKER=true` et `DRY_RUN=true`; trades et snapshots d'equite sont journalises dans `runtime/paper-trades.jsonl`. Sans fichier de ticks, la courbe fournie est synthetique et ne prouve aucune performance.
+L'API demande un `API_ACCESS_TOKEN` aleatoire d'au moins 32 caracteres pour les donnees de compte et les commandes; le dashboard le demande a l'ouverture et le garde uniquement dans `sessionStorage` jusqu'a la fermeture de l'onglet. `/health` reste public. Ne pas exposer l'API sur un reseau sans TLS.
+
+## Replay historique local (sans broker)
+
+Le replay prend un CSV chronologique multi-symbole avec `timestamp,symbol,mid` (ticks) ou `timestamp,symbol,open,high,low,close` (barres), et `spread_points` optionnel. Une colonne `signal` optionnelle (`BUY`/`SELL`) ouvre une position au premier prix du tick/barre; les champs `volume`, `stop_loss_points` et `take_profit_points` peuvent remplacer les valeurs par defaut. Aucun signal ni strategie n'est invente automatiquement.
+
+```powershell
+$env:USE_FAKE_BROKER="true"; $env:USE_PAPER_BROKER="false"; $env:DRY_RUN="true"
+$env:ALLOW_LIVE_TRADING="false"; $env:ALLOW_REAL_CENT_TRADING="false"
+python scripts/replay_paper.py --csv data\history.csv --trades-out runtime\replay-2026-01.jsonl `
+  --report-out runtime\replay-2026-01.json --source-name "Nom du jeu historique" `
+  --source-url "https://URL-publique-du-jeu-de-donnees"
+```
+
+Le rapport enregistre symboles/periode, fills/rejets, P&L net, commissions, courbe d'equite, drawdown maximal, exposition brute maximale et ratio entre perte realisee et stop prevu. Spread/slippage/commission sont explicites; swaps/financement ne sont pas inclus. Les fichiers de sortie existants ne sont jamais ecrases. Pour les barres OHLC, le moteur applique un ordre intrabar fixe open-low-high-close; ce n'est pas un chemin de ticks observe et ne prouve pas une performance. Indiquer provenance/licence du jeu dans `--source-name`/`--source-url`; repeter `--source-url` pour plusieurs sources. Les fixtures du depot sont des donnees de test synthétiques, pas des donnees de marche.
 
 Pour le reel : terminal MT5 ouvert et connecte a un compte Demo d'abord — voir `docs/EXNESS_MT5_SETUP.md` et `docs/RUNBOOK_PROD.md`. Etat et architecture : `docs/AGENT_STATE.md`, `docs/ARCHITECTURE.md`.
 
