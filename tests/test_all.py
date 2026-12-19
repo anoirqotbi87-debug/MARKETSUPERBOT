@@ -254,6 +254,100 @@ async def test_orchestrator_rejects_disconnected_account_before_order_checks():
     assert broker.called_after_account is False
 
 
+def _orchestrator_with_broker(broker):
+    from types import SimpleNamespace
+
+    from src.main import BotOrchestrator
+
+    orchestrator = BotOrchestrator.__new__(BotOrchestrator)
+    orchestrator.broker = broker
+    orchestrator.state = SimpleNamespace(snapshot=lambda: {"kill_switch": False, "trades_today": 0}, update=lambda **kw: None)
+    orchestrator.risk = RiskManager(Settings(_env_file=None))
+
+    async def _publish(topic, payload):
+        orchestrator._published = getattr(orchestrator, "_published", [])
+        orchestrator._published.append((topic, payload))
+
+    orchestrator.bus = SimpleNamespace(publish=_publish)
+    return orchestrator
+
+
+class MarginProbeBroker:
+    """Broker memoire qui trace les volumes passes a calc_margin/open_position."""
+
+    def __init__(self, margins):
+        self.margins = list(margins)
+        self.margin_volumes = []
+        self.open_volumes = []
+        self.sent = False
+
+    async def account(self):
+        from src.core.models import AccountState, TradeMode
+
+        return AccountState(currency="USD", trade_mode=TradeMode.DEMO, balance=100000, equity=100000, margin_free=100000, connected=True)
+
+    async def spec(self, symbol):
+        return EUR
+
+    async def tick(self, symbol):
+        from src.core.models import Tick
+
+        return Tick(symbol="EURUSDc", bid=1.08500, ask=1.08501, point=0.00001)
+
+    async def positions(self):
+        return []
+
+    async def calc_margin(self, req):
+        self.margin_volumes.append(req.volume)
+        return self.margins.pop(0) if self.margins else req.volume * 100.0
+
+    async def open_position(self, req):
+        from src.core.models import OrderResult, OrderStatus
+
+        self.open_volumes.append(req.volume)
+        self.sent = True
+        return OrderResult(ok=True, status=OrderStatus.FILLED, volume=req.volume, filled_volume=req.volume, requested_volume=req.volume, ticket=1, price=1.08501)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("bad_margin", [None, 0.0, -1.0, float("nan"), float("inf")])
+async def test_orchestrator_invalid_margin_returns_failed_result_no_unbound_local(bad_margin):
+    from src.core.models import OrderStatus
+
+    broker = MarginProbeBroker(margins=[bad_margin])
+    orch = _orchestrator_with_broker(broker)
+    result = await orch.execute(OrderRequest(symbol="EURUSD", side=Side.BUY, volume=0.1, stop_loss_points=150, take_profit_points=300))
+    assert result.ok is False
+    assert result.status == OrderStatus.FAILED
+    assert result.message == "margin_unavailable"
+    assert broker.sent is False and broker.open_volumes == []
+
+
+@pytest.mark.asyncio
+async def test_orchestrator_margin_rechecked_on_final_volume():
+    broker = MarginProbeBroker(margins=[])
+    orch = _orchestrator_with_broker(broker)
+    result = await orch.execute(OrderRequest(symbol="EURUSD", side=Side.BUY, volume=0.01, stop_loss_points=150, take_profit_points=300))
+    assert result.ok is True
+    assert broker.sent is True
+    assert broker.margin_volumes[0] == pytest.approx(0.01)
+    assert broker.margin_volumes[-1] == pytest.approx(result.volume) if result.volume else True
+    assert len(broker.margin_volumes) == 2
+
+
+@pytest.mark.asyncio
+async def test_orchestrator_rejects_when_final_margin_exceeds_decision():
+    from src.core.models import OrderStatus
+
+    broker = MarginProbeBroker(margins=[1.0, 1_000_000.0])
+    orch = _orchestrator_with_broker(broker)
+    result = await orch.execute(OrderRequest(symbol="EURUSD", side=Side.BUY, volume=0.01, stop_loss_points=150, take_profit_points=300))
+    assert result.ok is False
+    assert result.status == OrderStatus.FAILED
+    assert result.message == "margin_exceeds_risk_decision"
+    assert broker.sent is False and broker.open_volumes == []
+
+
 @pytest.mark.asyncio
 async def test_fake_broker_e2e():
     b = FakeBroker()

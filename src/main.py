@@ -100,11 +100,22 @@ class BotOrchestrator:
         self.state.update(kill_switch=self.risk.kill_switch)
         if not decision.allowed:
             await self.bus.publish("risk.rejected", {"symbol": req.symbol, "side": req.side.value, "reasons": decision.reasons})
-            from src.core.models import OrderResult
             return OrderResult(ok=False, message=";".join(decision.reasons))
         req.volume = decision.volume
         req.planned_risk_amount = decision.risk_amount
         req.planned_stop_loss = decision.loss_per_lot * decision.volume
+        final_margin = await self.broker.calc_margin(req)
+        if final_margin is None or not math.isfinite(float(final_margin)) or float(final_margin) <= 0:
+            await self.bus.publish("risk.rejected", {"symbol": req.symbol, "side": req.side.value, "reasons": ["margin_unavailable_at_final_volume"]})
+            return OrderResult(
+                ok=False,
+                message="margin_unavailable_at_final_volume",
+                status=OrderStatus.FAILED,
+                requested_volume=req.volume,
+            )
+        if decision.estimated_margin is not None and final_margin > decision.estimated_margin * 1.05 + 1e-9:
+            await self.bus.publish("risk.rejected", {"symbol": req.symbol, "side": req.side.value, "reasons": [f"margin_grew_after_sizing est={decision.estimated_margin:.2f} final={final_margin:.2f}"]})
+            return OrderResult(ok=False, message="margin_exceeds_risk_decision", status=OrderStatus.FAILED, requested_volume=req.volume)
         result = await self.broker.open_position(req)
         event_topic = "trade.opened" if result.status == OrderStatus.FILLED else "trade.reconciliation_required" if result.reconciliation_required else "trade.failed"
         await self.bus.publish(event_topic, {"symbol": req.symbol, "side": req.side.value, "volume": result.volume, "requested_volume": result.requested_volume or req.volume, "filled_volume": result.filled_volume, "status": result.status.value if result.status else "unknown", "reconciliation_required": result.reconciliation_required, "ticket": result.ticket, "price": result.price, "decision": decision.reasons})
