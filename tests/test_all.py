@@ -1283,6 +1283,51 @@ def test_purged_folds_embargo():
     assert folds[-1][2] == 1000
 
 
+def test_evaluate_models_uses_original_rows_for_filtered_folds():
+    import numpy as np
+
+    from src.ml.evaluation import evaluate_models
+
+    row_ids = np.arange(0, 120, 2)
+    rows = len(row_ids)
+    models = []
+
+    class RecordingModel:
+        classes_ = np.array([0, 1])
+
+        def fit(self, X, y):
+            self.train_rows = X[:, 0].astype(int).tolist()
+            return self
+
+        def predict_proba(self, X):
+            self.test_rows = X[:, 0].astype(int).tolist()
+            return np.column_stack([np.full(len(X), 0.5), np.full(len(X), 0.5)])
+
+    def maker():
+        model = RecordingModel()
+        models.append(model)
+        return model
+
+    ds = {
+        "symbol": "EURUSD",
+        "X": row_ids.reshape(-1, 1).astype(float),
+        "y": np.arange(rows) % 2,
+        "move_atr": np.ones(rows),
+        "cost_atr": np.zeros(rows),
+        "row_ids": row_ids,
+        "n_rows": 120,
+    }
+
+    result = evaluate_models([ds], {"recording": maker}, horizon=10, n_folds=1)
+
+    folds = result["recording"]["folds"]["EURUSD"]
+    assert len(folds) == 1
+    assert folds[0]["train_end"] == 50
+    assert folds[0]["test_start"] == 60
+    assert models[0].train_rows == row_ids[row_ids < 50].tolist()
+    assert models[0].test_rows == row_ids[row_ids >= 60].tolist()
+
+
 def test_compute_metrics_selective_net_expectancy():
     import numpy as np
 

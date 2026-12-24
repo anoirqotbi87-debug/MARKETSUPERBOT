@@ -117,17 +117,30 @@ def evaluate_models(datasets: list[dict], makers: dict, threshold: float = 0.62,
             y = np.asarray(ds["y"], dtype=int)
             mv = np.asarray(ds["move_atr"], dtype=float)
             cv = np.asarray(ds["cost_atr"], dtype=float)
-            for train_end, test_start, test_end in purged_expanding_folds(len(X), horizon=horizon, n_folds=n_folds):
+            if "row_ids" in ds:
+                row_ids = np.asarray(ds["row_ids"], dtype=int)
+                default_n_rows = int(row_ids[-1]) + 1 if len(row_ids) else 0
+                n_rows = int(ds.get("n_rows", default_n_rows))
+            else:
+                row_ids = np.arange(len(X))
+                n_rows = len(X)
+            if len(row_ids) != len(X):
+                raise ValueError("row_ids must match the number of dataset rows")
+            for train_end, test_start, test_end in purged_expanding_folds(n_rows, horizon=horizon, n_folds=n_folds):
+                train_rows = np.flatnonzero(row_ids < train_end)
+                test_rows = np.flatnonzero((row_ids >= test_start) & (row_ids < test_end))
+                if not len(train_rows) or not len(test_rows):
+                    continue
                 model = maker()
-                model.fit(X[:train_end], y[:train_end])
-                proba = model.predict_proba(X[test_start:test_end])
+                model.fit(X[train_rows], y[train_rows])
+                proba = model.predict_proba(X[test_rows])
                 classes = list(model.classes_)
-                p1 = proba[:, classes.index(1)] if 1 in classes else np.zeros(test_end - test_start)
-                oof[ds["symbol"]]["y"].append(y[test_start:test_end])
+                p1 = proba[:, classes.index(1)] if 1 in classes else np.zeros(len(test_rows))
+                oof[ds["symbol"]]["y"].append(y[test_rows])
                 oof[ds["symbol"]]["p"].append(p1)
-                oof[ds["symbol"]]["move"].append(mv[test_start:test_end])
-                oof[ds["symbol"]]["cost"].append(cv[test_start:test_end])
-                fold_metrics = compute_metrics(y[test_start:test_end], p1, mv[test_start:test_end], cv[test_start:test_end], threshold)
+                oof[ds["symbol"]]["move"].append(mv[test_rows])
+                oof[ds["symbol"]]["cost"].append(cv[test_rows])
+                fold_metrics = compute_metrics(y[test_rows], p1, mv[test_rows], cv[test_rows], threshold)
                 fold_metrics.update({"train_end": train_end, "test_start": test_start, "test_end": test_end})
                 folds[ds["symbol"]].append(fold_metrics)
         per_symbol = {}

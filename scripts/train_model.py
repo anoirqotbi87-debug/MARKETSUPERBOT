@@ -107,6 +107,8 @@ async def train_model():
                     "y": y.loc[mask].to_numpy(dtype=int),
                     "move_atr": lab.loc[mask, "move_atr"].to_numpy(dtype=float),
                     "cost_atr": lab.loc[mask, "cost_atr"].to_numpy(dtype=float),
+                    "row_ids": np.flatnonzero(mask.to_numpy()),
+                    "n_rows": len(df),
                 }
                 print(f"Usable rows: {len(ds['y'])} of {len(df)} (dropped {len(df) - len(ds['y'])}), class1_rate={float(np.mean(ds['y'])) if len(ds['y']) else 0.0:.4f}")
                 if len(ds["y"]) >= 200:
