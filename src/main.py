@@ -194,8 +194,8 @@ class BotOrchestrator:
             if isinstance(self.broker, ExnessMT5Bridge):
                 connected = await self._connect_broker()
                 if not connected:
-                    self.broker = FakeBroker()
-                    connected = True
+                    self.state.update(running=False, connected=False)
+                    return
             else:
                 connected = True
             if connected:
