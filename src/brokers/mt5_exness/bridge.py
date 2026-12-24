@@ -261,7 +261,7 @@ class ExnessMT5Bridge:
         vol, status = normalize_volume(req.volume, spec.volume_min, spec.volume_max, spec.volume_step)
         if status == "below_min":
             raise ValueError(f"volume {req.volume} below_min {spec.volume_min}")
-        request = {"action": mt5.TRADE_ACTION_DEAL, "symbol": resolved, "volume": vol, "type": mt5.ORDER_TYPE_BUY if req.side == Side.BUY else mt5.ORDER_TYPE_SELL, "price": normalize_price(entry, spec.digits), "sl": sl, "tp": tp, "deviation": 20, "magic": int(req.magic), "comment": req.comment[:31], "type_time": mt5.ORDER_TIME_GTC, "type_filling": filling_mode(mt5, spec.filling_mode_mask)}
+        request = {"action": mt5.TRADE_ACTION_DEAL, "symbol": resolved, "volume": vol, "type": mt5.ORDER_TYPE_BUY if req.side == Side.BUY else mt5.ORDER_TYPE_SELL, "price": normalize_price(entry, spec.digits), "sl": sl, "tp": tp, "deviation": 20, "magic": int(req.magic), "comment": req.comment[:30], "type_time": mt5.ORDER_TIME_GTC, "type_filling": filling_mode(mt5, spec.filling_mode_mask)}
         check = mt5.order_check(request)
         if check is None:
             raise RuntimeError(f"order_check failed {mt5.last_error()}")
