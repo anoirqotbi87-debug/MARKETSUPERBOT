@@ -111,6 +111,7 @@ def evaluate_models(datasets: list[dict], makers: dict, threshold: float = 0.62,
     results = {}
     for name, maker in makers.items():
         oof = {ds["symbol"]: {"y": [], "p": [], "move": [], "cost": []} for ds in datasets}
+        folds = {ds["symbol"]: [] for ds in datasets}
         for ds in datasets:
             X = np.asarray(ds["X"], dtype=float)
             y = np.asarray(ds["y"], dtype=int)
@@ -126,6 +127,9 @@ def evaluate_models(datasets: list[dict], makers: dict, threshold: float = 0.62,
                 oof[ds["symbol"]]["p"].append(p1)
                 oof[ds["symbol"]]["move"].append(mv[test_start:test_end])
                 oof[ds["symbol"]]["cost"].append(cv[test_start:test_end])
+                fold_metrics = compute_metrics(y[test_start:test_end], p1, mv[test_start:test_end], cv[test_start:test_end], threshold)
+                fold_metrics.update({"train_end": train_end, "test_start": test_start, "test_end": test_end})
+                folds[ds["symbol"]].append(fold_metrics)
         per_symbol = {}
         all_y, all_p, all_m, all_c = [], [], [], []
         for sym, parts in oof.items():
@@ -141,8 +145,33 @@ def evaluate_models(datasets: list[dict], makers: dict, threshold: float = 0.62,
             all_m.append(mm)
             all_c.append(cc)
         pooled = compute_metrics(np.concatenate(all_y), np.concatenate(all_p), np.concatenate(all_m), np.concatenate(all_c), threshold) if all_y else {}
-        results[name] = {"pooled": pooled, "per_symbol": per_symbol}
+        results[name] = {"pooled": pooled, "per_symbol": per_symbol, "folds": folds}
     return results
+
+
+def passes_promotion_gate(metrics: dict) -> bool:
+    return bool(metrics) and (
+        metrics.get("auc", 0.0) > 0.55
+        and metrics.get("selective_net_expectancy_atr", 0.0) > 0
+        and metrics.get("selective_coverage", 0.0) >= 0.01
+        and metrics.get("selective_n", 0) >= 30
+    )
+
+
+def promotion_gate(result: dict) -> bool:
+    if not passes_promotion_gate(result.get("pooled", {})):
+        return False
+    per_symbol = result.get("per_symbol", {})
+    folds = result.get("folds", {})
+    if not per_symbol or set(per_symbol) != set(folds):
+        return False
+    for symbol, metrics in per_symbol.items():
+        symbol_folds = folds.get(symbol, [])
+        if not passes_promotion_gate(metrics) or not symbol_folds:
+            return False
+        if not all(passes_promotion_gate(fold) for fold in symbol_folds):
+            return False
+    return True
 
 
 def make_numpy():

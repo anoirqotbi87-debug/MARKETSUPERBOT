@@ -46,6 +46,9 @@ class Settings(BaseSettings):
     crypto_stop_loss_points: float | None = Field(default=None, ge=1, le=1_000_000)
     crypto_take_profit_points: float | None = Field(default=None, ge=1, le=1_000_000)
     ml_threshold: float = Field(default=0.62, ge=0.0, le=1.0)
+    ml_commission_bps: float | None = Field(default=None, ge=0)
+    ml_slippage_points: float | None = Field(default=None, ge=0)
+    ml_swap_per_lot: float | None = Field(default=None, ge=0)
     ml_model_path: str = "runtime/model.pkl"
     ml_model_sha256: str | None = None
     paper_ticks_csv: str | None = None
@@ -78,6 +81,9 @@ class Settings(BaseSettings):
                 "max_spread_points_metals",
                 "max_spread_points_crypto",
                 "ml_model_sha256",
+                "ml_commission_bps",
+                "ml_slippage_points",
+                "ml_swap_per_lot",
                 "paper_ticks_csv",
             )
             updates = {k: None for k in optional_keys if data.get(k) == ""}
