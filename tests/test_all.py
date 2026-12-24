@@ -293,6 +293,35 @@ async def test_orchestrator_refresh_state_keeps_disconnected_account_offline():
     assert "account data unavailable" in snapshot["last_error"]
 
 
+@pytest.mark.asyncio
+async def test_orchestrator_does_not_fallback_to_fake_broker_when_mt5_connection_fails():
+    from types import SimpleNamespace
+
+    from src.brokers.mt5_exness.bridge import ExnessMT5Bridge
+    from src.core.state import AppState
+    from src.main import BotOrchestrator
+
+    orchestrator = BotOrchestrator.__new__(BotOrchestrator)
+    orchestrator.broker = object.__new__(ExnessMT5Bridge)
+    orchestrator.state = AppState()
+    orchestrator.agents = []
+    orchestrator._tasks = []
+    orchestrator._stop = False
+    orchestrator.s = SimpleNamespace(symbol_list=[])
+
+    async def connection_unavailable():
+        orchestrator._stop = True
+        return False
+
+    orchestrator._connect_broker = connection_unavailable
+
+    await orchestrator.run_forever()
+
+    assert isinstance(orchestrator.broker, ExnessMT5Bridge)
+    assert orchestrator.state.snapshot()["running"] is False
+    assert orchestrator.state.snapshot()["connected"] is False
+
+
 def _orchestrator_with_broker(broker):
     from types import SimpleNamespace
 
