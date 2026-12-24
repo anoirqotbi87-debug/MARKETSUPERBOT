@@ -124,7 +124,6 @@ export function ChartPanel() {
       candleSeriesRef.current = null;
       equitySeriesRef.current = null;
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   useEffect(() => {

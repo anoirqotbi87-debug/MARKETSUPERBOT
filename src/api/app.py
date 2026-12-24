@@ -53,6 +53,8 @@ def _apply_runtime_config(settings) -> None:
 
 
 def _use_fake_provider(settings) -> bool:
+    if getattr(settings, "use_paper_broker", False):
+        return False
     env = os.environ.get("USE_FAKE_BROKER", "").strip().lower()
     if env in {"1", "true", "yes"}:
         return True

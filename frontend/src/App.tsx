@@ -8,7 +8,7 @@ import { PositionsPanel } from '@/components/PositionsPanel';
 import { ConfigPanel } from '@/components/ConfigPanel';
 import { LogsPanel } from '@/components/LogsPanel';
 import { LayoutDashboard, BarChart3, ListChecks, Settings, Terminal, HelpCircle, X } from 'lucide-react';
-import { api } from '@/services/api';
+import { api, clearApiAccessToken } from '@/services/api';
 
 const TABS = [
   { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
@@ -22,6 +22,8 @@ type TabId = typeof TABS[number]['id'];
 
 export function App() {
   const wsConnected = useTelemetryStore((s) => s.wsConnected);
+  const wsError = useTelemetryStore((s) => s.wsError);
+  const wsConnecting = useTelemetryStore((s) => s.wsConnecting);
   const health = useTelemetryStore((s) => s.health);
   const [activeTab, setActiveTab] = useState<TabId>('dashboard');
   const [showHelp, setShowHelp] = useState(false);
@@ -151,6 +153,23 @@ export function App() {
   return (
     <div className="h-screen w-screen flex flex-col bg-bg">
       <CommandBar />
+      {(wsConnecting || wsError) && (
+        <div className={`px-3 py-2 text-xs flex items-center gap-3 ${wsError ? 'bg-bad/20 text-bad' : 'bg-acc/10 text-acc'}`} role="status">
+          {wsError ? `Session API bloquée : ${wsError}` : 'Connexion sécurisée en cours…'}
+          {wsError && (
+            <button
+              type="button"
+              className="ml-auto underline"
+              onClick={() => {
+                clearApiAccessToken();
+                window.location.reload();
+              }}
+            >
+              Effacer la session
+            </button>
+          )}
+        </div>
+      )}
 
       <div className="flex-1 flex overflow-hidden">
         <nav className="w-16 border-r border-line bg-card/50 flex flex-col items-center py-4 gap-1 flex-shrink-0">

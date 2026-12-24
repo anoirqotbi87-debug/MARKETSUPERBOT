@@ -47,6 +47,38 @@ class RiskManager:
     def sync_external_trades(self, total_entry_today: int) -> None:
         self.external_trades_today = max(0, int(total_entry_today))
 
+    def conservative_execution_stress(
+        self,
+        risk_amount: float,
+        sl_points: float,
+        spread_points: float,
+        gap_points: float,
+        commission_per_lot: float = 0.0,
+        volume: float = 1.0,
+        point_value_per_lot: float = 1.0,
+    ) -> dict:
+        """Compare expected loss with conservative spread/gap/commission costs."""
+        risk_amount = max(float(risk_amount), 0.0)
+        sl_points = max(float(sl_points), 0.0)
+        spread_points = max(float(spread_points), 0.0)
+        gap_points = max(float(gap_points), 0.0)
+        commission_per_lot = max(float(commission_per_lot), 0.0)
+        volume = max(float(volume), 0.0)
+        point_value_per_lot = max(float(point_value_per_lot), 0.0)
+        base_loss = sl_points * point_value_per_lot * volume
+        stressed_distance = sl_points + spread_points + gap_points
+        extra_cost = (spread_points + gap_points) * point_value_per_lot * volume + commission_per_lot * volume
+        stressed_loss = base_loss + extra_cost
+        return {
+            "planned_risk": round(risk_amount, 8),
+            "base_stop_loss_estimate": round(base_loss, 8),
+            "stressed_stop_points": round(stressed_distance, 8),
+            "estimated_extra_cost": round(extra_cost, 8),
+            "stressed_loss_estimate": round(stressed_loss, 8),
+            "loss_to_budget_ratio": round(stressed_loss / risk_amount, 8) if risk_amount > 0 else None,
+            "budget_exceeded": stressed_loss > risk_amount,
+        }
+
     def daily_loss_pct(self, account: AccountState) -> float:
         if not self.day_start_equity:
             return 0.0
@@ -70,6 +102,8 @@ class RiskManager:
         dec = RiskDecision(allowed=False)
         if self.kill_switch:
             return RiskDecision(allowed=False, reasons=["kill_switch_active"])
+        if account.trade_mode not in (TradeMode.DEMO, TradeMode.REAL):
+            return RiskDecision(allowed=False, reasons=["account_trade_mode_unknown"])
         if account.trade_mode == TradeMode.REAL:
             if not self.s.allow_live_trading:
                 return RiskDecision(allowed=False, reasons=["live_trading_not_allowed"])
@@ -132,16 +166,19 @@ class RiskManager:
         if total_lots + vol > self.s.max_total_lots + 1e-12:
             return RiskDecision(allowed=False, reasons=[f"max_total_lots {total_lots + vol:.2f} > {self.s.max_total_lots}"], volume=vol, risk_amount=risk_amount, loss_per_lot=lpl)
         if margin_estimate is not None and margin_estimate > 0:
+            scaled_margin = margin_estimate * (vol / req.volume) if req.volume and req.volume > 0 else margin_estimate
             if account.margin_free <= 0:
-                return RiskDecision(allowed=False, reasons=["insufficient_margin"], volume=vol, risk_amount=risk_amount, loss_per_lot=lpl, estimated_margin=margin_estimate)
+                return RiskDecision(allowed=False, reasons=["insufficient_margin"], volume=vol, risk_amount=risk_amount, loss_per_lot=lpl, estimated_margin=scaled_margin)
             used_margin = max(float(getattr(account, "margin", 0.0) or 0.0), 0.0)
             total_margin = used_margin + float(account.margin_free)
-            usage_after = (used_margin + margin_estimate) / total_margin * 100 if total_margin > 0 else 100.0
+            usage_after = (used_margin + scaled_margin) / total_margin * 100 if total_margin > 0 else 100.0
             if usage_after > self.s.max_margin_usage_pct:
-                return RiskDecision(allowed=False, reasons=[f"margin_usage_after {usage_after:.1f}% > {self.s.max_margin_usage_pct}% (used={used_margin:.2f} est={margin_estimate:.2f} free={account.margin_free:.2f})"], volume=vol, risk_amount=risk_amount, loss_per_lot=lpl, estimated_margin=margin_estimate)
+                return RiskDecision(allowed=False, reasons=[f"margin_usage_after {usage_after:.1f}% > {self.s.max_margin_usage_pct}% (used={used_margin:.2f} est={scaled_margin:.2f} free={account.margin_free:.2f})"], volume=vol, risk_amount=risk_amount, loss_per_lot=lpl, estimated_margin=scaled_margin)
+        else:
+            scaled_margin = margin_estimate
         dec.allowed = True
         dec.volume = vol
-        dec.estimated_margin = margin_estimate
+        dec.estimated_margin = scaled_margin
         if req.entry_price:
             from src.brokers.mt5_exness.normalize import sl_tp_prices
             _sl, tp_price = sl_tp_prices(req.side.value, req.entry_price, sl_pts, tp_pts, spec)

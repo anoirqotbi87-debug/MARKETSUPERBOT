@@ -15,7 +15,7 @@ except ImportError:
             return json.dumps(obj, default=str).encode()
 
     orjson = _JsonFallback()
-from fastapi import APIRouter, WebSocket, WebSocketDisconnect, HTTPException, Request
+from fastapi import APIRouter, Depends, WebSocket, WebSocketDisconnect, HTTPException, Request
 
 from src.api.schemas import (
     AccountSnapshot,
@@ -36,6 +36,8 @@ from src.api.schemas import (
 )
 from src.api.provider import TelemetryProvider, MockExnessCentStream
 from src.core.asset_class import calibration_table
+from src.api.auth import configured_api_token, require_api_token, token_matches
+from src.brokers.paper import ReproduciblePaperBroker
 
 log = logging.getLogger(__name__)
 
@@ -84,7 +86,7 @@ async def health() -> HealthResponse:
     )
 
 
-@router.get("/state")
+@router.get("/state", dependencies=[Depends(require_api_token)])
 async def get_state_legacy() -> dict[str, Any]:
     account = _provider.get_account_snapshot()
     health = _provider.get_system_health()
@@ -104,7 +106,7 @@ async def get_state_legacy() -> dict[str, Any]:
     }
 
 
-@router.get("/api/state")
+@router.get("/api/state", dependencies=[Depends(require_api_token)])
 async def get_state() -> dict[str, Any]:
     account = _provider.get_account_snapshot()
     health = _provider.get_system_health()
@@ -125,12 +127,12 @@ async def get_state() -> dict[str, Any]:
     }
 
 
-@router.get("/api/config", response_model=BotConfigPayload)
+@router.get("/api/config", response_model=BotConfigPayload, dependencies=[Depends(require_api_token)])
 async def get_config() -> BotConfigPayload:
     return _provider.get_config()
 
 
-@router.post("/api/config", response_model=BotConfigPayload)
+@router.post("/api/config", response_model=BotConfigPayload, dependencies=[Depends(require_api_token)])
 async def set_config(config: BotConfigPayload) -> BotConfigPayload:
     await _provider.set_config(config)
     config_path = Path("config/runtime_config.json")
@@ -139,19 +141,19 @@ async def set_config(config: BotConfigPayload) -> BotConfigPayload:
     return config
 
 
-@router.post("/api/control/start")
+@router.post("/api/control/start", dependencies=[Depends(require_api_token)])
 async def control_start() -> dict[str, Any]:
     ok = await _provider.control_start()
     return {"ok": ok}
 
 
-@router.post("/api/control/pause")
+@router.post("/api/control/pause", dependencies=[Depends(require_api_token)])
 async def control_pause() -> dict[str, Any]:
     ok = await _provider.control_pause()
     return {"ok": ok}
 
 
-@router.post("/api/control/kill-switch")
+@router.post("/api/control/kill-switch", dependencies=[Depends(require_api_token)])
 async def control_kill_switch(request: Request) -> dict[str, Any]:
     body = await request.json()
     activate = body.get("activate", body.get("active", True))
@@ -159,7 +161,7 @@ async def control_kill_switch(request: Request) -> dict[str, Any]:
     return {"ok": ok, "kill_switch": activate}
 
 
-@router.post("/api/positions/{ticket}/close")
+@router.post("/api/positions/{ticket}/close", dependencies=[Depends(require_api_token)])
 async def close_position(ticket: int) -> dict[str, Any]:
     ok = await _provider.close_position(ticket)
     if not ok:
@@ -167,13 +169,13 @@ async def close_position(ticket: int) -> dict[str, Any]:
     return {"ok": True}
 
 
-@router.post("/api/positions/close-all")
+@router.post("/api/positions/close-all", dependencies=[Depends(require_api_token)])
 async def close_all_positions() -> dict[str, Any]:
     ok = await _provider.close_all_positions()
     return {"ok": ok}
 
 
-@router.post("/api/positions/{ticket}/levels")
+@router.post("/api/positions/{ticket}/levels", dependencies=[Depends(require_api_token)])
 async def modify_position_levels(ticket: int, request: ModifyLevelsRequest) -> ModifyLevelsResponse:
     if request.ticket != ticket:
         raise HTTPException(status_code=400, detail="Ticket mismatch")
@@ -183,6 +185,21 @@ async def modify_position_levels(ticket: int, request: ModifyLevelsRequest) -> M
 @router.websocket("/ws/telemetry")
 async def ws_telemetry(ws: WebSocket) -> None:
     await ws.accept()
+    expected = configured_api_token()
+    if expected is None:
+        await ws.close(code=1008, reason="Authentication is not configured")
+        return
+    try:
+        auth_message = json.loads(await asyncio.wait_for(ws.receive_text(), timeout=5))
+    except WebSocketDisconnect:
+        return
+    except (asyncio.TimeoutError, json.JSONDecodeError, RuntimeError):
+        await ws.close(code=1008, reason="Authentication required")
+        return
+    supplied = auth_message.get("token") if isinstance(auth_message, dict) and auth_message.get("type") == "auth" else None
+    if not isinstance(supplied, str) or not token_matches(supplied, expected):
+        await ws.close(code=1008, reason="Unauthorized")
+        return
     _ws_clients.add(ws)
     try:
         await ws.send_text(orjson.dumps({
@@ -470,6 +487,7 @@ class RealTelemetryProvider(TelemetryProvider):
         tick_lag = int((_time.time() - newest) * 1000) if newest else 0
         ping = int(getattr(self._orchestrator.broker, "last_ping_ms", 0) or 0)
         kill = bool(snap.get("kill_switch") or getattr(self._orchestrator.risk, "kill_switch", False))
+        is_paper = isinstance(self._orchestrator.broker, ReproduciblePaperBroker)
         if kill:
             bot_state = BotState.KILL_SWITCH_ACTIVE
         elif snap.get("running") and not snap.get("paused"):
@@ -479,10 +497,10 @@ class RealTelemetryProvider(TelemetryProvider):
         else:
             bot_state = BotState.PAUSED
         return SystemHealth(
-            mt5_connected=bool(snap.get("connected") or snap.get("account")),
+            mt5_connected=not is_paper and bool(snap.get("connected") or snap.get("account")),
             algo_trading_enabled=bool(snap.get("running", False) and not kill),
             bot_state=bot_state,
-            execution_mode=ExecutionMode.LIVE_MT5,
+            execution_mode=ExecutionMode.PAPER if is_paper else ExecutionMode.LIVE_MT5,
             ping_ms=ping,
             tick_lag_ms=max(0, tick_lag),
             active_agents=["HealthWatchdog", "RiskGuard", "LogRetention", "DocSync"],
