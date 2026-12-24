@@ -24,7 +24,7 @@ python -c "import secrets; print(secrets.token_urlsafe(32))"
 python -m uvicorn src.api.app:app --host 127.0.0.1 --port 8000
 # Dashboard : http://127.0.0.1:8000/   API : /docs   WS : ws://127.0.0.1:8000/ws/telemetry
 ```
-`start_demo.bat` fait exactement cela.
+`start_demo.bat` utilise automatiquement `.venv\Scripts\python.exe` s'il existe, verifie FastAPI et Uvicorn, puis force `USE_FAKE_BROKER=true`, `DRY_RUN=true`, `USE_PAPER_BROKER=false`, `ALLOW_LIVE_TRADING=false` et `ALLOW_REAL_CENT_TRADING=false`.
 `FakeBroker` reste reserve aux tests de flux; il utilise des ticks synthetiques, n'a aucune commission/slippage realiste et ne constitue pas une preuve de performance. Pour un replay paper reproductible, fournir un CSV de ticks horodates `timestamp,symbol,mid[,spread_points]` via `PAPER_TICKS_CSV`, puis activer uniquement `USE_PAPER_BROKER=true` avec `DRY_RUN=true`; le broker persiste les evenements JSONL dans `runtime/paper-trades.jsonl`, applique spread/slippage/commission et calcule P&L realise/mark-to-market. Sans CSV, il utilise une courbe synthétique de démonstration qui n'est pas une preuve de performance. Si `DRY_RUN=false`, le demarrage paper echoue ferme.
 Un `API_ACCESS_TOKEN` aleatoire d'au moins 32 caracteres est obligatoire avant le demarrage : `/health` reste public, tandis que les routes d'etat/configuration, toutes les mutations et `/ws/telemetry` exigent le bearer token. Le dashboard le demande et le conserve dans `sessionStorage` uniquement pour l'onglet courant. Le WebSocket attend un premier message JSON `{"type":"auth","token":"..."}` avant d'envoyer toute telemetrie. Garder l'API sur loopback; toute exposition distante exige TLS et un proxy/configuration securisee.
 
