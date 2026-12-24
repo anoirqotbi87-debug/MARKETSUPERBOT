@@ -1328,6 +1328,28 @@ def test_evaluate_models_uses_original_rows_for_filtered_folds():
     assert models[0].test_rows == row_ids[row_ids >= 60].tolist()
 
 
+def test_calibrated_lightgbm_rejects_insufficient_embargo(monkeypatch):
+    import numpy as np
+
+    from src.ml.evaluation import CalibratedLightGBM
+
+    class FakeBase:
+        classes_ = np.array([0, 1])
+
+        def fit(self, X, y):
+            return self
+
+        def predict_proba(self, X):
+            p = np.full(len(X), 0.5)
+            return np.column_stack([1.0 - p, p])
+
+    model = CalibratedLightGBM(horizon=12)
+    monkeypatch.setattr(model, "_make_base", lambda: FakeBase())
+
+    with pytest.raises(ValueError, match="embargo"):
+        model.fit(np.zeros((20, 2)), np.arange(20) % 2)
+
+
 def test_compute_metrics_selective_net_expectancy():
     import numpy as np
 
