@@ -177,7 +177,14 @@ class ReproduciblePaperBroker:
             stop_hit = pos.sl > 0 and ((pos.side.upper() == "BUY" and tick.bid <= pos.sl) or (pos.side.upper() == "SELL" and tick.ask >= pos.sl))
             target_hit = pos.tp > 0 and ((pos.side.upper() == "BUY" and tick.bid >= pos.tp) or (pos.side.upper() == "SELL" and tick.ask <= pos.tp))
             if stop_hit or target_hit:
-                reason = "stop_loss_gap" if stop_hit else "take_profit"
+                if stop_hit:
+                    is_gap = (
+                        (pos.side.upper() == "BUY" and exit_price < pos.sl)
+                        or (pos.side.upper() == "SELL" and exit_price > pos.sl)
+                    ) and not math.isclose(exit_price, pos.sl, rel_tol=1e-12, abs_tol=1e-12)
+                    reason = "stop_loss_gap" if is_gap else "stop_loss"
+                else:
+                    reason = "take_profit"
                 self._append_record({
                     "event": "trigger",
                     "ticket": pos.ticket,

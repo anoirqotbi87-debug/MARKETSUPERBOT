@@ -728,6 +728,52 @@ async def test_reproducible_paper_broker_records_fill_pnl_and_reject(tmp_path):
     assert account.trade_mode == TradeMode.DEMO and account.connected
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("side", "final_mid", "expected_reason"),
+    [
+        (Side.BUY, 1.09900, "stop_loss"),
+        (Side.BUY, 1.09800, "stop_loss_gap"),
+        (Side.SELL, 1.10100, "stop_loss"),
+        (Side.SELL, 1.10200, "stop_loss_gap"),
+    ],
+)
+async def test_paper_broker_distinguishes_stop_loss_from_gap(tmp_path, side, final_mid, expected_reason):
+    import json
+
+    from src.brokers.paper import ReproduciblePaperBroker
+
+    ticks = [
+        {"timestamp": 1767225600, "symbol": "EURUSD", "mid": 1.10000, "spread_points": 0},
+        {"timestamp": 1767225900, "symbol": "EURUSD", "mid": final_mid, "spread_points": 0},
+    ]
+    broker = ReproduciblePaperBroker(
+        initial_balance=10000,
+        ticks=ticks,
+        commission_bps=0,
+        slippage_points=0,
+        record_path=str(tmp_path / "paper.jsonl"),
+    )
+    await broker.tick("EURUSD")
+    result = await broker.open_position(OrderRequest(
+        symbol="EURUSD",
+        side=side,
+        volume=0.01,
+        stop_loss_points=100,
+        take_profit_points=200,
+    ))
+    assert result.ok
+
+    await broker.tick("EURUSD")
+
+    assert not broker.positions_list
+    records = [json.loads(line) for line in (tmp_path / "paper.jsonl").read_text(encoding="utf-8").splitlines()]
+    trigger = next(record for record in records if record["event"] == "trigger")
+    close = next(record for record in records if record["event"] == "close")
+    assert trigger["reason"] == expected_reason
+    assert close["reason"] == expected_reason
+
+
 def test_model_load_requires_trusted_sha256(tmp_path):
     import hashlib
 
