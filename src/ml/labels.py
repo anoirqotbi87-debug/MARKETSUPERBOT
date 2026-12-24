@@ -27,12 +27,19 @@ def triple_barrier_labels(
         if atr_mult * a <= cost:
             continue
         entry = close[t]
+        if not np.isfinite(entry):
+            continue
         up = entry + atr_mult * a
         dn = entry - atr_mult * a
+        if not np.isfinite(up) or not np.isfinite(dn):
+            continue
         exit_price = None
         lab = None
         ambiguous = False
         for k in range(t + 1, t + horizon + 1):
+            if not np.isfinite(high[k]) or not np.isfinite(low[k]):
+                ambiguous = True
+                break
             hit_up = high[k] >= up
             hit_dn = low[k] <= dn
             if hit_up and hit_dn:
@@ -50,10 +57,12 @@ def triple_barrier_labels(
             continue
         if exit_price is None and lab is None:
             net = close[t + horizon] - entry
-            if abs(net) <= cost:
+            if not np.isfinite(net) or abs(net) <= cost:
                 continue
             lab = 1.0 if net > 0 else 0.0
             exit_price = close[t + horizon]
+        if not np.isfinite(exit_price):
+            continue
         label[t] = lab
         move_atr[t] = (exit_price - entry) / a
         cost_atr[t] = cost / a

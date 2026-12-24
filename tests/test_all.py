@@ -1249,6 +1249,27 @@ def test_triple_barrier_labels_net_of_cost():
     assert bool(lab_costly["label"].isna().all())
 
 
+@pytest.mark.parametrize(("column", "row", "label_row"), [("close", 1, 1), ("high", 2, 1), ("low", 2, 1)])
+def test_triple_barrier_labels_rejects_non_finite_prices(column, row, label_row):
+    import numpy as np
+
+    from src.ml.labels import triple_barrier_labels
+
+    close = np.full(6, 100.0)
+    df = pd.DataFrame({
+        "open": close,
+        "high": close + 1.0,
+        "low": close - 1.0,
+        "close": close,
+        "atr_14": np.ones(6),
+    })
+    df.loc[row, column] = np.nan
+
+    lab = triple_barrier_labels(df, horizon=1, atr_mult=1.0)
+
+    assert pd.isna(lab.loc[label_row, "label"])
+
+
 def test_purged_folds_embargo():
     from src.ml.evaluation import purged_expanding_folds
 
