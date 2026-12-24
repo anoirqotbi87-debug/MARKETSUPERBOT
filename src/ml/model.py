@@ -123,6 +123,8 @@ class MLModel:
             "y": y.loc[mask].to_numpy(dtype=int),
             "move_atr": lab.loc[mask, "move_atr"].to_numpy(dtype=float),
             "cost_atr": lab.loc[mask, "cost_atr"].to_numpy(dtype=float),
+            "row_ids": np.flatnonzero(mask.to_numpy()),
+            "n_rows": len(df),
         }
         res = evaluate_models([ds], {"numpy_logistic": make_numpy}, threshold=self.threshold, horizon=TRIPLE_HORIZON)
         pooled = dict(res["numpy_logistic"]["pooled"])

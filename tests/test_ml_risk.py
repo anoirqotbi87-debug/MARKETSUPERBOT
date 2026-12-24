@@ -104,10 +104,11 @@ def test_train_walk_forward_passes_explicit_cost(monkeypatch):
         )
 
     monkeypatch.setattr("src.ml.labels.triple_barrier_labels", fake_labels)
-    monkeypatch.setattr(
-        "src.ml.evaluation.evaluate_models",
-        lambda *args, **kwargs: {"numpy_logistic": {"pooled": {"n": 10}}},
-    )
+    def fake_evaluate(datasets, *args, **kwargs):
+        captured["dataset"] = datasets[0]
+        return {"numpy_logistic": {"pooled": {"n": 10}}}
+
+    monkeypatch.setattr("src.ml.evaluation.evaluate_models", fake_evaluate)
     model = MLModel()
     monkeypatch.setattr(model.model, "fit", lambda X, y: model.model)
 
@@ -116,6 +117,8 @@ def test_train_walk_forward_passes_explicit_cost(monkeypatch):
     assert captured["cost"] == pytest.approx(0.05)
     assert metrics["cost"] == pytest.approx(0.05)
     assert metrics["cost_explicit"] is True
+    assert captured["dataset"]["n_rows"] == 400
+    assert len(captured["dataset"]["row_ids"]) == len(captured["dataset"]["y"])
 
 
 @pytest.mark.asyncio
