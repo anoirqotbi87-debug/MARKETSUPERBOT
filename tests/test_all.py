@@ -24,6 +24,8 @@ class _StubMT5:
     TRADE_RETCODE_DONE = 10009
     TRADE_RETCODE_DONE_PARTIAL = 10010
     TRADE_RETCODE_PLACED = 10008
+    ACCOUNT_TRADE_MODE_DEMO = 0
+    ACCOUNT_TRADE_MODE_REAL = 1
     POSITION_TYPE_BUY = 0
 
     def __init__(self, *, margin=100.0, positions=(), account=True, retcode=10009, fill_volume=0.1):
@@ -31,7 +33,17 @@ class _StubMT5:
 
         self.margin = margin
         self.positions_value = positions
-        self.account_value = SimpleNamespace() if account else None
+        self.account_value = SimpleNamespace(
+            trade_mode=self.ACCOUNT_TRADE_MODE_DEMO,
+            server="Demo",
+            currency="USD",
+            login=123,
+            balance=10000.0,
+            equity=10000.0,
+            margin=0.0,
+            margin_free=10000.0,
+            profit=0.0,
+        ) if account else None
         self.order_send_calls = 0
         self.margin_args = None
         self.order_result = SimpleNamespace(
@@ -165,9 +177,9 @@ async def test_risk_rejects_real_without_flags():
     s = Settings(_env_file=None)  # dry, live flags false by default
     rm = RiskManager(s)
     from src.core.models import AccountState, TradeMode
-    acct = AccountState(currency="USC", trade_mode=TradeMode.REAL, balance=15000, equity=15000, margin_free=15000, is_cent=True)
+    acct = AccountState(currency="USC", trade_mode=TradeMode.REAL, balance=15000, equity=15000, margin_free=15000, is_cent=True, connected=True)
     req = OrderRequest(symbol="EURUSD", side=Side.BUY, volume=0.01, stop_loss_points=150)
-    dec = await rm.evaluate_order(req, EUR, acct, [])
+    dec = await rm.evaluate_order(req, EUR, acct, [], margin_estimate=100.0)
     assert not dec.allowed and "live_trading_not_allowed" in dec.reasons[0]
 
 
@@ -184,6 +196,7 @@ async def test_risk_rejects_unknown_account_mode_even_when_live_flags_enabled(tr
         balance=10000,
         equity=10000,
         margin_free=10000,
+        connected=True,
     )
     request = OrderRequest(symbol="EURUSD", side=Side.BUY, volume=0.01, stop_loss_points=150)
 
@@ -198,9 +211,9 @@ async def test_risk_sizing_demo_cent():
     s = Settings(_env_file=None)
     rm = RiskManager(s)
     from src.core.models import AccountState, TradeMode
-    acct = AccountState(currency="USC", trade_mode=TradeMode.DEMO, balance=15000, equity=15000, margin_free=15000, is_cent=True)
+    acct = AccountState(currency="USC", trade_mode=TradeMode.DEMO, balance=15000, equity=15000, margin_free=15000, is_cent=True, connected=True)
     req = OrderRequest(symbol="EURUSD", side=Side.BUY, volume=0.01, stop_loss_points=150)
-    dec = await rm.evaluate_order(req, EUR, acct, [])
+    dec = await rm.evaluate_order(req, EUR, acct, [], margin_estimate=100.0)
     assert dec.allowed and dec.volume >= EUR.volume_min
 
 
@@ -216,6 +229,7 @@ async def test_risk_allows_real_only_when_live_lock_is_explicitly_enabled():
         balance=10000,
         equity=10000,
         margin_free=10000,
+        connected=True,
     )
     request = OrderRequest(symbol="EURUSD", side=Side.BUY, volume=0.01, stop_loss_points=150)
 
@@ -555,22 +569,22 @@ async def test_risk_kill_drawdown_spread_and_real_cent_caps():
     s.allow_real_cent_trading = True
     from src.core.models import AccountState, Position, TradeMode
     rm = RiskManager(s)
-    acct = AccountState(currency="USC", trade_mode=TradeMode.REAL, balance=15000, equity=15000, margin_free=15000, is_cent=True)
+    acct = AccountState(currency="USC", trade_mode=TradeMode.REAL, balance=15000, equity=15000, margin_free=15000, is_cent=True, connected=True)
     req = OrderRequest(symbol="EURUSD", side=Side.BUY, volume=0.01, stop_loss_points=150)
     rm.activate_kill()
-    dec = await rm.evaluate_order(req, EUR, acct, [])
+    dec = await rm.evaluate_order(req, EUR, acct, [], margin_estimate=100.0)
     assert not dec.allowed and dec.reasons[0] == "kill_switch_active"
     rm.deactivate_kill()
     dec = await rm.evaluate_order(req, EUR, acct, [], spread_points=9999)
     assert not dec.allowed and "max_spread" in dec.reasons[0]
     rm.update_day(acct)
     acct.equity = 14000
-    dec = await rm.evaluate_order(req, EUR, acct, [])
+    dec = await rm.evaluate_order(req, EUR, acct, [], margin_estimate=100.0)
     assert not dec.allowed and "max_daily_loss" in dec.reasons[0]
     acct.equity = 15000
     dec = await rm.evaluate_order(req, EUR, acct, [], trades_today=s.real_cent_max_trades)
     assert not dec.allowed and dec.reasons[0] == "real_cent_max_trades"
-    dec = await rm.evaluate_order(req, EUR, acct, [])
+    dec = await rm.evaluate_order(req, EUR, acct, [], margin_estimate=100.0)
     assert dec.allowed and dec.volume <= s.real_cent_max_lot + 1e-12
     pos = Position(ticket=1, symbol="EURUSDc", side="BUY", volume=0.01, price_open=1.085, sl=1.083, tp=1.087)
     bad = rm.evaluate_levels_modify(pos, 1.09, 1.088, EUR, acct)
@@ -1008,7 +1022,7 @@ async def test_risk_rejects_sl_tp_below_stops_level():
     s.allow_live_trading = True
     s.allow_real_cent_trading = True
     rm = RiskManager(s)
-    acct = AccountState(currency="USC", trade_mode=TradeMode.REAL, balance=15000, equity=15000, margin_free=15000, is_cent=True)
+    acct = AccountState(currency="USC", trade_mode=TradeMode.REAL, balance=15000, equity=15000, margin_free=15000, is_cent=True, connected=True)
     btc = SymbolSpec(symbol="BTCUSDm", base_symbol="BTCUSD", digits=2, point=0.01, volume_min=0.01, volume_max=50, volume_step=0.01, trade_contract_size=1.0, stops_level=20000, spread_points=10, trade_tick_value=0.01, trade_tick_size=0.01)
     legacy_req = OrderRequest(symbol="BTCUSD", side=Side.BUY, volume=0.01, stop_loss_points=150, take_profit_points=300)
     dec = await rm.evaluate_order(legacy_req, btc, acct, [])
@@ -1019,7 +1033,7 @@ async def test_risk_rejects_sl_tp_below_stops_level():
     dec2 = await rm.evaluate_order(calibrated_req, btc, acct, [])
     assert not dec2.allowed and dec2.reasons[0] == "sl_too_close_stops_level"
     btc2 = SymbolSpec(symbol="BTCUSDm", base_symbol="BTCUSD", digits=2, point=0.01, volume_min=0.01, volume_max=50, volume_step=0.01, trade_contract_size=1.0, stops_level=10000, spread_points=10, trade_tick_value=0.01, trade_tick_size=0.01)
-    dec3 = await rm.evaluate_order(calibrated_req, btc2, acct, [])
+    dec3 = await rm.evaluate_order(calibrated_req, btc2, acct, [], margin_estimate=100.0)
     assert dec3.allowed
 
 
@@ -1199,6 +1213,10 @@ def test_manager_modify_kill_allows_tightening_blocks_loosening_and_removal():
     assert not loosened.allowed and "kill_switch_active" in loosened.reasons
     removed = rm.evaluate_levels_modify(pos, 0.0, 1.07837, EUR, current_price=1.07600)
     assert not removed.allowed and "kill_switch_active" in removed.reasons
+    tp_loosened = rm.evaluate_levels_modify(pos, None, 1.09837, EUR, current_price=1.07600)
+    assert not tp_loosened.allowed and "kill_switch_active" in tp_loosened.reasons
+    tp_tightened = rm.evaluate_levels_modify(pos, None, 1.07637, EUR, current_price=1.07600)
+    assert tp_tightened.allowed
 
 
 @pytest.mark.asyncio
@@ -1206,7 +1224,7 @@ async def test_manager_margin_free_zero_rejected():
     from src.core.models import AccountState, OrderRequest, Side, TradeMode
 
     rm = RiskManager(Settings(_env_file=None))
-    acct = AccountState(currency="USD", trade_mode=TradeMode.DEMO, balance=500, equity=500, margin_free=0.0, is_cent=False)
+    acct = AccountState(currency="USD", trade_mode=TradeMode.DEMO, balance=500, equity=500, margin_free=0.0, is_cent=False, connected=True)
     req = OrderRequest(symbol="EURUSD", side=Side.BUY, volume=0.01, stop_loss_points=150, take_profit_points=300, entry_price=1.085)
     dec = await rm.evaluate_order(req, EUR, acct, [], margin_estimate=100.0, spread_points=6, trades_today=0)
     assert not dec.allowed and "insufficient_margin" in dec.reasons
@@ -1217,7 +1235,7 @@ async def test_manager_spec_missing_rejected_without_crash():
     from src.core.models import AccountState, OrderRequest, Side, TradeMode
 
     rm = RiskManager(Settings(_env_file=None, allow_min_lot_override=True))
-    acct = AccountState(currency="USD", trade_mode=TradeMode.DEMO, balance=500, equity=500, margin_free=500, is_cent=False)
+    acct = AccountState(currency="USD", trade_mode=TradeMode.DEMO, balance=500, equity=500, margin_free=500, is_cent=False, connected=True)
     req = OrderRequest(symbol="EURUSD", side=Side.BUY, volume=0.01, stop_loss_points=150, take_profit_points=300, entry_price=1.085)
     dec = await rm.evaluate_order(req, None, acct, [], trades_today=0)
     assert not dec.allowed and dec.reasons == ["spec_missing"]
@@ -1232,7 +1250,7 @@ def test_manager_daily_rollover_resets_anchors():
     rm.day_start_equity = 1000.0
     rm.peak_equity = 1000.0
     rm._anchor_date = datetime.now(timezone.utc).date() - timedelta(days=1)
-    acct = AccountState(currency="USD", trade_mode=TradeMode.DEMO, balance=920, equity=920, margin_free=920, is_cent=False)
+    acct = AccountState(currency="USD", trade_mode=TradeMode.DEMO, balance=920, equity=920, margin_free=920, is_cent=False, connected=True)
     rolled = rm.update_day(acct)
     assert rolled is True
     assert rm.day_start_equity == 920 and rm.peak_equity == 920
@@ -1244,7 +1262,7 @@ async def test_manager_min_lot_override_respects_strategy_cap():
     from src.core.models import AccountState, OrderRequest, Side, TradeMode
 
     rm = RiskManager(Settings(_env_file=None, allow_min_lot_override=True, max_strategy_lots=0.001, risk_per_trade_pct=0.01))
-    acct = AccountState(currency="USD", trade_mode=TradeMode.DEMO, balance=500, equity=500, margin_free=500, is_cent=False)
+    acct = AccountState(currency="USD", trade_mode=TradeMode.DEMO, balance=500, equity=500, margin_free=500, is_cent=False, connected=True)
     req = OrderRequest(symbol="EURUSD", side=Side.BUY, volume=0.01, stop_loss_points=150, take_profit_points=300, entry_price=1.085)
     dec = await rm.evaluate_order(req, EUR, acct, [], trades_today=0)
     assert not dec.allowed
@@ -1257,13 +1275,13 @@ async def test_manager_external_trades_count_toward_real_cent_cap():
 
     s = Settings(_env_file=None, allow_live_trading=True, allow_real_cent_trading=True)
     rm = RiskManager(s)
-    acct = AccountState(currency="USC", trade_mode=TradeMode.REAL, balance=15000, equity=15000, margin_free=15000, is_cent=True)
+    acct = AccountState(currency="USC", trade_mode=TradeMode.REAL, balance=15000, equity=15000, margin_free=15000, is_cent=True, connected=True)
     req = OrderRequest(symbol="EURUSD", side=Side.BUY, volume=0.01, stop_loss_points=150, take_profit_points=300, entry_price=1.085)
     rm.sync_external_trades(3)
     dec = await rm.evaluate_order(req, EUR, acct, [], trades_today=0)
     assert not dec.allowed and dec.reasons == ["real_cent_max_trades"]
     rm.sync_external_trades(2)
-    dec2 = await rm.evaluate_order(req, EUR, acct, [], trades_today=0)
+    dec2 = await rm.evaluate_order(req, EUR, acct, [], margin_estimate=100.0, trades_today=0)
     assert dec2.allowed
 
 
@@ -1300,7 +1318,7 @@ def test_manager_rollover_resets_external_counter_and_epoch():
     rm = RiskManager(Settings(_env_file=None))
     rm.sync_external_trades(5)
     rm._anchor_date = datetime.now(timezone.utc).date() - timedelta(days=1)
-    acct = AccountState(currency="USD", trade_mode=TradeMode.DEMO, balance=500, equity=500, margin_free=500, is_cent=False)
+    acct = AccountState(currency="USD", trade_mode=TradeMode.DEMO, balance=500, equity=500, margin_free=500, is_cent=False, connected=True)
     rolled = rm.update_day(acct)
     assert rolled is True
     assert rm.external_trades_today == 0
@@ -1313,7 +1331,7 @@ async def test_manager_margin_usage_after_order_semantics():
     from src.core.models import AccountState, OrderRequest, Side, TradeMode
 
     rm = RiskManager(Settings(_env_file=None, max_margin_usage_pct=30.0))
-    acct = AccountState(currency="USD", trade_mode=TradeMode.DEMO, balance=500, equity=500, margin=100.0, margin_free=400.0, is_cent=False)
+    acct = AccountState(currency="USD", trade_mode=TradeMode.DEMO, balance=500, equity=500, margin=100.0, margin_free=400.0, is_cent=False, connected=True)
     req = OrderRequest(symbol="EURUSD", side=Side.BUY, volume=0.01, stop_loss_points=150, take_profit_points=300, entry_price=1.085)
     rejected = await rm.evaluate_order(req, EUR, acct, [], margin_estimate=60.0, spread_points=6, trades_today=0)
     assert not rejected.allowed
@@ -1344,11 +1362,11 @@ async def test_manager_btc_spread_gate_and_crypto_override():
     from src.core.models import AccountState, OrderRequest, Side, SymbolSpec, TradeMode
 
     btc = SymbolSpec(symbol="BTCUSDm", base_symbol="BTCUSD", digits=2, point=0.01, volume_min=0.01, volume_max=50, volume_step=0.01, trade_contract_size=1.0, stops_level=10000, spread_points=640, trade_tick_value=0.01, trade_tick_size=0.01)
-    acct = AccountState(currency="USD", trade_mode=TradeMode.DEMO, balance=500, equity=500, margin_free=500, is_cent=False)
+    acct = AccountState(currency="USD", trade_mode=TradeMode.DEMO, balance=500, equity=500, margin_free=500, is_cent=False, connected=True)
     req = OrderRequest(symbol="BTCUSD", side=Side.BUY, volume=0.01, stop_loss_points=15000, take_profit_points=30000, entry_price=67000.0)
     blocked = await RiskManager(Settings(_env_file=None)).evaluate_order(req, btc, acct, [], spread_points=640, trades_today=0)
     assert not blocked.allowed and any(r.startswith("max_spread") for r in blocked.reasons)
-    allowed = await RiskManager(Settings(_env_file=None, max_spread_points_crypto=1500)).evaluate_order(req, btc, acct, [], spread_points=640, trades_today=0)
+    allowed = await RiskManager(Settings(_env_file=None, max_spread_points_crypto=1500)).evaluate_order(req, btc, acct, [], margin_estimate=100.0, spread_points=640, trades_today=0)
     assert allowed.allowed
 
 
