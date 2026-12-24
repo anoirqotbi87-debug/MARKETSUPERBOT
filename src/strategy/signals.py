@@ -87,6 +87,7 @@ class StrategyEngine:
         reason = f"rsi={rsi_label} spread={spread_pts}pts mode={_engine_mode(self.s)}"
 
         side = None
+        proba = 0.5
         if rsi_valid:
             rsi_buy_max = _finite_float(getattr(self.s, "signal_rsi_buy_max", 60.0), 60.0)
             rsi_sell_min = _finite_float(getattr(self.s, "signal_rsi_sell_min", 40.0), 40.0)
@@ -138,7 +139,7 @@ class StrategyEngine:
             tp_points = None
             reason += f" conf_below_min {conf:.2f}<{min_conf:.2f}"
 
-        return Signal(symbol=symbol, side=side, confidence=conf, proba=0.5, reason=reason.strip(), entry_price=entry, spread_points=spread_pts, stop_loss_points=sl_points, take_profit_points=tp_points)
+        return Signal(symbol=symbol, side=side, confidence=conf, proba=proba, reason=reason.strip(), entry_price=entry, spread_points=spread_pts, stop_loss_points=sl_points, take_profit_points=tp_points)
 
     def _stops(self, symbol: str, side: Side, entry: float, atr_value, spec) -> tuple[float | None, float | None]:
         if spec is None or not spec.point or spec.point <= 0 or entry is None:

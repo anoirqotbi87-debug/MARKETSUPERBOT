@@ -1,6 +1,7 @@
-import logging
 import hashlib
 import hmac
+import logging
+import math
 import os
 import pickle
 from pathlib import Path
@@ -95,13 +96,22 @@ class MLModel:
         from src.data.features import FEATURES
         self.features = list(FEATURES)
 
-    def train_walk_forward(self, df: pd.DataFrame, path: str | None = None) -> dict:
+    def train_walk_forward(self, df: pd.DataFrame, path: str | None = None, cost: float | None = None) -> dict:
         from src.data.features import FEATURES, build_features
-        from src.ml.evaluation import evaluate_models, make_numpy
+        from src.ml.evaluation import evaluate_models, make_numpy, promotion_gate
         from src.ml.labels import TRIPLE_HORIZON, triple_barrier_labels
 
+        cost_explicit = cost is not None
+        if path and not cost_explicit:
+            raise ValueError("Explicit cost is required when saving a model")
+        try:
+            cost_value = 0.0 if cost is None else float(cost)
+        except (TypeError, ValueError) as exc:
+            raise ValueError("cost must be a finite non-negative number") from exc
+        if not math.isfinite(cost_value) or cost_value < 0:
+            raise ValueError("cost must be a finite non-negative number")
         f = build_features(df)
-        lab = triple_barrier_labels(f, horizon=TRIPLE_HORIZON)
+        lab = triple_barrier_labels(f, horizon=TRIPLE_HORIZON, cost=cost_value)
         X = f[FEATURES]
         y = lab["label"]
         mask = X.notna().all(axis=1) & y.notna()
@@ -127,10 +137,17 @@ class MLModel:
             "selective_net_expectancy_atr": pooled.get("selective_net_expectancy_atr", 0.0),
             "train_rows": int(len(ds["y"])),
             "test_rows": int(pooled.get("n", 0)),
+            "cost": cost_value,
+            "cost_explicit": cost_explicit,
             "protocol": "purged_expanding_walk_forward_triple_barrier",
+            "promoted": False,
         }
         self.trained = True
         if path:
+            if not promotion_gate(res["numpy_logistic"]):
+                self.trained = False
+                return self.metrics
+            self.metrics["promoted"] = True
             self.save(path)
         return self.metrics
 

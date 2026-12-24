@@ -7,10 +7,18 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import numpy as np
+
 from src.brokers.mt5_exness.bridge import ExnessMT5Bridge
 from src.core.config import get_settings
 from src.data.features import FEATURES, build_features
-from src.ml.evaluation import evaluate_models, make_lightgbm_calibrated, make_numpy
+from src.ml.costs import training_cost_components
+from src.ml.evaluation import (
+    evaluate_models,
+    make_lightgbm_calibrated,
+    make_numpy,
+    passes_promotion_gate,
+    promotion_gate,
+)
 from src.ml.labels import TRIPLE_ATR_MULT, TRIPLE_HORIZON, triple_barrier_labels
 from src.ml.model import MLModel
 
@@ -32,13 +40,25 @@ def _fmt(m: dict) -> str:
 async def train_model():
     s = get_settings()
     print(f"Settings: symbols={s.symbol_list}, timeframe={s.timeframe}, threshold={s.ml_threshold}")
+    cost_fields = ("ml_commission_bps", "ml_slippage_points", "ml_swap_per_lot")
+    missing_costs = [name for name in cost_fields if getattr(s, name, None) is None]
+    if missing_costs:
+        print(f"ABORT: explicit ML cost assumptions required: {', '.join(missing_costs)}")
+        return
+    cost_assumptions = {
+        "commission_bps_per_side": s.ml_commission_bps,
+        "slippage_points_per_fill": s.ml_slippage_points,
+        "swap_per_lot_for_holding_period": s.ml_swap_per_lot,
+        "financing_or_swap_included": bool(s.ml_swap_per_lot and s.ml_swap_per_lot > 0),
+        "cost_unit": "price_units_per_trade",
+    }
     artifact = Path(s.ml_model_path)
     backup = artifact.read_bytes() if artifact.exists() else None
     sha_before = _sha256(backup) if backup is not None else None
     print(f"Artifact before: {artifact} sha256={sha_before}")
 
     bridge = ExnessMT5Bridge(s, dry_run=False)
-    report = {"threshold": s.ml_threshold, "horizon": TRIPLE_HORIZON, "atr_mult": TRIPLE_ATR_MULT, "models": {}, "promoted": False}
+    report = {"threshold": s.ml_threshold, "horizon": TRIPLE_HORIZON, "atr_mult": TRIPLE_ATR_MULT, "cost_assumptions": cost_assumptions, "costs": {}, "models": {}, "promoted": False}
     try:
         await bridge.connect()
         acct = await bridge.account()
@@ -55,9 +75,23 @@ async def train_model():
                 resolved = await bridge.resolve_symbol(sym)
                 tick = await bridge.tick(sym)
                 df = await bridge.rates(sym, count=2000)
+                if tick is None or not getattr(tick, "point", None):
+                    print(f"Skipped {sym}: tick or point unavailable")
+                    continue
                 med_spread_pts = float(df["spread"].median()) if "spread" in df.columns else float(tick.spread_points)
-                cost = float(med_spread_pts * tick.point) if tick is not None and tick.point else 0.0
-                print(f"Resolved: {resolved} tick_spread_points={getattr(tick, 'spread_points', None)} median_hist_spread_points={med_spread_pts} cost_price={cost}")
+                reference_price = float(getattr(tick, "bid", None) or getattr(tick, "ask", None) or df["close"].iloc[-1])
+                components = training_cost_components(
+                    med_spread_pts,
+                    tick.point,
+                    slippage_points=s.ml_slippage_points,
+                    commission_bps=s.ml_commission_bps,
+                    reference_price=reference_price,
+                    spec=resolved,
+                    swap_per_lot=s.ml_swap_per_lot,
+                )
+                cost = float(components["total"])
+                report["costs"][sym] = {**components, "spread_points": med_spread_pts, "reference_price": reference_price}
+                print(f"Resolved: {resolved} tick_spread_points={getattr(tick, 'spread_points', None)} median_hist_spread_points={med_spread_pts} cost_price={cost} cost_components={components}")
                 print(f"Got {len(df)} bars")
                 if len(df) < 200:
                     print(f"Insufficient data for {sym}")
@@ -100,18 +134,15 @@ async def train_model():
         for name, res in results.items():
             print(f"POOLED {name}: {_fmt(res['pooled'])}")
             for sym, m in res["per_symbol"].items():
-                print(f"  {sym}: {_fmt(m)}")
+                print(f"  {sym}: {_fmt(m)} gate={'PASS' if passes_promotion_gate(m) else 'FAIL'}")
+                for fold in res.get("folds", {}).get(sym, []):
+                    print(f"    fold {fold['test_start']}..{fold['test_end']}: gate={'PASS' if passes_promotion_gate(fold) else 'FAIL'} {_fmt(fold)}")
         report["models"] = results
 
         candidates = []
         for name, res in results.items():
             m = res["pooled"]
-            ok = (
-                m.get("auc", 0.0) > 0.55
-                and m.get("selective_net_expectancy_atr", 0.0) > 0
-                and m.get("selective_coverage", 0.0) >= 0.01
-                and m.get("selective_n", 0) >= 30
-            )
+            ok = promotion_gate(res)
             print(f"GATE {name}: {'PASS' if ok else 'FAIL'} (auc={m.get('auc', 0.0):.4f} sel_net_exp_atr={m.get('selective_net_expectancy_atr', 0.0):.4f} sel_cov={m.get('selective_coverage', 0.0):.3f} sel_n={m.get('selective_n', 0)})")
             if ok:
                 candidates.append((name, m.get("auc", 0.0)))
@@ -137,6 +168,8 @@ async def train_model():
                 "train_rows": int(len(yall)),
                 "test_rows": int(pooled.get("n", 0)),
                 "backend": best_name,
+                "cost_assumptions": cost_assumptions,
+                "costs_by_symbol": report["costs"],
                 "protocol": "purged_expanding_walk_forward_triple_barrier",
             }
             model.trained = True
@@ -174,4 +207,5 @@ async def train_model():
     print("\nTraining complete!")
 
 
-asyncio.run(train_model())
+if __name__ == "__main__":
+    asyncio.run(train_model())
