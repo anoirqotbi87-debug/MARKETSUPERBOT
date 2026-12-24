@@ -5,7 +5,21 @@ priment ; sinon les points sont calibres pour la classe de l'actif via
 `Settings.points_for_symbol` (voir `src.core.asset_class`).
 """
 
+import math
+
 from src.core.asset_class import calibrated_points
+
+
+def _explicit_points(value, name):
+    if value is None:
+        return None
+    try:
+        points = float(value)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"{name} must be finite and non-negative") from exc
+    if not math.isfinite(points) or points < 0:
+        raise ValueError(f"{name} must be finite and non-negative")
+    return points
 
 
 def _defaults_for(symbol, settings=None) -> tuple[float, float]:
@@ -18,6 +32,8 @@ def _defaults_for(symbol, settings=None) -> tuple[float, float]:
 
 
 def resolve_sl_tp_points(symbol, sl_points=None, tp_points=None, profile=None, settings=None) -> tuple[float, float]:
+    sl_points = _explicit_points(sl_points, "sl_points")
+    tp_points = _explicit_points(tp_points, "tp_points")
     if (sl_points is None or sl_points <= 0) or (tp_points is None or tp_points <= 0):
         default_sl, default_tp = _defaults_for(symbol, settings)
         if sl_points is None or sl_points <= 0:

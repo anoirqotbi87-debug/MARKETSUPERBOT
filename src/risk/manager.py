@@ -117,7 +117,10 @@ class RiskManager:
                 return RiskDecision(allowed=False, reasons=["real_cent_max_trades"])
         if spec is None:
             return RiskDecision(allowed=False, reasons=["spec_missing"])
-        sl_pts, tp_pts = resolve_sl_tp_points(req.symbol, req.stop_loss_points, req.take_profit_points, getattr(self.s, "sl_tp_profile", None), settings=self.s)
+        try:
+            sl_pts, tp_pts = resolve_sl_tp_points(req.symbol, req.stop_loss_points, req.take_profit_points, getattr(self.s, "sl_tp_profile", None), settings=self.s)
+        except (TypeError, ValueError):
+            return RiskDecision(allowed=False, reasons=["invalid_sl_tp_points"])
         if spec is not None:
             sl_tp_errors = validate_sl_tp_points(sl_pts, tp_pts, spec)
             if sl_tp_errors:

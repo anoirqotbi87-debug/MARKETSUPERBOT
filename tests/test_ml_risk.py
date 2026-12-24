@@ -122,6 +122,19 @@ def test_train_walk_forward_passes_explicit_cost(monkeypatch):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("field", ["stop_loss_points", "take_profit_points"])
+@pytest.mark.parametrize("value", [-1.0, float("nan"), float("inf")])
+async def test_risk_rejects_invalid_explicit_sl_tp(field, value):
+    manager = RiskManager(Settings(_env_file=None))
+    req = replace(request(), **{field: value})
+
+    decision = await manager.evaluate_order(req, EUR, account(1000), [], margin_estimate=100)
+
+    assert not decision.allowed
+    assert "invalid_sl_tp_points" in decision.reasons
+
+
+@pytest.mark.asyncio
 async def test_min_lot_override_cannot_exceed_risk_budget():
     manager = RiskManager(Settings(_env_file=None, allow_min_lot_override=True, risk_per_trade_pct=1.0))
 
