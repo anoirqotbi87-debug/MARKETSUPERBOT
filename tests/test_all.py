@@ -504,6 +504,31 @@ async def test_mt5_missing_account_or_positions_never_sends_order():
         assert mt5.order_send_calls == 0
 
 
+def test_mt5_request_comment_stays_below_31_characters():
+    from types import SimpleNamespace
+
+    bridge, mt5 = _stub_mt5_bridge()
+
+    def order_check(request):
+        if len(request["comment"]) >= 31:
+            return SimpleNamespace(retcode=1, comment="Invalid comment")
+        return SimpleNamespace(retcode=0, comment="ok")
+
+    mt5.order_check = order_check
+    req = OrderRequest(
+        symbol="EURUSD",
+        side=Side.BUY,
+        volume=0.01,
+        stop_loss_points=150,
+        take_profit_points=300,
+        comment="X" * 40,
+    )
+
+    request, _, _ = bridge._build_request_sync(req, "EURUSDc")
+
+    assert request["comment"] == "X" * 30
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("retcode", "fill_volume", "expected_status", "expected_ok", "expected_fill", "needs_reconciliation"),
