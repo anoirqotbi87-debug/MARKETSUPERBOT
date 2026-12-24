@@ -1005,6 +1005,23 @@ def test_historical_replay_rejects_inconsistent_ohlc(tmp_path):
         load_replay_csv(market_csv)
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("option", ["slippage_points", "default_spread_points"])
+@pytest.mark.parametrize("value", [float("nan"), float("inf")])
+async def test_replay_rejects_non_finite_execution_options(tmp_path, option, value):
+    from src.brokers.replay import run_replay
+
+    market_csv = tmp_path / "market.csv"
+    market_csv.write_text(
+        "timestamp,symbol,mid\n"
+        "2026-01-01T00:00:00Z,EURUSD,1.085\n",
+        encoding="utf-8",
+    )
+
+    with pytest.raises(ValueError, match="Replay numeric options must be finite"):
+        await run_replay(market_csv, tmp_path / "trades.jsonl", **{option: value})
+
+
 def test_historical_replay_loads_timestamped_ticks_and_rejects_bad_signal_values(tmp_path):
     from src.brokers.replay import load_replay_csv
 
