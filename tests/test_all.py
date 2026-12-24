@@ -772,6 +772,66 @@ def test_paper_broker_loads_timestamped_csv(tmp_path):
 
 
 @pytest.mark.asyncio
+async def test_paper_broker_defaults_missing_spread_points(tmp_path):
+    from src.brokers.paper import ReproduciblePaperBroker
+
+    csv_path = tmp_path / "ticks.csv"
+    csv_path.write_text(
+        "timestamp,symbol,mid\n"
+        "2026-01-01T00:00:00Z,EURUSD,1.085\n"
+        "2026-01-01T00:05:00Z,EURUSD,1.086\n",
+        encoding="utf-8",
+    )
+    broker = ReproduciblePaperBroker(
+        ticks_csv_path=str(csv_path),
+        record_path=str(tmp_path / "paper.jsonl"),
+    )
+
+    tick = await broker.tick("EURUSD")
+    assert tick.spread_points == 15
+
+    rates = await broker.rates("EURUSD")
+    assert rates.iloc[0]["spread"] == 15
+
+    opened = await broker.open_position(OrderRequest(symbol="EURUSD", side=Side.BUY, volume=0.01))
+    assert opened.ok
+    closed = await broker.close_position(broker.positions_list[0])
+    assert closed.ok
+
+
+@pytest.mark.asyncio
+async def test_paper_broker_preserves_zero_spread_points(tmp_path):
+    from src.brokers.paper import ReproduciblePaperBroker
+
+    broker = ReproduciblePaperBroker(
+        ticks=[{"timestamp": 1767225600, "symbol": "EURUSD", "mid": 1.085, "spread_points": 0}],
+        record_path=str(tmp_path / "zero-spread.jsonl"),
+    )
+
+    tick = await broker.tick("EURUSD")
+
+    assert tick.spread_points == 0
+
+
+@pytest.mark.asyncio
+async def test_historical_replay_without_spread_column(tmp_path):
+    from src.brokers.replay import run_replay
+
+    market_csv = tmp_path / "market.csv"
+    market_csv.write_text(
+        "timestamp,symbol,mid,signal\n"
+        "2026-01-01T00:00:00Z,EURUSD,1.085,BUY\n"
+        "2026-01-01T00:05:00Z,EURUSD,1.086,\n",
+        encoding="utf-8",
+    )
+
+    report = await run_replay(market_csv, tmp_path / "trades.jsonl")
+
+    assert report["performance"]["opening_fills"] == 1
+    assert report["performance"]["closed_trades"] == 1
+
+
+@pytest.mark.asyncio
 async def test_historical_replay_multisymbol_reports_costs_drawdown_and_exposure(tmp_path):
     import csv
     import json
