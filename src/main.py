@@ -156,6 +156,8 @@ class BotOrchestrator:
     async def refresh_state(self):
         try:
             account = await self.broker.account()
+            if not account.connected:
+                raise RuntimeError("account data unavailable")
             d = account.to_dict()
             conv = CentConverter(account.currency, cent_mode=account.is_cent)
             d["dual"] = {k: conv.dual(getattr(account, k)) for k in ("balance", "equity", "margin_free", "profit")}
