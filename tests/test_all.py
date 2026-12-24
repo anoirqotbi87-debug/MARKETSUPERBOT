@@ -261,7 +261,11 @@ def _orchestrator_with_broker(broker):
 
     orchestrator = BotOrchestrator.__new__(BotOrchestrator)
     orchestrator.broker = broker
-    orchestrator.state = SimpleNamespace(snapshot=lambda: {"kill_switch": False, "trades_today": 0}, update=lambda **kw: None)
+    orchestrator.state = SimpleNamespace(
+        snapshot=lambda: {"kill_switch": False, "trades_today": 0},
+        update=lambda **kw: None,
+        incr_trades=lambda n=1: None,
+    )
     orchestrator.risk = RiskManager(Settings(_env_file=None))
 
     async def _publish(topic, payload):
@@ -346,6 +350,20 @@ async def test_orchestrator_rejects_when_final_margin_exceeds_decision():
     assert result.status == OrderStatus.FAILED
     assert result.message == "margin_exceeds_risk_decision"
     assert broker.sent is False and broker.open_volumes == []
+
+
+@pytest.mark.asyncio
+async def test_risk_scales_margin_estimate_to_sized_volume():
+    from src.core.models import AccountState, TradeMode
+
+    rm = RiskManager(Settings(_env_file=None, max_margin_usage_pct=30.0))
+    acct = AccountState(currency="USD", trade_mode=TradeMode.DEMO, balance=100000, equity=100000, margin_free=100000, connected=True)
+    req = OrderRequest(symbol="EURUSD", side=Side.BUY, volume=0.01, stop_loss_points=150, take_profit_points=300)
+    # 0.01 lot -> 4000 margin (4%), sized up to 0.10 lot -> 40000 margin (40% > 30%)
+    dec = await rm.evaluate_order(req, EUR, acct, [], margin_estimate=4000.0)
+    assert not dec.allowed
+    assert dec.estimated_margin == pytest.approx(40000.0)
+    assert any("margin_usage_after" in r for r in dec.reasons)
 
 
 @pytest.mark.asyncio

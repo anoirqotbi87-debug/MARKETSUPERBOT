@@ -166,16 +166,19 @@ class RiskManager:
         if total_lots + vol > self.s.max_total_lots + 1e-12:
             return RiskDecision(allowed=False, reasons=[f"max_total_lots {total_lots + vol:.2f} > {self.s.max_total_lots}"], volume=vol, risk_amount=risk_amount, loss_per_lot=lpl)
         if margin_estimate is not None and margin_estimate > 0:
+            scaled_margin = margin_estimate * (vol / req.volume) if req.volume and req.volume > 0 else margin_estimate
             if account.margin_free <= 0:
-                return RiskDecision(allowed=False, reasons=["insufficient_margin"], volume=vol, risk_amount=risk_amount, loss_per_lot=lpl, estimated_margin=margin_estimate)
+                return RiskDecision(allowed=False, reasons=["insufficient_margin"], volume=vol, risk_amount=risk_amount, loss_per_lot=lpl, estimated_margin=scaled_margin)
             used_margin = max(float(getattr(account, "margin", 0.0) or 0.0), 0.0)
             total_margin = used_margin + float(account.margin_free)
-            usage_after = (used_margin + margin_estimate) / total_margin * 100 if total_margin > 0 else 100.0
+            usage_after = (used_margin + scaled_margin) / total_margin * 100 if total_margin > 0 else 100.0
             if usage_after > self.s.max_margin_usage_pct:
-                return RiskDecision(allowed=False, reasons=[f"margin_usage_after {usage_after:.1f}% > {self.s.max_margin_usage_pct}% (used={used_margin:.2f} est={margin_estimate:.2f} free={account.margin_free:.2f})"], volume=vol, risk_amount=risk_amount, loss_per_lot=lpl, estimated_margin=margin_estimate)
+                return RiskDecision(allowed=False, reasons=[f"margin_usage_after {usage_after:.1f}% > {self.s.max_margin_usage_pct}% (used={used_margin:.2f} est={scaled_margin:.2f} free={account.margin_free:.2f})"], volume=vol, risk_amount=risk_amount, loss_per_lot=lpl, estimated_margin=scaled_margin)
+        else:
+            scaled_margin = margin_estimate
         dec.allowed = True
         dec.volume = vol
-        dec.estimated_margin = margin_estimate
+        dec.estimated_margin = scaled_margin
         if req.entry_price:
             from src.brokers.mt5_exness.normalize import sl_tp_prices
             _sl, tp_price = sl_tp_prices(req.side.value, req.entry_price, sl_pts, tp_pts, spec)
