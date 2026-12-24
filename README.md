@@ -29,6 +29,23 @@ python scripts/replay_paper.py --csv data\history.csv --trades-out runtime\repla
   --source-url "https://URL-publique-du-jeu-de-donnees"
 ```
 
+### Exemple synthétique prêt à exécuter
+
+`data/example-paper.csv` contient quatre ticks synthétiques EURUSD et un signal `BUY`. Ce fichier ne représente pas des données de marché et ne prouve aucune performance. La colonne `spread_points` est volontairement absente pour vérifier le spread par défaut.
+
+Depuis la racine du dépôt, sous Windows PowerShell :
+
+```powershell
+$env:DRY_RUN="true"
+$env:USE_FAKE_BROKER="false"
+$env:USE_PAPER_BROKER="true"
+$env:ALLOW_LIVE_TRADING="false"
+$env:ALLOW_REAL_CENT_TRADING="false"
+python scripts/replay_paper.py --csv data\example-paper.csv --trades-out runtime\example-paper-trades.jsonl --report-out runtime\example-paper-report.json --source-name "Exemple synthetique local — aucune donnee de marche"
+```
+
+Le replay n'ouvre aucune connexion MT5 et n'envoie aucun ordre réel. Les fichiers `runtime\example-paper-trades.jsonl` et `runtime\example-paper-report.json` ne doivent pas déjà exister, car le script refuse de les écraser.
+
 Le rapport enregistre symboles/periode, fills/rejets, P&L net, commissions, courbe d'equite, drawdown maximal, exposition brute maximale et ratio entre perte realisee et stop prevu. Spread/slippage/commission sont explicites; swaps/financement ne sont pas inclus. Les fichiers de sortie existants ne sont jamais ecrases. Pour les barres OHLC, le moteur applique un ordre intrabar fixe open-low-high-close; ce n'est pas un chemin de ticks observe et ne prouve pas une performance. Indiquer provenance/licence du jeu dans `--source-name`/`--source-url`; repeter `--source-url` pour plusieurs sources. Les fixtures du depot sont des donnees de test synthétiques, pas des donnees de marche.
 
 Pour le reel : terminal MT5 ouvert et connecte a un compte Demo d'abord — voir `docs/EXNESS_MT5_SETUP.md` et `docs/RUNBOOK_PROD.md`. Etat et architecture : `docs/AGENT_STATE.md`, `docs/ARCHITECTURE.md`.
