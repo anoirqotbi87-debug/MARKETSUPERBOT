@@ -43,8 +43,6 @@ class CalibratedLightGBM:
         z = np.log(p_cal / (1 - p_cal)).reshape(-1, 1)
         self.calibrator_ = LogisticRegression(C=1.0, solver="lbfgs")
         self.calibrator_.fit(z, yv[calib_start:])
-        self.base_ = self._make_base()
-        self.base_.fit(Xv, yv)
         return self
 
     def predict_proba(self, X):

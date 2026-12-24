@@ -1394,6 +1394,49 @@ def test_calibrated_lightgbm_rejects_insufficient_embargo(monkeypatch):
         model.fit(np.zeros((20, 2)), np.arange(20) % 2)
 
 
+def test_calibrated_lightgbm_keeps_calibration_out_of_base_fit(monkeypatch):
+    import numpy as np
+
+    from src.ml.evaluation import CalibratedLightGBM
+
+    bases = []
+
+    class FakeBase:
+        classes_ = np.array([0, 1])
+
+        def fit(self, X, y):
+            self.fit_rows = X[:, 0].astype(int).tolist()
+            return self
+
+        def predict_proba(self, X):
+            p = np.full(len(X), 0.5)
+            return np.column_stack([1.0 - p, p])
+
+    class FakeCalibrator:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def fit(self, z, y):
+            self.y = y
+            return self
+
+    def make_base():
+        base = FakeBase()
+        bases.append(base)
+        return base
+
+    model = CalibratedLightGBM(horizon=2)
+    monkeypatch.setattr(model, "_make_base", make_base)
+    monkeypatch.setattr("src.ml.evaluation.LogisticRegression", FakeCalibrator)
+    X = np.column_stack([np.arange(40), np.arange(40)])
+    y = np.arange(40) % 2
+
+    model.fit(X, y)
+
+    assert all(row < 30 for base in bases for row in base.fit_rows)
+    assert model.calibrator_.y.tolist() == y[30:].tolist()
+
+
 def test_compute_metrics_selective_net_expectancy():
     import numpy as np
 
