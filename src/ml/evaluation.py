@@ -33,7 +33,9 @@ class CalibratedLightGBM:
         yv = np.asarray(y, dtype=int)
         n = len(Xv)
         calib_start = int(n * 0.75)
-        fit_end = max(calib_start - self.horizon, 10)
+        fit_end = calib_start - self.horizon
+        if fit_end < 10:
+            raise ValueError("not enough rows for calibration embargo")
         self.base_ = self._make_base()
         self.base_.fit(Xv[:fit_end], yv[:fit_end])
         p_cal = self.base_.predict_proba(Xv[calib_start:])[:, 1]
