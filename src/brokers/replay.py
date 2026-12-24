@@ -142,6 +142,8 @@ async def run_replay(
         "default_volume": default_volume,
         "default_stop_loss_points": default_stop_loss_points,
         "default_take_profit_points": default_take_profit_points,
+        "slippage_points": slippage_points,
+        "default_spread_points": default_spread_points,
     }
     if any(not math.isfinite(value) for value in numeric_options.values()):
         raise ValueError("Replay numeric options must be finite")
