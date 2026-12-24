@@ -268,6 +268,31 @@ async def test_orchestrator_rejects_disconnected_account_before_order_checks():
     assert broker.called_after_account is False
 
 
+@pytest.mark.asyncio
+async def test_orchestrator_refresh_state_keeps_disconnected_account_offline():
+    from src.core.models import AccountState, TradeMode
+    from src.core.state import AppState
+    from src.main import BotOrchestrator
+
+    class DisconnectedBroker:
+        async def account(self):
+            return AccountState(currency="USD", trade_mode=TradeMode.DEMO, connected=False)
+
+        async def positions(self):
+            return []
+
+    orchestrator = BotOrchestrator.__new__(BotOrchestrator)
+    orchestrator.broker = DisconnectedBroker()
+    orchestrator.state = AppState(connected=True)
+    orchestrator.risk = RiskManager(Settings(_env_file=None))
+
+    await orchestrator.refresh_state()
+
+    snapshot = orchestrator.state.snapshot()
+    assert snapshot["connected"] is False
+    assert "account data unavailable" in snapshot["last_error"]
+
+
 def _orchestrator_with_broker(broker):
     from types import SimpleNamespace
 
