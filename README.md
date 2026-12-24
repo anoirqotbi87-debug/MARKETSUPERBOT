@@ -15,6 +15,8 @@ Dashboard : http://127.0.0.1:8000/ — Securite par defaut : `DRY_RUN=true`, liv
 `USE_FAKE_BROKER=true` est reserve aux tests fonctionnels de flux. Pour un replay paper reproductible sur donnees, configurer `PAPER_TICKS_CSV` avec un CSV horodate (`timestamp,symbol,mid[,spread_points]`) puis `USE_PAPER_BROKER=true` et `DRY_RUN=true`; trades et snapshots d'equite sont journalises dans `runtime/paper-trades.jsonl`. Sans fichier de ticks, la courbe fournie est synthetique et ne prouve aucune performance.
 L'API demande un `API_ACCESS_TOKEN` aleatoire d'au moins 32 caracteres pour les donnees de compte et les commandes; le dashboard le demande a l'ouverture et le garde uniquement dans `sessionStorage` jusqu'a la fermeture de l'onglet. `/health` reste public. Ne pas exposer l'API sur un reseau sans TLS.
 
+Les lanceurs Windows `start_demo.bat` et `START_SUPERBOT.bat` utilisent automatiquement `.venv\Scripts\python.exe` s'il existe, verifient FastAPI et Uvicorn, et conservent la console ouverte en cas d'erreur. `start_demo.bat` force la simulation et desactive le trading reel et Real Cent.
+
 ## Replay historique local (sans broker)
 
 Le replay prend un CSV chronologique multi-symbole avec `timestamp,symbol,mid` (ticks) ou `timestamp,symbol,open,high,low,close` (barres), et `spread_points` optionnel. Une colonne `signal` optionnelle (`BUY`/`SELL`) ouvre une position au premier prix du tick/barre; les champs `volume`, `stop_loss_points` et `take_profit_points` peuvent remplacer les valeurs par defaut. Aucun signal ni strategie n'est invente automatiquement.
