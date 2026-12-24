@@ -133,6 +133,11 @@ class ReproduciblePaperBroker:
     async def spec(self, base: str) -> SymbolSpec:
         return self.specs[await self.resolve_symbol(base)]
 
+    @staticmethod
+    def _spread_points(row: dict, default: int) -> int:
+        value = row.get("spread_points")
+        return int(default if value is None else value)
+
     async def advance(self, symbol: str | None = None) -> Tick:
         if not self._ticks:
             raise RuntimeError("No historical ticks configured")
@@ -154,7 +159,7 @@ class ReproduciblePaperBroker:
         if spec is None:
             raise ValueError(f"Paper broker has no instrument specification for {resolved}")
         mid = float(row["mid"])
-        spread_points = int(row.get("spread_points", spec.spread_points or self.default_spread_points))
+        spread_points = self._spread_points(row, spec.spread_points or self.default_spread_points)
         spread = spread_points * spec.point
         tick = Tick(
             symbol=resolved,
@@ -213,7 +218,7 @@ class ReproduciblePaperBroker:
         records = []
         for row in rows:
             mid = float(row["mid"])
-            spread = int(row.get("spread_points", spec.spread_points)) * spec.point
+            spread = self._spread_points(row, spec.spread_points) * spec.point
             records.append({
                 "time": pd.Timestamp(datetime.fromtimestamp(int(row["timestamp"]), tz=timezone.utc)),
                 "open": mid,
@@ -271,7 +276,7 @@ class ReproduciblePaperBroker:
         if row is None:
             return OrderResult(ok=False, retcode=1, message=f"No paper ticks are configured for {symbol}")
         mid = float(row["mid"])
-        spread = int(row.get("spread_points", spec.spread_points)) * spec.point
+        spread = self._spread_points(row, spec.spread_points) * spec.point
         slippage = self.slippage_points * spec.point
         fill = mid + spread / 2 + slippage if req.side == Side.BUY else mid - spread / 2 - slippage
         commission = abs(req.volume) * spec.trade_contract_size * mid * self.commission_bps / 10000.0
@@ -324,7 +329,7 @@ class ReproduciblePaperBroker:
                 return OrderResult(ok=False, retcode=1, ticket=pos.ticket, message=f"No paper ticks are configured for {existing.symbol}")
             mid = float(row["mid"])
             spec = self.specs.get(existing.symbol, self.specs["EURUSD"])
-            spread = int(row.get("spread_points", spec.spread_points)) * spec.point
+            spread = self._spread_points(row, spec.spread_points) * spec.point
             slippage = self.slippage_points * spec.point
             fill = mid - spread / 2 - slippage if existing.side.upper() == "BUY" else mid + spread / 2 + slippage
             pnl = self._unrealized_pnl(existing, fill)
