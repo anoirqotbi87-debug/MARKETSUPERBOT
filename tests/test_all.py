@@ -1062,6 +1062,33 @@ async def test_paper_broker_replays_symbols_independently(tmp_path):
         await broker.tick("BTCUSD")
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("symbol", "start", "end", "expected_pnl"),
+    [("BTCUSD", 100.0, 101.0, 0.01), ("XAUUSD", 2000.0, 2001.0, 1.0)],
+)
+async def test_paper_broker_pnl_matches_contract_size(tmp_path, symbol, start, end, expected_pnl):
+    from src.brokers.paper import ReproduciblePaperBroker
+
+    broker = ReproduciblePaperBroker(
+        ticks=[
+            {"timestamp": 1767225600, "symbol": symbol, "mid": start, "spread_points": 0},
+            {"timestamp": 1767225900, "symbol": symbol, "mid": end, "spread_points": 0},
+        ],
+        commission_bps=0,
+        slippage_points=0,
+        record_path=str(tmp_path / f"{symbol}.jsonl"),
+    )
+    await broker.tick(symbol)
+    opened = await broker.open_position(OrderRequest(symbol=symbol, side=Side.BUY, volume=0.01))
+    assert opened.ok
+    await broker.tick(symbol)
+    position = broker.positions_list[0]
+    assert position.profit == pytest.approx(expected_pnl)
+    await broker.close_position(position)
+    assert broker.deals[-1]["gross_pnl"] == pytest.approx(expected_pnl)
+
+
 def test_paper_health_does_not_claim_mt5_connection(tmp_path):
     from types import SimpleNamespace
 

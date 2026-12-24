@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Iterable
 
 from src.core.models import AccountState, OrderRequest, OrderResult, OrderStatus, Position, Side, SymbolSpec, Tick, TradeMode
-from src.brokers.mt5_exness.normalize import sl_tp_prices
+from src.brokers.mt5_exness.normalize import estimate_pnl_at_price, sl_tp_prices
 
 
 class ReproduciblePaperBroker:
@@ -55,8 +55,8 @@ class ReproduciblePaperBroker:
         self.specs = {
             "EURUSD": SymbolSpec(symbol="EURUSD", base_symbol="EURUSD", digits=5, point=0.00001, volume_min=0.01, volume_max=50, volume_step=0.01, trade_contract_size=100000, stops_level=20, spread_points=15),
             "GBPUSD": SymbolSpec(symbol="GBPUSD", base_symbol="GBPUSD", digits=5, point=0.00001, volume_min=0.01, volume_max=50, volume_step=0.01, trade_contract_size=100000, stops_level=20, spread_points=15),
-            "XAUUSD": SymbolSpec(symbol="XAUUSD", base_symbol="XAUUSD", digits=2, point=0.01, volume_min=0.01, volume_max=50, volume_step=0.01, trade_contract_size=100, stops_level=30, spread_points=25),
-            "BTCUSD": SymbolSpec(symbol="BTCUSD", base_symbol="BTCUSD", digits=2, point=0.01, volume_min=0.01, volume_max=50, volume_step=0.01, trade_contract_size=1, stops_level=100, spread_points=120),
+            "XAUUSD": SymbolSpec(symbol="XAUUSD", base_symbol="XAUUSD", digits=2, point=0.01, volume_min=0.01, volume_max=50, volume_step=0.01, trade_contract_size=100, stops_level=30, spread_points=25, trade_tick_value=1.0, trade_tick_size=0.01),
+            "BTCUSD": SymbolSpec(symbol="BTCUSD", base_symbol="BTCUSD", digits=2, point=0.01, volume_min=0.01, volume_max=50, volume_step=0.01, trade_contract_size=1, stops_level=100, spread_points=120, trade_tick_value=0.01, trade_tick_size=0.01),
         }
         if not self._ticks:
             self._ticks = self._deterministic_ticks("EURUSD", 1.0850)
@@ -270,8 +270,7 @@ class ReproduciblePaperBroker:
 
     def _unrealized_pnl(self, pos: Position, mid: float) -> float:
         spec = self.specs.get(pos.symbol, self.specs["EURUSD"])
-        direction = 1.0 if pos.side.upper() == "BUY" else -1.0
-        return direction * (mid - pos.price_open) / spec.point * spec.trade_tick_value * pos.volume
+        return estimate_pnl_at_price(pos.side, pos.price_open, mid, pos.volume, spec)
 
     async def open_position(self, req: OrderRequest) -> OrderResult:
         symbol = await self.resolve_symbol(req.symbol)
