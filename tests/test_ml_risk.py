@@ -247,6 +247,55 @@ async def test_zero_loss_per_lot_is_rejected_even_with_min_lot_override():
     assert decision.reasons == ["loss_per_lot_zero"]
 
 
+def test_risk_state_restores_daily_anchors(tmp_path):
+    import json
+
+    path = tmp_path / "risk.json"
+    settings = Settings(_env_file=None)
+    first = RiskManager(settings, state_path=str(path))
+    acct = replace(account(1000), login=123, server="test-server")
+    first.update_day(acct)
+    acct = replace(acct, balance=950, equity=950, margin_free=950)
+    first.update_day(acct)
+
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    assert payload["version"] == 1
+    assert len(payload["account"]) == 64
+
+    second = RiskManager(settings, state_path=str(path))
+    rolled = second.update_day(acct)
+
+    assert rolled is False
+    assert second.day_start_equity == 1000
+    assert second.daily_loss_pct(acct) == pytest.approx(5.0)
+
+
+def test_risk_state_does_not_restore_for_another_account(tmp_path):
+    path = tmp_path / "risk.json"
+    settings = Settings(_env_file=None)
+    first = RiskManager(settings, state_path=str(path))
+    first.update_day(replace(account(1000), login=123, server="test-server"))
+
+    second = RiskManager(settings, state_path=str(path))
+    other = replace(account(500), login=456, server="test-server")
+    rolled = second.update_day(other)
+
+    assert rolled is False
+    assert second.day_start_equity == 500
+
+
+@pytest.mark.asyncio
+async def test_risk_state_invalid_file_blocks_orders(tmp_path):
+    path = tmp_path / "risk.json"
+    path.write_text("{invalid", encoding="utf-8")
+    manager = RiskManager(Settings(_env_file=None), state_path=str(path))
+
+    decision = await manager.evaluate_order(request(), EUR, account(1000), [], margin_estimate=100)
+
+    assert not decision.allowed
+    assert "risk_state_invalid" in decision.reasons
+
+
 def test_training_cost_components_include_commission_slippage_and_swap():
     from src.ml.costs import training_cost_components
 
