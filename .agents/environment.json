@@ -1,0 +1,3 @@
+{
+  "install": "python3 -m pip install --no-input -e \".[dev,ml]\" && npm --prefix frontend ci --no-audit --no-fund && npm --prefix frontend run build"
+}
