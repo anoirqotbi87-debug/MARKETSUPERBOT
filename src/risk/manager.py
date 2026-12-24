@@ -1,6 +1,9 @@
+import hashlib
+import json
 import logging
 import math
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
+from pathlib import Path
 
 from src.brokers.mt5_exness.normalize import estimate_pnl_at_price, normalize_volume, validate_levels
 from src.core.asset_class import classify_symbol
@@ -12,13 +15,81 @@ log = logging.getLogger(__name__)
 
 
 class RiskManager:
-    def __init__(self, settings):
+    def __init__(self, settings, state_path: str | None = None):
         self.s = settings
         self.kill_switch = False
         self.day_start_equity: float | None = None
         self.peak_equity: float | None = None
         self._anchor_date = None
         self.external_trades_today = 0
+        self._state_path = Path(state_path) if state_path else None
+        self._state_error = False
+        self._restore_attempted = False
+        self._saved_state = self._load_state() if self._state_path else None
+
+    @staticmethod
+    def _account_key(account: AccountState) -> str:
+        mode = getattr(account.trade_mode, "value", account.trade_mode)
+        if account.login is not None:
+            identity = f"login:{account.login}|currency:{account.currency}|mode:{mode}|cent:{account.is_cent}"
+        else:
+            identity = f"server:{account.server}|currency:{account.currency}|mode:{mode}|cent:{account.is_cent}"
+        return hashlib.sha256(identity.encode("utf-8")).hexdigest()
+
+    def _load_state(self):
+        try:
+            if not self._state_path.exists():
+                return None
+            data = json.loads(self._state_path.read_text(encoding="utf-8"))
+            if not isinstance(data, dict) or data.get("version") != 1:
+                raise ValueError("invalid risk state envelope")
+            anchor_date = date.fromisoformat(data["date"])
+            day_start = float(data["day_start_equity"])
+            peak = float(data["peak_equity"])
+            account_key = data["account"]
+            if not isinstance(account_key, str) or len(account_key) != 64 or any(c not in "0123456789abcdef" for c in account_key):
+                raise ValueError("invalid risk state account")
+            if not all(math.isfinite(value) and value > 0 for value in (day_start, peak)) or peak < day_start:
+                raise ValueError("invalid risk state equity")
+            return {"account": account_key, "date": anchor_date, "day_start_equity": day_start, "peak_equity": peak}
+        except (OSError, KeyError, TypeError, ValueError) as exc:
+            self._state_error = True
+            log.warning("Risk state invalid: %s", exc)
+            return None
+
+    def _restore_state(self, account: AccountState) -> None:
+        if not self._saved_state or self._saved_state["account"] != self._account_key(account):
+            return
+        if self._saved_state["date"] > datetime.now(timezone.utc).date():
+            self._state_error = True
+            log.warning("Risk state date is in the future")
+            return
+        self._anchor_date = self._saved_state["date"]
+        self.day_start_equity = self._saved_state["day_start_equity"]
+        self.peak_equity = self._saved_state["peak_equity"]
+
+    def _save_state(self, account: AccountState) -> None:
+        if self._state_path is None or self._state_error or self._anchor_date is None:
+            return
+        if self.day_start_equity is None or self.peak_equity is None:
+            return
+        if not all(math.isfinite(value) and value > 0 for value in (self.day_start_equity, self.peak_equity)):
+            return
+        payload = {
+            "version": 1,
+            "account": self._account_key(account),
+            "date": self._anchor_date.isoformat(),
+            "day_start_equity": self.day_start_equity,
+            "peak_equity": self.peak_equity,
+        }
+        temporary = self._state_path.with_name(self._state_path.name + ".tmp")
+        try:
+            self._state_path.parent.mkdir(parents=True, exist_ok=True)
+            temporary.write_text(json.dumps(payload, sort_keys=True), encoding="utf-8")
+            temporary.replace(self._state_path)
+        except (OSError, TypeError, ValueError) as exc:
+            self._state_error = True
+            log.warning("Risk state save failed: %s", exc)
 
     def activate_kill(self) -> None:
         self.kill_switch = True
@@ -28,7 +99,15 @@ class RiskManager:
         self.kill_switch = False
 
     def update_day(self, account: AccountState) -> bool:
+        if self._state_error:
+            return False
+        if not self._restore_attempted:
+            self._restore_attempted = True
+            self._restore_state(account)
+            if self._state_error:
+                return False
         today = datetime.now(timezone.utc).date()
+        before = (self._anchor_date, self.day_start_equity, self.peak_equity)
         rolled = self._anchor_date is not None and today != self._anchor_date
         if rolled or self.day_start_equity is None:
             self.day_start_equity = account.equity
@@ -38,6 +117,8 @@ class RiskManager:
         if self.peak_equity is None or account.equity > self.peak_equity:
             self.peak_equity = account.equity
         self._anchor_date = today
+        if self._state_path and before != (self._anchor_date, self.day_start_equity, self.peak_equity):
+            self._save_state(account)
         return rolled
 
     def day_epoch_start(self) -> float:
@@ -115,6 +196,8 @@ class RiskManager:
             effective_trades_today = max(int(trades_today or 0), int(self.external_trades_today or 0))
             if account.is_cent and effective_trades_today >= self.s.real_cent_max_trades:
                 return RiskDecision(allowed=False, reasons=["real_cent_max_trades"])
+        if self._state_error:
+            return RiskDecision(allowed=False, reasons=["risk_state_invalid"])
         if spec is None:
             return RiskDecision(allowed=False, reasons=["spec_missing"])
         try:

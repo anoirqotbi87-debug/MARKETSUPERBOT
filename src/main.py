@@ -38,7 +38,10 @@ class BotOrchestrator:
         self.s = settings
         self.state = state
         self.bus = bus
-        self.risk = RiskManager(settings)
+        risk_state_path = None
+        if not getattr(settings, "use_paper_broker", False) and not _use_fake(settings):
+            risk_state_path = getattr(settings, "risk_state_path", None)
+        self.risk = RiskManager(settings, state_path=risk_state_path)
         if getattr(settings, "use_paper_broker", False):
             if not settings.dry_run:
                 raise RuntimeError("Paper broker requires DRY_RUN=true")
