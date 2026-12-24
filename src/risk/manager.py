@@ -102,6 +102,8 @@ class RiskManager:
         dec = RiskDecision(allowed=False)
         if self.kill_switch:
             return RiskDecision(allowed=False, reasons=["kill_switch_active"])
+        if not getattr(account, "connected", False):
+            return RiskDecision(allowed=False, reasons=["account_disconnected"])
         if account.trade_mode not in (TradeMode.DEMO, TradeMode.REAL):
             return RiskDecision(allowed=False, reasons=["account_trade_mode_unknown"])
         if account.trade_mode == TradeMode.REAL:
@@ -165,17 +167,20 @@ class RiskManager:
                     return RiskDecision(allowed=False, reasons=["real_cent_max_lot_below_min"], risk_amount=risk_amount, loss_per_lot=lpl)
         if total_lots + vol > self.s.max_total_lots + 1e-12:
             return RiskDecision(allowed=False, reasons=[f"max_total_lots {total_lots + vol:.2f} > {self.s.max_total_lots}"], volume=vol, risk_amount=risk_amount, loss_per_lot=lpl)
-        if margin_estimate is not None and margin_estimate > 0:
-            scaled_margin = margin_estimate * (vol / req.volume) if req.volume and req.volume > 0 else margin_estimate
-            if account.margin_free <= 0:
-                return RiskDecision(allowed=False, reasons=["insufficient_margin"], volume=vol, risk_amount=risk_amount, loss_per_lot=lpl, estimated_margin=scaled_margin)
-            used_margin = max(float(getattr(account, "margin", 0.0) or 0.0), 0.0)
-            total_margin = used_margin + float(account.margin_free)
-            usage_after = (used_margin + scaled_margin) / total_margin * 100 if total_margin > 0 else 100.0
-            if usage_after > self.s.max_margin_usage_pct:
-                return RiskDecision(allowed=False, reasons=[f"margin_usage_after {usage_after:.1f}% > {self.s.max_margin_usage_pct}% (used={used_margin:.2f} est={scaled_margin:.2f} free={account.margin_free:.2f})"], volume=vol, risk_amount=risk_amount, loss_per_lot=lpl, estimated_margin=scaled_margin)
-        else:
-            scaled_margin = margin_estimate
+        try:
+            margin_value = float(margin_estimate)
+        except (TypeError, ValueError):
+            return RiskDecision(allowed=False, reasons=["margin_unavailable"], volume=vol, risk_amount=risk_amount, loss_per_lot=lpl)
+        if not math.isfinite(margin_value) or margin_value <= 0:
+            return RiskDecision(allowed=False, reasons=["margin_unavailable"], volume=vol, risk_amount=risk_amount, loss_per_lot=lpl)
+        scaled_margin = margin_value * (vol / req.volume) if req.volume and req.volume > 0 else margin_value
+        if account.margin_free <= 0:
+            return RiskDecision(allowed=False, reasons=["insufficient_margin"], volume=vol, risk_amount=risk_amount, loss_per_lot=lpl, estimated_margin=scaled_margin)
+        used_margin = max(float(getattr(account, "margin", 0.0) or 0.0), 0.0)
+        total_margin = used_margin + float(account.margin_free)
+        usage_after = (used_margin + scaled_margin) / total_margin * 100 if total_margin > 0 else 100.0
+        if usage_after > self.s.max_margin_usage_pct:
+            return RiskDecision(allowed=False, reasons=[f"margin_usage_after {usage_after:.1f}% > {self.s.max_margin_usage_pct}% (used={used_margin:.2f} est={scaled_margin:.2f} free={account.margin_free:.2f})"], volume=vol, risk_amount=risk_amount, loss_per_lot=lpl, estimated_margin=scaled_margin)
         dec.allowed = True
         dec.volume = vol
         dec.estimated_margin = scaled_margin
@@ -190,12 +195,16 @@ class RiskManager:
         if position is None:
             return RiskDecision(allowed=False, reasons=["position_not_found"])
         old_sl = float(position.sl or 0.0)
+        old_tp = float(position.tp or 0.0)
         sl = float(new_sl) if new_sl is not None else old_sl
-        tp = float(new_tp) if new_tp is not None else float(position.tp or 0.0)
+        tp = float(new_tp) if new_tp is not None else old_tp
         if self.kill_switch:
             is_buy = str(position.side).upper() == "BUY"
-            tightened = sl > 0 and (old_sl <= 0 or (is_buy and sl >= old_sl) or (not is_buy and sl <= old_sl))
-            if not tightened:
+            sl_tightened = sl > 0 and (old_sl <= 0 or (is_buy and sl > old_sl) or (not is_buy and sl < old_sl))
+            tp_tightened = tp > 0 and (old_tp <= 0 or (is_buy and tp < old_tp) or (not is_buy and tp > old_tp))
+            sl_loosened = old_sl > 0 and (sl <= 0 or (is_buy and sl < old_sl) or (not is_buy and sl > old_sl))
+            tp_loosened = old_tp > 0 and (tp <= 0 or (is_buy and tp > old_tp) or (not is_buy and tp < old_tp))
+            if sl_loosened or tp_loosened or not (sl_tightened or tp_tightened):
                 return RiskDecision(allowed=False, reasons=["kill_switch_active"])
         if sl <= 0 and tp <= 0:
             return RiskDecision(allowed=False, reasons=["levels_empty"])

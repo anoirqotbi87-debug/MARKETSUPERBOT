@@ -137,6 +137,20 @@ class ExnessMT5Bridge:
     async def account(self) -> AccountState:
         return await asyncio.to_thread(self._account_sync)
 
+    async def _enforce_real_trading_lock(self) -> None:
+        if self.dry_run:
+            return
+        account = await self.account()
+        if not account.connected:
+            raise BrokerDataUnavailableError("account unavailable before order")
+        if account.trade_mode not in (TradeMode.DEMO, TradeMode.REAL):
+            raise PermissionError("account trade mode unknown")
+        if account.trade_mode == TradeMode.REAL:
+            if not self.s.allow_live_trading:
+                raise PermissionError("live trading is disabled")
+            if account.is_cent and not self.s.allow_real_cent_trading:
+                raise PermissionError("real cent trading is disabled")
+
     def _spec_sync(self, symbol: str) -> SymbolSpec:
         mt5 = self.mt5 or self._load_sync()
         info = mt5.symbol_info(symbol)
@@ -274,6 +288,7 @@ class ExnessMT5Bridge:
             tick = await self.tick(req.symbol)
             price = tick.ask if req.side == Side.BUY else tick.bid
             return OrderResult(ok=True, retcode=10009, ticket=999001, volume=req.volume, price=price, message="DRY_RUN simulated fill", dry_run=True, status=OrderStatus.FILLED, requested_volume=req.volume, filled_volume=req.volume)
+        await self._enforce_real_trading_lock()
         def _send():
             mt5 = self.mt5 or self._load_sync()
             request, margin, spec = self._build_request_sync(req, resolved)
@@ -288,6 +303,7 @@ class ExnessMT5Bridge:
         spec = await self.spec(symbol)
         if self.dry_run:
             return OrderResult(ok=True, retcode=10009, ticket=ticket, message="DRY_RUN modify", dry_run=True)
+        await self._enforce_real_trading_lock()
         def _mod():
             mt5 = self.mt5 or self._load_sync()
             found = mt5.positions_get(ticket=int(ticket))

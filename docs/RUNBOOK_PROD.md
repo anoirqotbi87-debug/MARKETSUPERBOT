@@ -4,8 +4,8 @@
 - Aucun secret dans Git : `.env` local uniquement, `.env.example` a valeurs vides. Mot de passe en `SecretStr`, jamais logge.
 - Les artefacts ML pickle ne sont charges que si `ML_MODEL_SHA256` (digest de confiance configure hors du stockage modifiable du modele) correspond au fichier; un sidecar `*.sha256` peut servir de reference de saisie mais n'est jamais une racine de confiance. Sans digest configure, le modele reste decharge; ne jamais placer un modele non verifie ou modifiable dans `runtime/`.
 - Defauts surs : `DRY_RUN=true`, `ALLOW_LIVE_TRADING=false`, `ALLOW_REAL_CENT_TRADING=false`.
-- Aucun ordre reel sans `RiskManager.evaluate_order` + `order_check` MT5. Aucun retry aveugle apres `order_send`.
-- Kill-Switch prioritaire : bloque toute nouvelle ouverture et toute modification SL/TP (provider reel synchronise `RiskManager` et `AppState`).
+- Ouvertures et modifications SL/TP réels : verrous `RiskManager` et `order_check` MT5 obligatoires. Aucun retry aveugle après `order_send`.
+- Kill-Switch prioritaire : bloque toute nouvelle ouverture ainsi que l’assouplissement ou la suppression des SL/TP ; seules les modifications qui resserrent les niveaux sont autorisées. La fermeture d’une position reste possible pour réduire le risque (provider reel synchronise `RiskManager` et `AppState`).
 
 ## 1. Installation
 ```powershell

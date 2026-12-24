@@ -134,6 +134,16 @@ async def get_config() -> BotConfigPayload:
 
 @router.post("/api/config", response_model=BotConfigPayload, dependencies=[Depends(require_api_token)])
 async def set_config(config: BotConfigPayload) -> BotConfigPayload:
+    current = _provider.get_config()
+    protected_fields = ("allow_live_trading", "allow_real_cent_trading", "dry_run")
+    changed_fields = [
+        name
+        for name in protected_fields
+        if name in config.model_fields_set and getattr(config, name) != getattr(current, name)
+    ]
+    if changed_fields:
+        raise HTTPException(status_code=403, detail="Les verrous de trading sont modifiables uniquement via .env")
+    config = config.model_copy(update={name: getattr(current, name) for name in protected_fields})
     await _provider.set_config(config)
     config_path = Path("config/runtime_config.json")
     config_path.parent.mkdir(parents=True, exist_ok=True)
@@ -608,9 +618,6 @@ class RealTelemetryProvider(TelemetryProvider):
         s.crypto_take_profit_points = config.crypto_take_profit_points
         s.ml_threshold = config.ml_confidence_threshold
         s.ml_model_path = config.ml_model_path
-        s.allow_live_trading = config.allow_live_trading
-        s.allow_real_cent_trading = config.allow_real_cent_trading
-        s.dry_run = config.dry_run
         s.timeframe = config.timeframe
         self._add_log(LogLevel.INFO, "Config", "Configuration mise à jour (provider réel)", config.model_dump(mode="json"))
         self._notify({"topic": "config", "payload": self.get_config().model_dump(mode="json")})
