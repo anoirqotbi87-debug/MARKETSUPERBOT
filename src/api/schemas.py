@@ -8,6 +8,7 @@ class AccountMode(str, Enum):
     DEMO = "DEMO"
     REAL_CENT = "REAL_CENT"
     REAL_STANDARD = "REAL_STANDARD"
+    UNKNOWN = "UNKNOWN"
 
 
 class BotState(str, Enum):
