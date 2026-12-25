@@ -1,4 +1,4 @@
-export type AccountMode = 'DEMO' | 'REAL_CENT' | 'REAL_STANDARD';
+export type AccountMode = 'DEMO' | 'REAL_CENT' | 'REAL_STANDARD' | 'UNKNOWN';
 export type BotState = 'RUNNING' | 'PAUSED' | 'KILL_SWITCH_ACTIVE' | 'DEGRADED';
 export type ExecutionMode = 'OBSERVATION' | 'PAPER' | 'LIVE_MT5';
 export type PositionSide = 'BUY' | 'SELL';

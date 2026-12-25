@@ -38,6 +38,7 @@ from src.api.provider import TelemetryProvider, MockExnessCentStream
 from src.core.asset_class import calibration_table
 from src.api.auth import configured_api_token, require_api_token, token_matches
 from src.brokers.paper import ReproduciblePaperBroker
+from src.brokers.mt5_exness.bridge import BrokerOutcomeUnknownError
 
 log = logging.getLogger(__name__)
 
@@ -165,15 +166,41 @@ async def control_pause() -> dict[str, Any]:
 
 @router.post("/api/control/kill-switch", dependencies=[Depends(require_api_token)])
 async def control_kill_switch(request: Request) -> dict[str, Any]:
-    body = await request.json()
+    try:
+        body = await request.json()
+    except (ValueError, UnicodeDecodeError) as exc:
+        raise HTTPException(status_code=400, detail="Invalid JSON body") from exc
+    if not isinstance(body, dict):
+        raise HTTPException(status_code=422, detail="JSON body must be an object")
     activate = body.get("activate", body.get("active", True))
+    if not isinstance(activate, bool):
+        raise HTTPException(status_code=422, detail="activate must be a boolean")
     ok = await _provider.control_kill_switch(activate)
     return {"ok": ok, "kill_switch": activate}
 
 
+def _close_broker_http_error(exc: Exception) -> HTTPException:
+    if isinstance(exc, BrokerOutcomeUnknownError):
+        return HTTPException(
+            status_code=409,
+            detail={
+                "error_code": "RECONCILIATION_REQUIRED",
+                "message": "Close outcome unknown; reconcile broker state before retry",
+                "reconciliation_required": True,
+            },
+        )
+    return HTTPException(
+        status_code=503,
+        detail={"error_code": "BROKER_ERROR", "message": "Broker close failed"},
+    )
+
+
 @router.post("/api/positions/{ticket}/close", dependencies=[Depends(require_api_token)])
 async def close_position(ticket: int) -> dict[str, Any]:
-    ok = await _provider.close_position(ticket)
+    try:
+        ok = await _provider.close_position(ticket)
+    except Exception as exc:
+        raise _close_broker_http_error(exc) from exc
     if not ok:
         raise HTTPException(status_code=404, detail="Position not found")
     return {"ok": True}
@@ -181,7 +208,10 @@ async def close_position(ticket: int) -> dict[str, Any]:
 
 @router.post("/api/positions/close-all", dependencies=[Depends(require_api_token)])
 async def close_all_positions() -> dict[str, Any]:
-    ok = await _provider.close_all_positions()
+    try:
+        ok = await _provider.close_all_positions()
+    except Exception as exc:
+        raise _close_broker_http_error(exc) from exc
     return {"ok": ok}
 
 
@@ -434,10 +464,11 @@ class RealTelemetryProvider(TelemetryProvider):
                 await asyncio.sleep(5)
 
     def _account_mode(self, acc: dict) -> str:
-        mode = str(acc.get("trade_mode", "DEMO") or "DEMO").upper()
+        raw_mode = acc.get("trade_mode")
+        mode = str(getattr(raw_mode, "value", raw_mode) or "UNKNOWN").upper()
         if mode == "REAL":
             return "REAL_CENT" if acc.get("is_cent") else "REAL_STANDARD"
-        return mode if mode in ("DEMO", "REAL_CENT", "REAL_STANDARD") else "DEMO"
+        return mode if mode in ("DEMO", "REAL_CENT", "REAL_STANDARD", "UNKNOWN") else "UNKNOWN"
 
     def _current_price(self, snap: dict, pos: dict) -> float:
         ticks = snap.get("ticks", {}) or {}
@@ -498,17 +529,18 @@ class RealTelemetryProvider(TelemetryProvider):
         ping = int(getattr(self._orchestrator.broker, "last_ping_ms", 0) or 0)
         kill = bool(snap.get("kill_switch") or getattr(self._orchestrator.risk, "kill_switch", False))
         is_paper = isinstance(self._orchestrator.broker, ReproduciblePaperBroker)
+        connected = bool(snap.get("connected"))
         if kill:
             bot_state = BotState.KILL_SWITCH_ACTIVE
+        elif not connected:
+            bot_state = BotState.DEGRADED
         elif snap.get("running") and not snap.get("paused"):
             bot_state = BotState.RUNNING
-        elif not (snap.get("connected") or snap.get("account")):
-            bot_state = BotState.DEGRADED
         else:
             bot_state = BotState.PAUSED
         return SystemHealth(
-            mt5_connected=not is_paper and bool(snap.get("connected") or snap.get("account")),
-            algo_trading_enabled=bool(snap.get("running", False) and not kill),
+            mt5_connected=not is_paper and connected,
+            algo_trading_enabled=bool(connected and snap.get("running", False) and not snap.get("paused", False) and not kill),
             bot_state=bot_state,
             execution_mode=ExecutionMode.PAPER if is_paper else ExecutionMode.LIVE_MT5,
             ping_ms=ping,
@@ -643,27 +675,26 @@ class RealTelemetryProvider(TelemetryProvider):
         return True
 
     async def close_position(self, ticket: int) -> bool:
-        try:
-            positions = await self._orchestrator.broker.positions()
-            target = next((p for p in positions if p.ticket == ticket), None)
-            if target is None:
-                return False
-            result = await self._orchestrator.broker.close_position(target)
-            ok = bool(getattr(result, "ok", result))
-            if ok:
-                self._add_log(LogLevel.TRADE, "Control", f"Position fermée ticket={ticket}")
-            return ok
-        except Exception as e:
-            log.warning(f"close_position {ticket}: {e}")
-            self._add_log(LogLevel.ERROR, "Control", f"Échec fermeture ticket={ticket}: {e}")
+        positions = await self._orchestrator.broker.positions()
+        target = next((p for p in positions if p.ticket == ticket), None)
+        if target is None:
             return False
+        result = await self._orchestrator.broker.close_position(target)
+        if getattr(result, "reconciliation_required", False):
+            raise BrokerOutcomeUnknownError(
+                f"close outcome unknown for ticket={ticket}; reconcile broker state before retry"
+            )
+        ok = bool(getattr(result, "ok", result))
+        if not ok:
+            message = str(getattr(result, "message", "") or "")
+            if message == "position_not_found":
+                return False
+            raise RuntimeError(f"close failed for ticket={ticket}: {message or 'broker rejected close'}")
+        self._add_log(LogLevel.TRADE, "Control", f"Position fermée ticket={ticket}")
+        return True
 
     async def close_all_positions(self) -> bool:
-        try:
-            positions = await self._orchestrator.broker.positions()
-        except Exception as e:
-            log.warning(f"close_all positions: {e}")
-            return False
+        positions = await self._orchestrator.broker.positions()
         ok_all = True
         for p in positions:
             ok_all = await self.close_position(p.ticket) and ok_all

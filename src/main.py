@@ -171,7 +171,7 @@ class BotOrchestrator:
             await self._sync_external_trades()
             self.state.update(account=d, connected=True, day_start_equity=self.risk.day_start_equity, peak_equity=self.risk.peak_equity, positions=[{"ticket": p.ticket, "symbol": p.symbol, "side": p.side, "volume": p.volume, "price_open": p.price_open, "sl": p.sl, "tp": p.tp, "profit": p.profit, "magic": p.magic, "time": p.time} for p in positions])
         except Exception as e:
-            self.state.update(last_error=str(e), connected=False)
+            self.state.update(last_error=str(e), connected=False, account={}, positions=[])
             log.warning("refresh_state: %s", e)
 
     async def _connect_broker(self) -> bool:

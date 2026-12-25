@@ -73,6 +73,7 @@ async def train_model():
             print(f"\n--- {sym} ---")
             try:
                 resolved = await bridge.resolve_symbol(sym)
+                resolved_spec = await bridge.spec(sym)
                 tick = await bridge.tick(sym)
                 df = await bridge.rates(sym, count=2000)
                 if tick is None or not getattr(tick, "point", None):
@@ -86,7 +87,7 @@ async def train_model():
                     slippage_points=s.ml_slippage_points,
                     commission_bps=s.ml_commission_bps,
                     reference_price=reference_price,
-                    spec=resolved,
+                    spec=resolved_spec,
                     swap_per_lot=s.ml_swap_per_lot,
                 )
                 cost = float(components["total"])

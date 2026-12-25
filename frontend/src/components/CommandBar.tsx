@@ -103,7 +103,7 @@ export function CommandBar() {
               'bg-yellow-900/30 text-warn border border-warn/30'
             }`}
           >
-            {account?.account_mode || 'DEMO'}
+            {account?.account_mode || 'UNKNOWN'}
           </span>
           {account && (
             <span className="text-xs text-mut font-mono">

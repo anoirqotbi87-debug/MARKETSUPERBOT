@@ -229,6 +229,13 @@ class ExnessMT5Bridge:
         elif retcode == mt5.TRADE_RETCODE_PLACED:
             status, ok, reconciliation_required = OrderStatus.PENDING, False, True
             volume = 0.0
+        elif retcode in {
+            getattr(mt5, "TRADE_RETCODE_TIMEOUT", 10012),
+            getattr(mt5, "TRADE_RETCODE_REQUEUE", 10025),
+            getattr(mt5, "TRADE_RETCODE_CONNECTION", 10031),
+        }:
+            status, ok, reconciliation_required = OrderStatus.PENDING, False, True
+            volume = 0.0
         else:
             status, ok, reconciliation_required = OrderStatus.FAILED, False, False
             volume = 0.0
@@ -325,13 +332,29 @@ class ExnessMT5Bridge:
             ntp = normalize_price(float(tp), spec.digits) if tp and tp > 0 else 0.0
             request = {"action": mt5.TRADE_ACTION_SLTP, "position": int(ticket), "symbol": resolved, "sl": nsl, "tp": ntp, "magic": int(self.s.magic_number)}
             check = mt5.order_check(request)
-            if check is not None and check.retcode != 0:
+            if check is None:
+                raise RuntimeError(f"order_check failed {mt5.last_error()}")
+            if check.retcode != 0:
                 return OrderResult(ok=False, retcode=int(check.retcode), ticket=int(ticket), message=f"order_check:{check.comment}")
             result = mt5.order_send(request)
             if result is None:
-                raise RuntimeError(f"modify order_send None {mt5.last_error()}")
-            ok = result.retcode == mt5.TRADE_RETCODE_DONE
-            return OrderResult(ok=ok, retcode=int(result.retcode), ticket=int(ticket), message=str(result.comment or ""), status=OrderStatus.ACCEPTED if ok else OrderStatus.FAILED)
+                raise BrokerOutcomeUnknownError(
+                    f"modify order_send outcome unknown; reconcile broker state before retry: {mt5.last_error()}"
+                )
+            requested_volume = float(getattr(pos, "volume", 0.0) or 0.0)
+            result_volume = float(getattr(result, "volume", 0.0) or 0.0)
+            if result.retcode == mt5.TRADE_RETCODE_DONE and result_volume <= 0:
+                return OrderResult(
+                    ok=True,
+                    retcode=int(result.retcode),
+                    ticket=int(ticket),
+                    message=str(getattr(result, "comment", "") or ""),
+                    status=OrderStatus.ACCEPTED,
+                    requested_volume=requested_volume,
+                )
+            classified = self._order_result(mt5, result, requested_volume)
+            classified.ticket = int(ticket)
+            return classified
         return await asyncio.to_thread(_mod)
 
     async def deals_count_since(self, epoch_from: float) -> dict | None:
