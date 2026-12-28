@@ -74,6 +74,9 @@ class Settings(BaseSettings):
     def _empty_optional_numbers_to_none(cls, data):
         if isinstance(data, dict):
             optional_keys = (
+                "mt5_login",
+                "mt5_password",
+                "mt5_server",
                 "risk_fixed_amount",
                 "metals_stop_loss_points",
                 "metals_take_profit_points",
