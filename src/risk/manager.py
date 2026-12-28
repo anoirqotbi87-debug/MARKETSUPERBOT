@@ -189,10 +189,11 @@ class RiskManager:
         if account.trade_mode not in (TradeMode.DEMO, TradeMode.REAL):
             return RiskDecision(allowed=False, reasons=["account_trade_mode_unknown"])
         if account.trade_mode == TradeMode.REAL:
-            if not self.s.allow_live_trading:
+            if account.is_cent:
+                if not self.s.allow_real_cent_trading:
+                    return RiskDecision(allowed=False, reasons=["real_cent_not_allowed"])
+            elif not self.s.allow_live_trading:
                 return RiskDecision(allowed=False, reasons=["live_trading_not_allowed"])
-            if account.is_cent and not self.s.allow_real_cent_trading:
-                return RiskDecision(allowed=False, reasons=["real_cent_not_allowed"])
             effective_trades_today = max(int(trades_today or 0), int(self.external_trades_today or 0))
             if account.is_cent and effective_trades_today >= self.s.real_cent_max_trades:
                 return RiskDecision(allowed=False, reasons=["real_cent_max_trades"])
