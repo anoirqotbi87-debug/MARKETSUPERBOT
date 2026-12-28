@@ -218,9 +218,11 @@ class ReproduciblePaperBroker:
         if not symbol_rows:
             raise ValueError(f"No paper ticks are configured for {symbol}")
         index = self._symbol_tick_indexes.get(symbol, 0)
-        rows = symbol_rows[index:min(index + count, len(symbol_rows))]
-        if not rows:
-            rows = symbol_rows[-count:]
+        # Only expose elapsed ticks (up to and including the current one) so
+        # strategy/ML features can never read future prices from the CSV.
+        end = min(max(index, 1), len(symbol_rows))
+        window = max(int(count), 1)
+        rows = symbol_rows[max(0, end - window):end]
         spec = self.specs[symbol]
         records = []
         for row in rows:
