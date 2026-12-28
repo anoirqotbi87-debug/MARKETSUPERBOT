@@ -528,7 +528,10 @@ class RealTelemetryProvider(TelemetryProvider):
         tick_lag = int((_time.time() - newest) * 1000) if newest else 0
         ping = int(getattr(self._orchestrator.broker, "last_ping_ms", 0) or 0)
         kill = bool(snap.get("kill_switch") or getattr(self._orchestrator.risk, "kill_switch", False))
-        is_paper = isinstance(self._orchestrator.broker, ReproduciblePaperBroker)
+        from src.brokers.mt5_exness.bridge import ExnessMT5Bridge
+        broker = self._orchestrator.broker
+        is_paper = isinstance(broker, ReproduciblePaperBroker)
+        is_mt5 = isinstance(broker, ExnessMT5Bridge)
         connected = bool(snap.get("connected"))
         if kill:
             bot_state = BotState.KILL_SWITCH_ACTIVE
@@ -538,14 +541,24 @@ class RealTelemetryProvider(TelemetryProvider):
             bot_state = BotState.RUNNING
         else:
             bot_state = BotState.PAUSED
+        if is_paper:
+            execution_mode = ExecutionMode.PAPER
+        elif is_mt5 and not bool(getattr(broker, "dry_run", False)):
+            execution_mode = ExecutionMode.LIVE_MT5
+        else:
+            execution_mode = ExecutionMode.OBSERVATION
+        agent_names = []
+        for agent in getattr(self._orchestrator, "agents", None) or []:
+            name = type(agent).__name__
+            agent_names.append(name[:-5] if name.endswith("Agent") else name)
         return SystemHealth(
-            mt5_connected=not is_paper and connected,
+            mt5_connected=is_mt5 and connected,
             algo_trading_enabled=bool(connected and snap.get("running", False) and not snap.get("paused", False) and not kill),
             bot_state=bot_state,
-            execution_mode=ExecutionMode.PAPER if is_paper else ExecutionMode.LIVE_MT5,
+            execution_mode=execution_mode,
             ping_ms=ping,
             tick_lag_ms=max(0, tick_lag),
-            active_agents=["HealthWatchdog", "RiskGuard", "LogRetention", "DocSync"],
+            active_agents=agent_names,
         )
 
     def get_positions(self) -> list[PositionItem]:
@@ -625,6 +638,7 @@ class RealTelemetryProvider(TelemetryProvider):
             allow_live_trading=self._settings.allow_live_trading,
             allow_real_cent_trading=self._settings.allow_real_cent_trading,
             dry_run=self._settings.dry_run,
+            max_strategy_lots=self._settings.max_strategy_lots,
         )
 
     async def set_config(self, config: BotConfigPayload) -> bool:
@@ -635,6 +649,7 @@ class RealTelemetryProvider(TelemetryProvider):
         s.max_open_positions = config.max_open_positions
         s.max_positions_per_symbol = config.max_positions_per_symbol
         s.max_total_lots = config.max_total_lots
+        s.max_strategy_lots = config.max_strategy_lots
         s.max_margin_usage_pct = config.max_margin_usage_pct
         s.max_spread_points = config.max_spread_points
         s.max_spread_points_metals = config.max_spread_points_metals
@@ -801,31 +816,16 @@ class RealTelemetryProvider(TelemetryProvider):
                     message=";".join(decision.reasons),
                 )
 
-            # Calculate impact estimate
-            volume = float(target.volume)
-            contract_size = spec.trade_contract_size
-            open_price = float(target.price_open)
-            
-            if target.side.upper() == "BUY":
-                estimated_loss_raw = (open_price - new_sl) * volume * contract_size / open_price if new_sl > 0 else 0
-                estimated_profit_raw = (new_tp - open_price) * volume * contract_size / open_price if new_tp > 0 else 0
-            else:
-                estimated_loss_raw = (new_sl - open_price) * volume * contract_size / open_price if new_sl > 0 else 0
-                estimated_profit_raw = (open_price - new_tp) * volume * contract_size / open_price if new_tp > 0 else 0
-            
-            # Use account converter for dual scale
+            # Use account converter for dual scale and broker-spec P&L helper
             snap = self._orchestrator.state.snapshot()
-            acc = snap.get("account", {})
-            acc.get("currency", "USD")
+            acc = snap.get("account", {}) or {}
             is_cent = acc.get("is_cent", False)
             cent_scale = 100.0 if is_cent else 1.0
-            
-            impact = ImpactEstimate(
-                estimated_loss_raw=round(estimated_loss_raw, 2),
-                estimated_loss_standard=round(estimated_loss_raw / cent_scale, 2),
-                estimated_profit_raw=round(estimated_profit_raw, 2),
-                estimated_profit_standard=round(estimated_profit_raw / cent_scale, 2),
+
+            impact_data = self._orchestrator.risk.impact_estimate(
+                target, new_sl, new_tp, spec, cent_scale=cent_scale
             )
+            impact = ImpactEstimate(**impact_data)
             
             self._notify({"topic": "position_levels_pending", "payload": {"request_id": request.request_id, "ticket": request.ticket, "symbol": target.symbol, "sl": new_sl, "tp": new_tp}})
             # Send modify request to MT5

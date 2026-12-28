@@ -217,6 +217,8 @@ class RiskManager:
         if not all(math.isfinite(value) and value >= 0 for value in (gap, commission, effective_spread)):
             return RiskDecision(allowed=False, reasons=["invalid_risk_stress_input"])
         self.update_day(account)
+        if self._state_error:
+            return RiskDecision(allowed=False, reasons=["risk_state_invalid"])
         daily = self.daily_loss_pct(account)
         if self.day_start_equity and self.day_start_equity > 0 and daily >= self.s.max_daily_loss_pct:
             return RiskDecision(allowed=False, reasons=[f"max_daily_loss {daily:.2f}% >= {self.s.max_daily_loss_pct}%"])

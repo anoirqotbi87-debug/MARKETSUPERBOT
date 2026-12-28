@@ -41,6 +41,7 @@ def _apply_runtime_config(settings) -> None:
     settings.max_margin_usage_pct = cfg.max_margin_usage_pct
     settings.max_strategy_lots = cfg.max_strategy_lots
     settings.max_positions_per_symbol = cfg.max_positions_per_symbol
+    settings.allow_min_lot_override = cfg.allow_min_lot_override
     settings.stop_loss_points = int(cfg.stop_loss_points)
     settings.take_profit_points = float(cfg.take_profit_points)
     settings.sl_tp_profile = cfg.sl_tp_profile
@@ -60,9 +61,7 @@ def _use_fake_provider(settings) -> bool:
         return True
     if env in {"0", "false", "no"}:
         return False
-    if getattr(settings, "use_fake_broker", False):
-        return True
-    return bool(settings.dry_run)
+    return bool(getattr(settings, "use_fake_broker", False))
 
 
 @asynccontextmanager

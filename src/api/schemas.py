@@ -1,7 +1,7 @@
 from datetime import datetime, timezone
 from enum import Enum
 from typing import Any
-from pydantic import BaseModel, computed_field, Field, ConfigDict
+from pydantic import BaseModel, computed_field, field_validator, Field, ConfigDict
 
 
 class AccountMode(str, Enum):
@@ -160,32 +160,45 @@ class BotConfigPayload(BaseModel):
     symbol: str = "EURUSD"
     symbol_suffix: str = "c"
     timeframe: str = "M5"
-    risk_per_trade_pct: float = 0.5
-    max_daily_loss_pct: float = 2.0
-    max_drawdown_pct: float = 5.0
-    max_open_positions: int = 3
-    max_positions_per_symbol: int = 1
-    max_total_lots: float = 0.10
-    max_margin_usage_pct: float = 30.0
-    max_spread_points: int = 300
+    risk_per_trade_pct: float = Field(default=0.5, gt=0, le=10.0)
+    max_daily_loss_pct: float = Field(default=2.0, gt=0, le=50.0)
+    max_drawdown_pct: float = Field(default=5.0, gt=0, le=80.0)
+    max_open_positions: int = Field(default=3, ge=1, le=100)
+    max_positions_per_symbol: int = Field(default=1, ge=1, le=20)
+    max_total_lots: float = Field(default=0.10, gt=0, le=1000.0)
+    max_margin_usage_pct: float = Field(default=30.0, gt=0, le=100.0)
+    max_spread_points: int = Field(default=300, ge=0, le=100000)
     max_spread_points_metals: int | None = Field(default=None, ge=0, le=100000)
     max_spread_points_crypto: int | None = Field(default=None, ge=0, le=100000)
-    real_cent_max_lot: float = 0.01
+    real_cent_max_lot: float = Field(default=0.01, gt=0, le=10.0)
     allow_min_lot_override: bool = False
-    stop_loss_points: int = 150
-    take_profit_points: float = 300
+    stop_loss_points: int = Field(default=150, ge=1, le=1_000_000)
+    take_profit_points: float = Field(default=300, ge=1, le=1_000_000)
     sl_tp_profile: str = "AUTO"
-    metals_stop_loss_points: float | None = None
-    metals_take_profit_points: float | None = None
-    crypto_stop_loss_points: float | None = None
-    crypto_take_profit_points: float | None = None
+    metals_stop_loss_points: float | None = Field(default=None, ge=1, le=1_000_000)
+    metals_take_profit_points: float | None = Field(default=None, ge=1, le=1_000_000)
+    crypto_stop_loss_points: float | None = Field(default=None, ge=1, le=1_000_000)
+    crypto_take_profit_points: float | None = Field(default=None, ge=1, le=1_000_000)
     calibration: dict[str, Any] | None = None
-    ml_confidence_threshold: float = 0.62
+    ml_confidence_threshold: float = Field(default=0.62, ge=0.0, le=1.0)
     ml_model_path: str = "runtime/model.pkl"
     allow_live_trading: bool = False
     allow_real_cent_trading: bool = False
     dry_run: bool = True
-    max_strategy_lots: float = 0.10
+    max_strategy_lots: float = Field(default=0.10, gt=0, le=1000.0)
+
+    @field_validator("timeframe")
+    @classmethod
+    def _normalize_timeframe(cls, value: str) -> str:
+        return (value or "").strip().upper() or "M5"
+
+    @field_validator("sl_tp_profile")
+    @classmethod
+    def _validate_sl_tp_profile(cls, value: str) -> str:
+        normalized = (value or "AUTO").strip().upper()
+        if normalized not in {"AUTO", "FOREX", "METALS", "CRYPTO"}:
+            raise ValueError("sl_tp_profile must be one of AUTO, FOREX, METALS, CRYPTO")
+        return normalized
 
 
 class ControlAction(BaseModel):
