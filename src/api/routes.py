@@ -328,9 +328,18 @@ class RealTelemetryProvider(TelemetryProvider):
             except Exception:
                 pass
 
+    def _execution_mode_label(self) -> str:
+        broker = self._orchestrator.broker
+        if isinstance(broker, ReproduciblePaperBroker):
+            return "paper"
+        from src.brokers.mt5_exness.bridge import ExnessMT5Bridge
+        if isinstance(broker, ExnessMT5Bridge):
+            return "MT5 observation" if bool(getattr(broker, "dry_run", False)) else "MT5 réel"
+        return "simulation"
+
     async def start(self) -> None:
         self._running = True
-        self._add_log(LogLevel.INFO, "System", "RealTelemetryProvider démarré (MT5 réel)")
+        self._add_log(LogLevel.INFO, "System", f"RealTelemetryProvider démarré ({self._execution_mode_label()})")
         self._tasks = [
             asyncio.create_task(self._tick_loop()),
             asyncio.create_task(self._candle_loop()),
