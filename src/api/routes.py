@@ -394,11 +394,27 @@ class RealTelemetryProvider(TelemetryProvider):
             except Exception:
                 await asyncio.sleep(1)
 
+    def _broker_ready(self) -> bool:
+        state = getattr(self._orchestrator, "state", None)
+        snapshot = getattr(state, "snapshot", None)
+        if snapshot is None:
+            return True
+        try:
+            snap = snapshot()
+        except Exception:
+            return False
+        if not isinstance(snap, dict):
+            return True
+        return bool(snap.get("connected", True))
+
     async def _candle_loop(self) -> None:
         bulk_sent: set[str] = set()
         first_turn = True
         while self._running:
             try:
+                if not self._broker_ready():
+                    await asyncio.sleep(0.5)
+                    continue
                 if not first_turn:
                     await asyncio.sleep(15)
                 first_turn = False
