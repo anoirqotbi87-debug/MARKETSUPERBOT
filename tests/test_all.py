@@ -180,7 +180,7 @@ async def test_risk_rejects_real_without_flags():
     acct = AccountState(currency="USC", trade_mode=TradeMode.REAL, balance=15000, equity=15000, margin_free=15000, is_cent=True, connected=True)
     req = OrderRequest(symbol="EURUSD", side=Side.BUY, volume=0.01, stop_loss_points=150)
     dec = await rm.evaluate_order(req, EUR, acct, [], margin_estimate=100.0)
-    assert not dec.allowed and "live_trading_not_allowed" in dec.reasons[0]
+    assert not dec.allowed and "real_cent_not_allowed" in dec.reasons[0]
 
 
 @pytest.mark.asyncio

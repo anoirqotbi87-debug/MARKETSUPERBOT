@@ -104,8 +104,14 @@ async def main() -> int:
     print(f"Account login={acct.login} server={acct.server} currency={acct.currency} mode={acct.trade_mode.value} cent={acct.is_cent} balance_raw={acct.balance}")
     is_real = acct.trade_mode.value == "REAL"
     if is_real:
-        if args.confirm != "EXECUTE_REAL_CENT" or not (s.allow_live_trading and s.allow_real_cent_trading):
-            print("BLOQUE: compte REEL exige --confirm EXECUTE_REAL_CENT + ALLOW_LIVE_TRADING=true + ALLOW_REAL_CENT_TRADING=true dans .env")
+        if acct.is_cent:
+            real_allowed = s.allow_real_cent_trading
+            required_lock = "ALLOW_REAL_CENT_TRADING=true"
+        else:
+            real_allowed = s.allow_live_trading
+            required_lock = "ALLOW_LIVE_TRADING=true"
+        if args.confirm != "EXECUTE_REAL_CENT" or not real_allowed:
+            print(f"BLOQUE: compte REEL exige --confirm EXECUTE_REAL_CENT + {required_lock} dans .env")
             await bridge.shutdown()
             return 2
     else:

@@ -146,10 +146,11 @@ class ExnessMT5Bridge:
         if account.trade_mode not in (TradeMode.DEMO, TradeMode.REAL):
             raise PermissionError("account trade mode unknown")
         if account.trade_mode == TradeMode.REAL:
-            if not self.s.allow_live_trading:
+            if account.is_cent:
+                if not self.s.allow_real_cent_trading:
+                    raise PermissionError("real cent trading is disabled")
+            elif not self.s.allow_live_trading:
                 raise PermissionError("live trading is disabled")
-            if account.is_cent and not self.s.allow_real_cent_trading:
-                raise PermissionError("real cent trading is disabled")
 
     def _spec_sync(self, symbol: str) -> SymbolSpec:
         mt5 = self.mt5 or self._load_sync()

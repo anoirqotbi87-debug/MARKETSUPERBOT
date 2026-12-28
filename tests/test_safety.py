@@ -188,3 +188,54 @@ async def test_broker_blocks_real_cent_without_second_lock():
 
     with pytest.raises(PermissionError, match="real cent trading is disabled"):
         await bridge.open_position(make_request())
+
+
+@pytest.mark.asyncio
+async def test_broker_allows_real_cent_with_cent_lock_only():
+    bridge = make_bridge(
+        make_account(trade_mode=TradeMode.REAL, is_cent=True, currency="USC", connected=True),
+        allow_live_trading=False,
+        allow_real_cent_trading=True,
+    )
+
+    await bridge._enforce_real_trading_lock()
+
+
+@pytest.mark.asyncio
+async def test_broker_blocks_standard_real_with_only_cent_lock():
+    bridge = make_bridge(
+        make_account(trade_mode=TradeMode.REAL, connected=True),
+        allow_live_trading=False,
+        allow_real_cent_trading=True,
+    )
+
+    with pytest.raises(PermissionError, match="live trading is disabled"):
+        await bridge._enforce_real_trading_lock()
+
+
+@pytest.mark.asyncio
+async def test_risk_allows_real_cent_with_cent_lock_only():
+    manager = RiskManager(Settings(_env_file=None, allow_live_trading=False, allow_real_cent_trading=True))
+    account = make_account(
+        trade_mode=TradeMode.REAL,
+        is_cent=True,
+        currency="USC",
+        balance=15000.0,
+        equity=15000.0,
+        margin_free=15000.0,
+    )
+
+    decision = await manager.evaluate_order(make_request(), EUR, account, [], margin_estimate=100.0)
+
+    assert decision.allowed is True
+
+
+@pytest.mark.asyncio
+async def test_risk_blocks_standard_real_with_only_cent_lock():
+    manager = RiskManager(Settings(_env_file=None, allow_live_trading=False, allow_real_cent_trading=True))
+    account = make_account(trade_mode=TradeMode.REAL, connected=True)
+
+    decision = await manager.evaluate_order(make_request(), EUR, account, [], margin_estimate=100.0)
+
+    assert decision.allowed is False
+    assert decision.reasons == ["live_trading_not_allowed"]
