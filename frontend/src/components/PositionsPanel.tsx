@@ -1,215 +1,221 @@
-import React, { useState } from 'react';
+import { useState } from 'react';
+import { Briefcase, Loader2, X } from 'lucide-react';
 import { useTelemetryStore } from '@/store/useTelemetryStore';
-import { X, Clock, AlertTriangle } from 'lucide-react';
-import { format, formatDistanceToNow } from 'date-fns';
 import { api } from '@/services/api';
+import type { PositionItem } from '@/types/telemetry';
+import { cn, formatDuration, formatPrice, formatSigned } from '@/lib/format';
+import { useValueFlash } from '@/hooks/useValueFlash';
 
-const COLUMNS = [
-  { key: 'ticket', label: 'Ticket', width: 'w-24' },
-  { key: 'symbol', label: 'Symbol', width: 'w-28' },
-  { key: 'side', label: 'Side', width: 'w-20' },
-  { key: 'volume', label: 'Vol', width: 'w-16' },
-  { key: 'open_price', label: 'Open', width: 'w-28' },
-  { key: 'current', label: 'Current', width: 'w-28' },
-  { key: 'sl_tp', label: 'SL / TP', width: 'w-36' },
-  { key: 'pnl', label: 'PnL (Cent/Std)', width: 'w-40' },
-  { key: 'ml', label: 'ML Conf', width: 'w-20' },
-  { key: 'duration', label: 'Duration', width: 'w-28' },
-  { key: 'action', label: '', width: 'w-20' },
-];
+type ConfirmState = { kind: 'one'; pos: PositionItem } | { kind: 'all' } | null;
+
+function PnlValue({ pos }: { pos: PositionItem }) {
+  const flash = useValueFlash(pos.profit_raw);
+  return (
+    <div
+      className={cn(
+        'text-right font-mono leading-none rounded px-1 -mx-1',
+        pos.profit_raw > 0 ? 'text-ok' : pos.profit_raw < 0 ? 'text-bad' : 'text-txt',
+        flash === 'up' && 'animate-flash-up',
+        flash === 'down' && 'animate-flash-down'
+      )}
+    >
+      <div className="text-[13px] font-semibold tabular-nums">{formatSigned(pos.profit_raw)}</div>
+      <div className="text-[9.5px] text-mut mt-0.5 tabular-nums">{formatSigned(pos.profit_standard)} std</div>
+    </div>
+  );
+}
 
 export function PositionsPanel() {
   const positions = useTelemetryStore((s) => s.positions);
   const account = useTelemetryStore((s) => s.account);
-  const logs = useTelemetryStore((s) => s.logs);
+  const health = useTelemetryStore((s) => s.health);
+  const selectedSymbol = useTelemetryStore((s) => s.selectedSymbol);
   const pendingLevels = useTelemetryStore((s) => s.pendingLevels);
-  const [activeTab, setActiveTab] = useState<'live' | 'history'>('live');
-  const [expandedTicket, setExpandedTicket] = useState<number | null>(null);
-  const isCent = (account?.cent_scale ?? 1) > 1;
-  const currencyRaw = account?.currency ?? 'USD';
-  const currencyStd = currencyRaw === 'USC' ? 'USD' : currencyRaw.replace(/C$/, '');
-  const tradeLogs = logs.filter((l) => l.level === 'TRADE' || l.level === 'RISK');
+  const setSelectedSymbol = useTelemetryStore((s) => s.setSelectedSymbol);
+  const [confirm, setConfirm] = useState<ConfirmState>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
-  const handleClose = async (ticket: number) => {
-    if (window.confirm(`Close position #${ticket}?`)) {
-      await api.closePosition(ticket);
-    }
-  };
+  const cur = account?.currency ?? '';
+  const isCent = Boolean(account && account.cent_scale > 1);
+  const totalRaw = positions.reduce((sum, p) => sum + p.profit_raw, 0);
+  const totalStd = positions.reduce((sum, p) => sum + p.profit_standard, 0);
 
-  const handleCloseAll = async () => {
-    if (window.confirm('Close ALL positions?')) {
-      await api.closeAllPositions();
-    }
-  };
-
-  const formatPrice = (price: number, symbol: string) => {
-    const spec = symbol.includes('XAU') || symbol.includes('BTC') ? 2 : 5;
-    return price.toFixed(spec);
-  };
-
-  const formatPnL = (raw: number, standard: number) => {
-    const cls = raw >= 0 ? 'text-ok' : 'text-bad';
-    if (!isCent) {
-      return <span className={`font-mono text-sm ${cls}`}>{raw >= 0 ? '+' : ''}{raw.toFixed(2)} {currencyRaw}</span>;
-    }
-    return (
-      <span className="font-mono text-sm">
-        <span className={cls}>{raw >= 0 ? '+' : ''}{raw.toFixed(2)} {currencyRaw}</span>
-        {' '}
-        <span className={`text-mut ${standard >= 0 ? 'text-ok' : 'text-bad'}`}>({standard >= 0 ? '+' : ''}{standard.toFixed(2)} {currencyStd})</span>
-      </span>
-    );
-  };
-
-  const formatDuration = (openTime: string | null) => {
-    if (!openTime) return '—';
+  const doClose = async () => {
+    if (!confirm) return;
+    setBusy(true);
+    setError(null);
     try {
-      return formatDistanceToNow(new Date(openTime), { addSuffix: true });
-    } catch {
-      return '—';
+      if (confirm.kind === 'one') {
+        await api.closePosition(confirm.pos.ticket);
+      } else {
+        await api.closeAllPositions();
+      }
+      setConfirm(null);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Erreur de clôture');
+    } finally {
+      setBusy(false);
     }
   };
-
-  if (activeTab === 'live') {
-    return (
-      <div className="flex flex-col h-full">
-        <div className="flex items-center justify-between px-4 py-2 border-b border-line bg-card/50">
-          <div className="flex items-center gap-2">
-            <h2 className="font-semibold text-sm uppercase tracking-wider text-mut">Live Positions</h2>
-            <button onClick={() => setActiveTab('history')} className="px-2 py-1 rounded text-xs text-mut hover:text-txt border border-line">Logs</button>
-            {Object.keys(pendingLevels).length > 0 && <span className="text-[10px] font-mono text-warn animate-pulse">SL/TP en cours…</span>}
-          </div>
-          <div className="flex items-center gap-2">
-            {positions.length > 0 && (
-              <button
-                onClick={handleCloseAll}
-                className="px-3 py-1 text-xs rounded bg-bad/20 text-bad border border-bad/30 hover:bg-bad/30 transition-colors"
-              >
-                Close All
-              </button>
-            )}
-            <span className="text-xs text-mut font-mono">{positions.length} position{positions.length !== 1 ? 's' : ''}</span>
-          </div>
-        </div>
-
-        <div className="flex-1 overflow-auto">
-          {positions.length === 0 ? (
-            <div className="flex flex-col items-center justify-center h-full text-mut p-8">
-              <AlertTriangle className="w-12 h-12 mb-2 opacity-30" />
-              <p className="text-sm">No open positions</p>
-              <p className="text-xs mt-1">Positions will appear here when trades are executed</p>
-            </div>
-          ) : (
-            <table className="w-full text-sm">
-              <thead>
-                <tr className="border-b border-line text-mut text-xs uppercase tracking-wider">
-                  {COLUMNS.map((col) => (
-                    <th key={col.key} className={`px-2 py-2 text-left ${col.width}`}>{col.label}</th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody>
-                {positions.map((pos) => (
-                  <React.Fragment key={pos.ticket}>
-                    <tr
-                      className={`border-b border-line/50 hover:bg-card/50 transition-colors ${
-                        expandedTicket === pos.ticket ? 'bg-card' : ''
-                      }`}
-                      onClick={() => setExpandedTicket(expandedTicket === pos.ticket ? null : pos.ticket)}
-                    >
-                      <td className="px-2 py-2 font-mono text-xs">{pos.ticket}</td>
-                      <td className="px-2 py-2 font-medium">{pos.symbol}</td>
-                      <td className="px-2 py-2">
-                        <span
-                          className={`px-2 py-0.5 rounded text-xs font-medium ${
-                            pos.side === 'BUY' ? 'bg-ok/20 text-ok' : 'bg-bad/20 text-bad'
-                          }`}
-                        >
-                          {pos.side}
-                        </span>
-                      </td>
-                      <td className="px-2 py-2 font-mono text-xs">{pos.volume_lots.toFixed(2)}</td>
-                      <td className="px-2 py-2 font-mono text-xs">{formatPrice(pos.open_price, pos.symbol)}</td>
-                      <td className="px-2 py-2 font-mono text-xs">{formatPrice(pos.current_price, pos.symbol)}</td>
-                      <td className="px-2 py-2 font-mono text-xs">
-                        {pos.sl > 0 ? formatPrice(pos.sl, pos.symbol) : '—'} /
-                        {pos.tp > 0 ? formatPrice(pos.tp, pos.symbol) : '—'}
-                      </td>
-                      <td className="px-2 py-2">{formatPnL(pos.profit_raw, pos.profit_standard)}</td>
-                      <td className="px-2 py-2">
-                        <div className="flex items-center gap-1">
-                          <span className="w-3 h-3 text-acc" />
-                          <span className={`font-mono text-xs ${pos.ml_confidence >= 0.8 ? 'text-ok' : pos.ml_confidence >= 0.6 ? 'text-warn' : 'text-bad'}`}>
-                            {(pos.ml_confidence * 100).toFixed(0)}%
-                          </span>
-                        </div>
-                      </td>
-                      <td className="px-2 py-2 text-xs text-mut">{formatDuration(pos.open_time)}</td>
-                      <td className="px-2 py-2">
-                        <button
-                          onClick={(e) => { e.stopPropagation(); handleClose(pos.ticket); }}
-                          className="p-1 rounded hover:bg-bad/10 text-bad transition-colors"
-                          title="Close position"
-                        >
-                          <X className="w-4 h-4" />
-                        </button>
-                      </td>
-                    </tr>
-                    {expandedTicket === pos.ticket && (
-                      <tr className="bg-card border-b border-line">
-                        <td colSpan={COLUMNS.length} className="px-4 py-3">
-                          <div className="grid grid-cols-2 md:grid-cols-4 gap-4 text-xs">
-                            <div>
-                              <span className="text-mut">Magic Number</span>
-                              <div className="font-mono">{pos.magic_number}</div>
-                            </div>
-                            <div>
-                              <span className="text-mut">Open Time</span>
-                              <div className="font-mono">{pos.open_time ? format(new Date(pos.open_time), 'yyyy-MM-dd HH:mm:ss') : '—'}</div>
-                            </div>
-                            <div>
-                              <span className="text-mut">Side</span>
-                              <div className="font-mono">{pos.side}</div>
-                            </div>
-                            <div>
-                              <span className="text-mut">Volume</span>
-                              <div className="font-mono">{pos.volume_lots.toFixed(2)} lots</div>
-                            </div>
-                          </div>
-                        </td>
-                      </tr>
-                    )}
-                  </React.Fragment>
-                ))}
-              </tbody>
-            </table>
-          )}
-        </div>
-      </div>
-    );
-  }
 
   return (
-    <div className="flex flex-col h-full">
-      <div className="flex items-center gap-2 px-4 py-2 border-b border-line bg-card/50">
-        <button onClick={() => setActiveTab('live')} className="px-2 py-1 rounded text-xs text-mut">Live</button>
-        <button onClick={() => setActiveTab('history')} className="px-2 py-1 rounded text-xs bg-acc/20 text-acc">Logs Trade / Risque</button>
-      </div>
-      <div className="flex-1 overflow-auto p-3 space-y-1.5 font-mono text-xs">
-        {tradeLogs.length === 0 ? (
-          <div className="text-center text-mut py-8">
-            <Clock className="w-10 h-10 mx-auto mb-2 opacity-30" />
-            <p>Aucun evenement trade/risque pour le moment</p>
+    <section className="panel flex flex-col min-h-0">
+      <header className="panel-header">
+        <div className="flex items-center gap-1.5">
+          <Briefcase className="w-3.5 h-3.5 text-acc" />
+          <span className="text-[11px] font-semibold uppercase tracking-wider text-txt">Positions</span>
+          <span className="text-[10px] font-mono text-mut px-1.5 rounded bg-white/[0.05]">{positions.length}</span>
+        </div>
+        <div className="flex items-center gap-2">
+          {positions.length > 0 && (
+            <span className={cn('text-[10.5px] font-mono tabular-nums', totalRaw > 0 ? 'text-ok' : totalRaw < 0 ? 'text-bad' : 'text-mut')} title={`Total flottant ${formatSigned(totalRaw)} ${cur}`}>
+              {formatSigned(totalRaw)} {cur}
+            </span>
+          )}
+          {positions.length > 0 && (
+            <button
+              type="button"
+              onClick={() => setConfirm({ kind: 'all' })}
+              className="text-[10px] font-medium text-mut hover:text-bad transition-colors"
+              title="Tout clôturer (confirmation requise)"
+            >
+              Tout clôturer
+            </button>
+          )}
+        </div>
+      </header>
+
+      {error && <div className="px-2.5 py-1 text-[10.5px] font-mono text-bad bg-bad/10 border-b border-bad/25 truncate">{error}</div>}
+
+      <div className="flex-1 min-h-0 overflow-y-auto scrollbar-thin p-2 space-y-2">
+        {positions.length === 0 && (
+          <div className="py-6 text-center text-[11px] text-dim">
+            Aucune position ouverte.
+            {health?.bot_state === 'KILL_SWITCH_ACTIVE' && <div className="mt-1 text-bad/80">Kill-switch actif — nouvelles entrées bloquées.</div>}
           </div>
-        ) : tradeLogs.map((log, i) => (
-          <div key={`${log.timestamp}-${i}`} className="border border-line/50 rounded px-2 py-1.5 hover:bg-card/50">
-            <span className={log.level === 'RISK' ? 'text-warn' : 'text-ok'}>{log.level}</span>{' '}
-            <span className="text-mut">{log.source}</span>{' '}
-            <span>{log.message}</span>
-            <div className="text-mut">{format(new Date(log.timestamp), 'yyyy-MM-dd HH:mm:ss')}</div>
-          </div>
-        ))}
+        )}
+        {positions.map((pos) => {
+          const active = pos.symbol === selectedSymbol;
+          const pending = Boolean(pendingLevels[pos.ticket]);
+          return (
+            <article
+              key={pos.ticket}
+              onClick={() => setSelectedSymbol(pos.symbol)}
+              className={cn(
+                'group rounded-lg border bg-panel/60 p-2 cursor-pointer transition-colors duration-150',
+                active ? 'border-acc/45 bg-acc/[0.06]' : 'border-line hover:border-lineStrong'
+              )}
+              title={`Cliquer pour afficher ${pos.symbol} sur le graphique`}
+            >
+              <div className="flex items-start justify-between gap-2">
+                <div className="flex items-center gap-1.5 min-w-0">
+                  <span
+                    className={cn(
+                      'text-[9.5px] font-bold font-mono px-1.5 py-0.5 rounded leading-none tracking-wide',
+                      pos.side === 'BUY' ? 'bg-ok/15 text-ok' : 'bg-bad/15 text-bad'
+                    )}
+                  >
+                    {pos.side}
+                  </span>
+                  <span className="text-xs font-semibold font-mono text-txt truncate">{pos.symbol}</span>
+                  <span className="text-[10px] font-mono text-mut">{pos.volume_lots.toFixed(2)}</span>
+                </div>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <PnlValue pos={pos} />
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setConfirm({ kind: 'one', pos });
+                    }}
+                    className="p-1 rounded text-dim hover:text-bad hover:bg-bad/10 transition-colors"
+                    title={`Clôturer #${pos.ticket}`}
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </div>
+
+              <div className="mt-1.5 grid grid-cols-2 gap-x-3 gap-y-0.5 text-[10px] font-mono">
+                <div className="flex items-center justify-between">
+                  <span className="text-dim">Ticket</span>
+                  <span className="text-mut">#{pos.ticket}</span>
+                </div>
+                <div className="flex items-center justify-between">
+                  <span className="text-dim">Durée</span>
+                  <span className="text-mut">{formatDuration(pos.open_time)}</span>
+                </div>
+                <div className="flex items-center justify-between">
+                  <span className="text-dim">Entrée</span>
+                  <span className="text-txt">{formatPrice(pos.open_price, pos.symbol)}</span>
+                </div>
+                <div className="flex items-center justify-between">
+                  <span className="text-dim">Actuel</span>
+                  <span className="text-txt">{formatPrice(pos.current_price, pos.symbol)}</span>
+                </div>
+              </div>
+
+              <div className="mt-1.5 flex items-center justify-between text-[10px] font-mono border-t border-line pt-1.5">
+                <span className={pos.sl > 0 ? 'text-bad/90' : 'text-dim'}>
+                  SL {pos.sl > 0 ? formatPrice(pos.sl, pos.symbol) : '—'}
+                </span>
+                <span className={pos.tp > 0 ? 'text-ok/90' : 'text-dim'}>
+                  TP {pos.tp > 0 ? formatPrice(pos.tp, pos.symbol) : '—'}
+                </span>
+                {pending && (
+                  <span className="inline-flex items-center gap-1 text-acc">
+                    <Loader2 className="w-3 h-3 animate-spin" /> SL/TP
+                  </span>
+                )}
+              </div>
+            </article>
+          );
+        })}
       </div>
-    </div>
+
+      {confirm && (
+        <div className="fixed inset-0 z-[90] flex items-center justify-center bg-black/70 backdrop-blur-sm p-4" role="dialog" aria-modal="true">
+          <div className="w-full max-w-sm rounded-xl border border-bad/40 bg-card shadow-2xl animate-view-in">
+            <div className="flex items-center justify-between px-4 h-11 border-b border-line">
+              <h2 className="text-sm font-semibold text-bad">Confirmer la clôture</h2>
+              <button type="button" onClick={() => !busy && setConfirm(null)} className="text-mut hover:text-txt" title="Fermer">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="p-4 text-xs text-mut leading-relaxed space-y-2">
+              {confirm.kind === 'one' ? (
+                <p>
+                  Clôturer la position <span className="font-mono text-txt">#{confirm.pos.ticket}</span>{' '}
+                  <span className="font-mono text-txt">{confirm.pos.symbol}</span>{' '}
+                  <span className={confirm.pos.side === 'BUY' ? 'text-ok font-mono' : 'text-bad font-mono'}>{confirm.pos.side}</span>{' '}
+                  <span className="font-mono text-txt">{confirm.pos.volume_lots.toFixed(2)} lot(s)</span> au marché ?
+                </p>
+              ) : (
+                <p>
+                  Clôturer <span className="text-bad font-semibold">{positions.length} position(s) ouverte(s)</span> au marché ? Cette action est
+                  irréversible et envoie des ordres réels au broker.
+                </p>
+              )}
+              <p className="text-[11px] text-dim">PnL flottant actuel : {formatSigned(confirm.kind === 'one' ? confirm.pos.profit_raw : totalRaw)} {cur}{isCent ? ` (${formatSigned(confirm.kind === 'one' ? confirm.pos.profit_standard : totalStd)} std)` : ''}.</p>
+            </div>
+            <div className="flex items-center justify-end gap-2 px-4 py-3 border-t border-line">
+              <button type="button" onClick={() => setConfirm(null)} className="btn-ghost" disabled={busy}>
+                Annuler
+              </button>
+              <button
+                type="button"
+                onClick={doClose}
+                disabled={busy}
+                className="inline-flex items-center gap-1.5 rounded-md px-3 h-8 text-xs font-semibold bg-bad text-white hover:bg-bad/90 disabled:opacity-40"
+              >
+                {busy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <X className="w-3.5 h-3.5" />}
+                {busy ? 'En cours…' : 'Clôturer'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </section>
   );
 }

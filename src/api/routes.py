@@ -1,6 +1,7 @@
 import asyncio
 import json
 import logging
+import re
 from collections import deque
 from datetime import datetime, timezone
 from pathlib import Path
@@ -51,6 +52,80 @@ _provider_started = False
 
 def get_provider() -> TelemetryProvider:
     return _provider
+
+
+_LOG_LINE_RE = re.compile(
+    r"^(?P<date>\d{4}-\d{2}-\d{2}) (?P<time>\d{2}:\d{2}:\d{2}),(?P<ms>\d{3}) "
+    r"(?P<level>[A-Z]+) (?P<logger>[\w\.]+) (?P<message>.*)$"
+)
+_LOG_SOURCE_LABELS = {
+    "src.risk.manager": "RiskManager",
+    "src.agents.agents": "RiskGuard/Agents",
+    "src.ml.model": "ML",
+    "src.main": "Orchestrator",
+    "src.brokers.mt5_exness.bridge": "MT5Bridge",
+    "src.api.routes": "Telemetry",
+    "src.api.app": "API",
+    "httpx": "HTTP",
+}
+_LOG_TAIL_NOISE = ("stale ticks", "health: kill_switch active")
+_TRADE_HINTS = (
+    "position opened",
+    "position closed",
+    "order executed",
+    "order filled",
+    "order sent",
+    "trade executed",
+    "ticket=",
+)
+
+
+def _parse_bot_log_line(line: str) -> LogEntry | None:
+    """Convertit une ligne du fichier bot.log en LogEntry normalisée (lecture seule)."""
+    raw = line.rstrip("\r\n")
+    if not raw.strip():
+        return None
+    match = _LOG_LINE_RE.match(raw)
+    if not match:
+        return None
+    raw_level = match.group("level").upper()
+    logger_name = match.group("logger")
+    message = match.group("message").strip()
+    try:
+        naive = datetime.strptime(f"{match.group('date')} {match.group('time')}", "%Y-%m-%d %H:%M:%S")
+        naive = naive.replace(microsecond=int(match.group("ms")) * 1000)
+        ts = naive.astimezone().astimezone(timezone.utc)
+    except ValueError:
+        ts = datetime.now(timezone.utc)
+    if raw_level in ("ERROR", "CRITICAL", "FATAL"):
+        level = LogLevel.ERROR
+    elif raw_level in ("WARNING", "WARN"):
+        level = LogLevel.WARN
+    else:
+        level = LogLevel.INFO
+    lower = message.lower()
+    if "kill switch" in lower or "kill-switch" in lower:
+        level = LogLevel.RISK
+    elif any(hint in lower for hint in _TRADE_HINTS):
+        level = LogLevel.TRADE
+    elif logger_name == "src.risk.manager" and level == LogLevel.WARN:
+        level = LogLevel.RISK
+    source = _LOG_SOURCE_LABELS.get(logger_name, logger_name.rsplit(".", 1)[-1])
+    return LogEntry(
+        timestamp=ts,
+        level=level,
+        source=source,
+        message=message,
+        metadata={"origin": "bot.log", "logger": logger_name, "raw_level": raw_level},
+    )
+
+
+def _enabled_symbols(provider: TelemetryProvider) -> list[str]:
+    try:
+        symbols = list(provider.get_symbols())
+    except Exception:
+        symbols = []
+    return symbols or ["EURUSDc", "XAUUSDc", "BTCUSDc"]
 
 
 async def _broadcast(event: dict) -> None:
@@ -113,10 +188,10 @@ async def get_state() -> dict[str, Any]:
     health = _provider.get_system_health()
     positions = _provider.get_positions()
     candles = {}
-    for sym in ["EURUSDc", "XAUUSDc", "BTCUSDc"]:
-        candles[sym] = [c.model_dump(mode="json") for c in _provider.get_candles(sym, "M1", 200)]
     signals = {}
-    for sym in ["EURUSDc", "XAUUSDc", "BTCUSDc"]:
+    timeframe = _provider.get_config().timeframe or "M5"
+    for sym in _enabled_symbols(_provider):
+        candles[sym] = [c.model_dump(mode="json") for c in _provider.get_candles(sym, timeframe, 200)]
         signals[sym] = [s.model_dump(mode="json") for s in _provider.get_signals(sym, 50)]
     return {
         "account": account.model_dump(mode="json"),
@@ -252,11 +327,12 @@ async def ws_telemetry(ws: WebSocket) -> None:
             },
             "timestamp": datetime.now(timezone.utc).isoformat(),
         }).decode())
-        for sym in ["EURUSDc", "XAUUSDc", "BTCUSDc"]:
+        timeframe = _provider.get_config().timeframe or "M5"
+        for sym in _enabled_symbols(_provider):
             try:
                 await ws.send_text(orjson.dumps({
                     "topic": "candles",
-                    "payload": {"symbol": sym, "candles": [c.model_dump(mode="json") for c in _provider.get_candles(sym, "M1", 200)]},
+                    "payload": {"symbol": sym, "timeframe": timeframe, "candles": [c.model_dump(mode="json") for c in _provider.get_candles(sym, timeframe, 200)]},
                     "timestamp": datetime.now(timezone.utc).isoformat(),
                 }).decode())
                 await ws.send_text(orjson.dumps({
@@ -305,21 +381,84 @@ class RealTelemetryProvider(TelemetryProvider):
         self._equity_curve: deque[float] = deque(maxlen=1000)
         self._last_signal_key: tuple | None = None
         self._last_error_seen: str | None = None
+        self._log_file: str | None = getattr(settings, "log_file", None) or None
+        self._log_offset: int = 0
+        self._log_seeded: bool = False
 
     def _symbol_with_suffix(self, symbol: str) -> str:
         s = (symbol or "").upper().strip()
-        suffix = self._suffix.upper()
-        if suffix and s.endswith(suffix) and len(s) > len(suffix):
-            s = s[: -len(suffix)]
-        if s.endswith("USD"):
-            return f"{s}{self._suffix}"
-        return s
+        suffix = (self._suffix or "").upper()
+        if not s or not suffix:
+            return s
+        if s.endswith(suffix) and len(s) > len(suffix):
+            return f"{s[:-len(suffix)]}{self._suffix}"
+        return f"{s}{self._suffix}"
 
-    def _add_log(self, level: LogLevel, source: str, message: str, metadata: dict | None = None) -> None:
-        entry = LogEntry(timestamp=datetime.now(timezone.utc), level=level, source=source, message=message, metadata=metadata or {})
+    def get_symbols(self) -> list[str]:
+        raw_symbols = getattr(self._settings, "symbol_list", None) or []
+        return [self._symbol_with_suffix(sym) for sym in raw_symbols]
+
+    def _emit_log_entry(self, entry: LogEntry) -> None:
         self._logs.insert(0, entry)
         del self._logs[1000:]
         self._notify({"topic": "log", "payload": entry.model_dump(mode="json")})
+
+    def _add_log(self, level: LogLevel, source: str, message: str, metadata: dict | None = None) -> None:
+        entry = LogEntry(timestamp=datetime.now(timezone.utc), level=level, source=source, message=message, metadata=metadata or {})
+        self._emit_log_entry(entry)
+
+    def _seed_log_tail(self, path: Path, max_entries: int = 200, max_bytes: int = 512 * 1024) -> None:
+        """Charge un extrait récent du fichier bot.log (filtré du bruit watchdog) dans le flux."""
+        try:
+            size = path.stat().st_size
+        except OSError:
+            return
+        start = max(0, size - max_bytes)
+        try:
+            with path.open("r", encoding="utf-8", errors="replace") as fh:
+                if start > 0:
+                    fh.seek(start)
+                    fh.readline()
+                lines = fh.readlines()
+                self._log_offset = fh.tell()
+        except OSError:
+            return
+        entries: list[LogEntry] = []
+        for line in lines:
+            if any(noise in line for noise in _LOG_TAIL_NOISE):
+                continue
+            entry = _parse_bot_log_line(line)
+            if entry is not None:
+                entries.append(entry)
+        for entry in entries[-max_entries:]:
+            self._logs.insert(0, entry)
+        del self._logs[1000:]
+        for entry in entries[-max_entries:]:
+            self._notify({"topic": "log", "payload": entry.model_dump(mode="json")})
+
+    def _tail_log_file(self, path: Path) -> None:
+        try:
+            size = path.stat().st_size
+            if size < self._log_offset:
+                self._log_offset = 0
+            with path.open("r", encoding="utf-8", errors="replace") as fh:
+                fh.seek(self._log_offset)
+                while True:
+                    pos = fh.tell()
+                    line = fh.readline()
+                    if not line:
+                        break
+                    if not line.endswith("\n"):
+                        fh.seek(pos)
+                        break
+                    self._log_offset = fh.tell()
+                    if any(noise in line for noise in _LOG_TAIL_NOISE):
+                        continue
+                    entry = _parse_bot_log_line(line)
+                    if entry is not None:
+                        self._emit_log_entry(entry)
+        except OSError:
+            pass
 
     def _notify(self, event: dict) -> None:
         for cb in self._callbacks:
@@ -469,15 +608,28 @@ class RealTelemetryProvider(TelemetryProvider):
                 if account.equity_standard:
                     self._equity_curve.append(float(account.equity_standard))
                 self._notify({"topic": "account", "payload": account.model_dump(mode="json")})
+                # Diffuse l'état de santé (kill-switch, lag, ping) pour que l'UI ne reste pas figée
+                self._notify({"topic": "health", "payload": self.get_system_health().model_dump(mode="json")})
             except asyncio.CancelledError:
                 break
             except Exception:
                 await asyncio.sleep(1)
 
     async def _log_loop(self) -> None:
+        log_path = getattr(self, "_log_file", None)
+        first = True
         while self._running:
             try:
-                await asyncio.sleep(10)
+                await asyncio.sleep(0.5 if first else 2)
+                if log_path:
+                    path = Path(log_path)
+                    if path.exists():
+                        if not getattr(self, "_log_seeded", False):
+                            self._seed_log_tail(path)
+                            self._log_seeded = True
+                        else:
+                            self._tail_log_file(path)
+                first = False
                 snap = self._orchestrator.state.snapshot()
                 last_error = snap.get("last_error")
                 if last_error and str(last_error) != self._last_error_seen:
@@ -630,6 +782,8 @@ class RealTelemetryProvider(TelemetryProvider):
         return BotConfigPayload(
             symbol=self._settings.symbol_list[0] if self._settings.symbol_list else "EURUSD",
             symbol_suffix=self._suffix,
+            symbols=self.get_symbols() or ["EURUSDc", "XAUUSDc", "BTCUSDc"],
+            signal_engine_mode=getattr(self._settings, "signal_engine_mode", "OFF"),
             timeframe=self._settings.timeframe,
             risk_per_trade_pct=self._settings.risk_per_trade_pct,
             max_daily_loss_pct=self._settings.max_daily_loss_pct,

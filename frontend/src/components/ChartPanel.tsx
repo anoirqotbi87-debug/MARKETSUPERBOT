@@ -1,27 +1,36 @@
-import { useEffect, useRef, useState, useCallback } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  ColorType,
+  LineStyle,
+  createChart,
+  type IChartApi,
+  type IPriceLine,
+  type ISeriesApi,
+  type SeriesMarker,
+  type Time,
+  type UTCTimestamp,
+} from 'lightweight-charts';
+import {
+  CandlestickChart,
+  LineChart,
+  Maximize2,
+  Minimize2,
+  PanelRightClose,
+  PanelRightOpen,
+  Radio,
+} from 'lucide-react';
 import { useTelemetryStore } from '@/store/useTelemetryStore';
-import { createChart, ColorType, LineStyle, type IChartApi, type ISeriesApi, type IPriceLine, type UTCTimestamp } from 'lightweight-charts';
-import { Minimize2, Maximize2, LineChart, CandlestickChart } from 'lucide-react';
 import { api } from '@/services/api';
-import type { Symbol, Timeframe, ImpactEstimate } from '@/types/telemetry';
-
-const SYMBOLS: Symbol[] = ['EURUSDc', 'XAUUSDc', 'BTCUSDc'];
-const TIMEFRAMES: Timeframe[] = ['M1', 'M5', 'M15', 'H1', 'H4', 'D1'];
+import {
+  DEFAULT_SYMBOLS,
+  TIMEFRAMES,
+  type ImpactEstimate,
+  type Timeframe,
+} from '@/types/telemetry';
+import { cn, formatPrice, specFor } from '@/lib/format';
+import { useValueFlash } from '@/hooks/useValueFlash';
 
 const TF_SECONDS: Record<Timeframe, number> = { M1: 60, M5: 300, M15: 900, H1: 3600, H4: 14400, D1: 86400 };
-
-const SYMBOL_SPECS: Record<string, { digits: number; point: number; contract: number }> = {
-  EURUSDc: { digits: 5, point: 0.00001, contract: 100000 },
-  EURUSD: { digits: 5, point: 0.00001, contract: 100000 },
-  XAUUSDc: { digits: 2, point: 0.01, contract: 100 },
-  XAUUSD: { digits: 2, point: 0.01, contract: 100 },
-  BTCUSDc: { digits: 2, point: 0.01, contract: 1 },
-  BTCUSD: { digits: 2, point: 0.01, contract: 1 },
-};
-
-function specFor(symbol: string) {
-  return SYMBOL_SPECS[symbol] ?? (symbol.includes('XAU') || symbol.includes('BTC') ? { digits: 2, point: 0.01, contract: symbol.includes('XAU') ? 100 : 1 } : { digits: 5, point: 0.00001, contract: 100000 });
-}
 
 interface DragPreview {
   x: number;
@@ -32,11 +41,20 @@ interface DragPreview {
   impact: ImpactEstimate;
 }
 
+function spreadLimitFor(symbol: string, config: ReturnType<typeof useTelemetryStore.getState>['config']): number | null {
+  if (!config) return null;
+  const s = symbol.toUpperCase();
+  if ((s.includes('XAU') || s.includes('XAG')) && config.max_spread_points_metals != null) return config.max_spread_points_metals;
+  if ((s.includes('BTC') || s.includes('ETH')) && config.max_spread_points_crypto != null) return config.max_spread_points_crypto;
+  return config.max_spread_points;
+}
+
 export function ChartPanel() {
   const containerRef = useRef<HTMLDivElement>(null);
   const chartRef = useRef<IChartApi | null>(null);
   const candleSeriesRef = useRef<ISeriesApi<'Candlestick'> | null>(null);
   const equitySeriesRef = useRef<ISeriesApi<'Line'> | null>(null);
+  const volumeSeriesRef = useRef<ISeriesApi<'Histogram'> | null>(null);
   const linesRef = useRef<Map<number, { entry: IPriceLine; sl: IPriceLine | null; tp: IPriceLine | null }>>(new Map());
   const lastCandleDataRef = useRef<Array<{ time: UTCTimestamp; open: number; high: number; low: number; close: number }>>([]);
   const prevSymbolRef = useRef<string>('');
@@ -51,14 +69,19 @@ export function ChartPanel() {
   const positions = useTelemetryStore((s) => s.positions);
   const equityCurve = useTelemetryStore((s) => s.equityCurve);
   const account = useTelemetryStore((s) => s.account);
+  const config = useTelemetryStore((s) => s.config);
   const ticks = useTelemetryStore((s) => s.ticks);
   const showMlMarkers = useTelemetryStore((s) => s.showMlMarkers);
+  const showVolume = useTelemetryStore((s) => s.showVolume);
   const lastLevelsError = useTelemetryStore((s) => s.lastLevelsError);
   const health = useTelemetryStore((s) => s.health);
+  const rightPanelOpen = useTelemetryStore((s) => s.rightPanelOpen);
   const setSelectedSymbol = useTelemetryStore((s) => s.setSelectedSymbol);
   const setSelectedTimeframe = useTelemetryStore((s) => s.setSelectedTimeframe);
   const setChartType = useTelemetryStore((s) => s.setChartType);
   const setShowMlMarkers = useTelemetryStore((s) => s.setShowMlMarkers);
+  const setShowVolume = useTelemetryStore((s) => s.setShowVolume);
+  const toggleRightPanel = useTelemetryStore((s) => s.toggleRightPanel);
   const beginLevelsOptimistic = useTelemetryStore((s) => s.beginLevelsOptimistic);
   const rollbackLevels = useTelemetryStore((s) => s.rollbackLevels);
 
@@ -66,94 +89,208 @@ export function ChartPanel() {
   const [dragPreview, setDragPreview] = useState<DragPreview | null>(null);
 
   const spec = specFor(selectedSymbol);
-  const symbolCandles = candlesMap.get(selectedSymbol) ?? [];
-  const symbolSignals = signalsMap.get(selectedSymbol) ?? [];
-  const symbolPositions = positions.filter((p) => p.symbol === selectedSymbol);
+  const symbolCandles = useMemo(() => candlesMap.get(selectedSymbol) ?? [], [candlesMap, selectedSymbol]);
+  const symbolSignals = useMemo(() => signalsMap.get(selectedSymbol) ?? [], [signalsMap, selectedSymbol]);
+  const symbolPositions = useMemo(() => positions.filter((p) => p.symbol === selectedSymbol), [positions, selectedSymbol]);
   const tick = ticks.get(selectedSymbol);
   const centScale = account?.cent_scale && account.cent_scale > 0 ? account.cent_scale : 1;
   const isCent = centScale > 1;
   const currencyRaw = account?.currency ?? 'USD';
   const currencyStd = isCent ? (currencyRaw === 'USC' ? 'USD' : currencyRaw.replace(/C$/, '')) : currencyRaw;
 
-  const estimateImpact = useCallback((side: string, entry: number, volume: number, sl: number, tp: number, symbol: string): ImpactEstimate => {
-    const contract = specFor(symbol).contract;
-    const dir = side === 'BUY' ? 1 : -1;
-    const lossRaw = sl > 0 ? dir * (sl - entry) * volume * contract : 0;
-    const profitRaw = tp > 0 ? dir * (tp - entry) * volume * contract : 0;
-    return {
-      estimated_loss_raw: Math.round(lossRaw * 100) / 100,
-      estimated_loss_standard: Math.round((lossRaw / centScale) * 100) / 100,
-      estimated_profit_raw: Math.round(profitRaw * 100) / 100,
-      estimated_profit_standard: Math.round((profitRaw / centScale) * 100) / 100,
+  const availableSymbols = useMemo(() => {
+    const ordered: string[] = [];
+    const add = (s: string) => {
+      if (s && !ordered.includes(s)) ordered.push(s);
     };
-  }, [centScale]);
+    (config?.symbols ?? []).forEach(add);
+    DEFAULT_SYMBOLS.forEach(add);
+    candlesMap.forEach((_, s) => add(s));
+    positions.forEach((p) => add(p.symbol));
+    add(selectedSymbol);
+    return ordered;
+  }, [config?.symbols, candlesMap, positions, selectedSymbol]);
 
+  const estimateImpact = useCallback(
+    (side: string, entry: number, volume: number, sl: number, tp: number, symbol: string): ImpactEstimate => {
+      const contract = specFor(symbol).contract;
+      const dir = side === 'BUY' ? 1 : -1;
+      const lossRaw = sl > 0 ? dir * (sl - entry) * volume * contract : 0;
+      const profitRaw = tp > 0 ? dir * (tp - entry) * volume * contract : 0;
+      return {
+        estimated_loss_raw: Math.round(lossRaw * 100) / 100,
+        estimated_loss_standard: Math.round((lossRaw / centScale) * 100) / 100,
+        estimated_profit_raw: Math.round(profitRaw * 100) / 100,
+        estimated_profit_standard: Math.round((profitRaw / centScale) * 100) / 100,
+      };
+    },
+    [centScale]
+  );
+
+  // Création du graphique (une fois) + ResizeObserver sans réinitialiser les données
   useEffect(() => {
-    if (!containerRef.current) return;
-    const chart = createChart(containerRef.current, {
-      layout: { background: { type: ColorType.Solid, color: '#0b0f14' }, textColor: '#8b98a9', fontFamily: "'JetBrains Mono', monospace", fontSize: 11 },
-      grid: { vertLines: { color: '#243142' }, horzLines: { color: '#243142' } },
-      rightPriceScale: { borderColor: '#243142' },
-      timeScale: { borderColor: '#243142', timeVisible: true, secondsVisible: false, rightOffset: 5 },
-      crosshair: { mode: 1 },
+    const el = containerRef.current;
+    if (!el) return;
+    const initialSpec = specFor(useTelemetryStore.getState().selectedSymbol);
+    const chart = createChart(el, {
+      width: Math.max(el.clientWidth, 1),
+      height: Math.max(el.clientHeight, 1),
+      layout: {
+        background: { type: ColorType.Solid, color: '#090C10' },
+        textColor: '#8B98A9',
+        fontFamily: "'JetBrains Mono', ui-monospace, monospace",
+        fontSize: 11,
+      },
+      grid: {
+        vertLines: { color: 'rgba(255,255,255,0.035)' },
+        horzLines: { color: 'rgba(255,255,255,0.035)' },
+      },
+      rightPriceScale: { borderColor: 'rgba(255,255,255,0.07)' },
+      timeScale: { borderColor: 'rgba(255,255,255,0.07)', timeVisible: true, secondsVisible: false, rightOffset: 6 },
+      crosshair: {
+        mode: 1,
+        vertLine: { color: 'rgba(59,130,246,0.45)', width: 1, labelBackgroundColor: '#1D4ED8' },
+        horzLine: { color: 'rgba(59,130,246,0.45)', width: 1, labelBackgroundColor: '#1D4ED8' },
+      },
+      handleScroll: true,
+      handleScale: true,
     });
     chartRef.current = chart;
+
     const candleSeries = chart.addCandlestickSeries({
-      upColor: '#3fb950', downColor: '#f85149', borderUpColor: '#3fb950', borderDownColor: '#f85149', wickUpColor: '#3fb950', wickDownColor: '#f85149',
-      priceFormat: { type: 'price', precision: spec.digits, minMove: spec.point },
+      upColor: '#10B981',
+      downColor: '#EF4444',
+      borderUpColor: '#10B981',
+      borderDownColor: '#EF4444',
+      wickUpColor: '#10B981',
+      wickDownColor: '#EF4444',
+      priceFormat: { type: 'price', precision: initialSpec.digits, minMove: initialSpec.point },
     });
     candleSeriesRef.current = candleSeries;
-    const equitySeries = chart.addLineSeries({ color: '#2f81f7', lineWidth: 2, priceFormat: { type: 'price', precision: 2, minMove: 0.01 }, visible: false });
-    equitySeriesRef.current = equitySeries;
-    const ro = new ResizeObserver(() => {
-      if (containerRef.current) {
-        const w = containerRef.current.clientWidth;
-        const h = containerRef.current.clientHeight;
-        chart.resize(w, h);
-        const last = lastCandleDataRef.current;
-        if (w > 0 && h > 0 && last.length > 0) candleSeries.setData(last);
-      }
+
+    const volumeSeries = chart.addHistogramSeries({
+      priceFormat: { type: 'volume' },
+      priceScaleId: 'volume',
+      color: 'rgba(59,130,246,0.35)',
+      lastValueVisible: false,
+      priceLineVisible: false,
     });
-    ro.observe(containerRef.current);
+    chart.priceScale('volume').applyOptions({ scaleMargins: { top: 0.82, bottom: 0 } });
+    volumeSeriesRef.current = volumeSeries;
+
+    const equitySeries = chart.addLineSeries({
+      color: '#3B82F6',
+      lineWidth: 2,
+      priceFormat: { type: 'price', precision: 2, minMove: 0.01 },
+      visible: false,
+    });
+    equitySeriesRef.current = equitySeries;
+
+    let frame = 0;
+    const ro = new ResizeObserver(() => {
+      if (frame) cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => {
+        const node = containerRef.current;
+        if (!node || !chartRef.current) return;
+        const w = node.clientWidth;
+        const h = node.clientHeight;
+        if (w > 0 && h > 0) chartRef.current.resize(w, h);
+      });
+    });
+    ro.observe(el);
+
     return () => {
+      if (frame) cancelAnimationFrame(frame);
       ro.disconnect();
-      linesRef.current.forEach((l) => { candleSeries.removePriceLine(l.entry); if (l.sl) candleSeries.removePriceLine(l.sl); if (l.tp) candleSeries.removePriceLine(l.tp); });
+      linesRef.current.forEach((l) => {
+        candleSeries.removePriceLine(l.entry);
+        if (l.sl) candleSeries.removePriceLine(l.sl);
+        if (l.tp) candleSeries.removePriceLine(l.tp);
+      });
       linesRef.current.clear();
       chart.remove();
       chartRef.current = null;
       candleSeriesRef.current = null;
       equitySeriesRef.current = null;
+      volumeSeriesRef.current = null;
     };
   }, []);
 
   useEffect(() => {
-    const series = candleSeriesRef.current;
-    if (!series) return;
-    series.applyOptions({ priceFormat: { type: 'price', precision: spec.digits, minMove: spec.point } });
-  }, [selectedSymbol, spec.digits, spec.point]);
+    candleSeriesRef.current?.applyOptions({
+      priceFormat: { type: 'price', precision: spec.digits, minMove: spec.point },
+    });
+  }, [spec.digits, spec.point]);
 
+  useEffect(() => {
+    if (!isFullscreen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setIsFullscreen(false);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [isFullscreen]);
+
+  // Données bougies + volumes + marqueurs signaux
   useEffect(() => {
     const series = candleSeriesRef.current;
     if (!series) return;
     const byTime = new Map<number, (typeof symbolCandles)[number]>();
     symbolCandles.forEach((c) => byTime.set(c.time, c));
-    const data = [...byTime.values()].sort((a, b) => a.time - b.time).map((c) => ({ time: c.time as UTCTimestamp, open: c.open, high: c.high, low: c.low, close: c.close }));
+    const sorted = [...byTime.values()].sort((a, b) => a.time - b.time);
+    const data = sorted.map((c) => ({
+      time: c.time as UTCTimestamp,
+      open: c.open,
+      high: c.high,
+      low: c.low,
+      close: c.close,
+    }));
     lastCandleDataRef.current = data;
     series.setData(data);
-    if (data.length > 0 && chartRef.current && (prevSymbolRef.current !== selectedSymbol || prevCandleLenRef.current === 0)) {
-      chartRef.current.timeScale().setVisibleRange({ from: data[0].time, to: data[data.length - 1].time });
+
+    const volume = volumeSeriesRef.current;
+    if (volume) {
+      volume.setData(
+        sorted.map((c) => ({
+          time: c.time as UTCTimestamp,
+          value: c.volume,
+          color: c.close >= c.open ? 'rgba(16,185,129,0.32)' : 'rgba(239,68,68,0.32)',
+        }))
+      );
+    }
+
+    const symbolChanged = prevSymbolRef.current !== selectedSymbol;
+    if (data.length > 0 && chartRef.current && (symbolChanged || prevCandleLenRef.current === 0)) {
+      chartRef.current.timeScale().fitContent();
     }
     prevSymbolRef.current = selectedSymbol;
     prevCandleLenRef.current = data.length;
-    if (showMlMarkers) {
-      const times = new Set(data.map((d) => d.time as number));
-      const markers = symbolSignals
-        .filter((s) => s.signal !== 'NONE' && times.has(s.time))
+
+    if (showMlMarkers && data.length > 0) {
+      const times = data.map((d) => d.time as number);
+      const snapToCandle = (t: number): number => {
+        let lo = 0;
+        let hi = times.length - 1;
+        let res = times[0];
+        while (lo <= hi) {
+          const mid = (lo + hi) >> 1;
+          if (times[mid] <= t) {
+            res = times[mid];
+            lo = mid + 1;
+          } else {
+            hi = mid - 1;
+          }
+        }
+        return res;
+      };
+      const markers: SeriesMarker<Time>[] = symbolSignals
+        .filter((s) => s.signal !== 'NONE')
+        .slice(-30)
         .sort((a, b) => a.time - b.time)
         .map((s) => ({
-          time: s.time as UTCTimestamp,
+          time: snapToCandle(s.time) as UTCTimestamp,
           position: (s.signal === 'BUY' ? 'belowBar' : 'aboveBar') as 'belowBar' | 'aboveBar',
-          color: s.signal === 'BUY' ? '#3fb950' : '#f85149',
+          color: s.signal === 'BUY' ? '#10B981' : '#EF4444',
           shape: (s.signal === 'BUY' ? 'arrowUp' : 'arrowDown') as 'arrowUp' | 'arrowDown',
           text: `${s.signal} ${(s.confidence * 100).toFixed(0)}%`,
         }));
@@ -161,8 +298,9 @@ export function ChartPanel() {
     } else {
       series.setMarkers([]);
     }
-  }, [symbolCandles, symbolSignals, showMlMarkers]);
+  }, [symbolCandles, symbolSignals, showMlMarkers, selectedSymbol]);
 
+  // Courbe d'équité
   useEffect(() => {
     const series = equitySeriesRef.current;
     if (!series || equityCurve.length === 0) return;
@@ -177,8 +315,10 @@ export function ChartPanel() {
     const isEquity = chartType === 'equity';
     candleSeriesRef.current.applyOptions({ visible: !isEquity });
     equitySeriesRef.current.applyOptions({ visible: isEquity });
-  }, [chartType]);
+    volumeSeriesRef.current?.applyOptions({ visible: !isEquity && showVolume });
+  }, [chartType, showVolume]);
 
+  // Lignes d'entrée / SL / TP des positions du symbole courant
   useEffect(() => {
     const series = candleSeriesRef.current;
     if (!series) return;
@@ -186,28 +326,39 @@ export function ChartPanel() {
     const drag = dragRef.current;
     symbolPositions.forEach((pos) => {
       seen.add(pos.ticket);
-      const color = pos.side === 'BUY' ? '#3fb950' : '#f85149';
+      const color = pos.side === 'BUY' ? '#10B981' : '#EF4444';
       const existing = linesRef.current.get(pos.ticket);
-      const mk = (price: number, lineColor: string, style: LineStyle, title: string) => series.createPriceLine({
-        price, color: lineColor, lineWidth: 1, lineStyle: style, axisLabelVisible: true, title,
-      });
+      const mk = (price: number, lineColor: string, style: LineStyle, title: string) =>
+        series.createPriceLine({ price, color: lineColor, lineWidth: 1, lineStyle: style, axisLabelVisible: true, title });
       if (!existing) {
         linesRef.current.set(pos.ticket, {
           entry: mk(pos.open_price, color, LineStyle.Dashed, `Entry ${pos.ticket}`),
-          sl: pos.sl > 0 ? mk(pos.sl, '#f85149', LineStyle.Dotted, 'SL') : null,
-          tp: pos.tp > 0 ? mk(pos.tp, '#3fb950', LineStyle.Dotted, 'TP') : null,
+          sl: pos.sl > 0 ? mk(pos.sl, '#EF4444', LineStyle.Dotted, 'SL') : null,
+          tp: pos.tp > 0 ? mk(pos.tp, '#10B981', LineStyle.Dotted, 'TP') : null,
         });
         return;
       }
       existing.entry.applyOptions({ price: pos.open_price });
       if (pos.sl > 0) {
-        if (existing.sl) { if (!(drag && drag.ticket === pos.ticket && drag.kind === 'sl')) existing.sl.applyOptions({ price: pos.sl }); }
-        else existing.sl = mk(pos.sl, '#f85149', LineStyle.Dotted, 'SL');
-      } else if (existing.sl) { series.removePriceLine(existing.sl); existing.sl = null; }
+        if (existing.sl) {
+          if (!(drag && drag.ticket === pos.ticket && drag.kind === 'sl')) existing.sl.applyOptions({ price: pos.sl });
+        } else {
+          existing.sl = mk(pos.sl, '#EF4444', LineStyle.Dotted, 'SL');
+        }
+      } else if (existing.sl) {
+        series.removePriceLine(existing.sl);
+        existing.sl = null;
+      }
       if (pos.tp > 0) {
-        if (existing.tp) { if (!(drag && drag.ticket === pos.ticket && drag.kind === 'tp')) existing.tp.applyOptions({ price: pos.tp }); }
-        else existing.tp = mk(pos.tp, '#3fb950', LineStyle.Dotted, 'TP');
-      } else if (existing.tp) { series.removePriceLine(existing.tp); existing.tp = null; }
+        if (existing.tp) {
+          if (!(drag && drag.ticket === pos.ticket && drag.kind === 'tp')) existing.tp.applyOptions({ price: pos.tp });
+        } else {
+          existing.tp = mk(pos.tp, '#10B981', LineStyle.Dotted, 'TP');
+        }
+      } else if (existing.tp) {
+        series.removePriceLine(existing.tp);
+        existing.tp = null;
+      }
     });
     linesRef.current.forEach((lines, ticket) => {
       if (!seen.has(ticket)) {
@@ -219,6 +370,7 @@ export function ChartPanel() {
     });
   }, [symbolPositions]);
 
+  // Drag & drop des lignes SL/TP avec rollback automatique
   useEffect(() => {
     const container = containerRef.current;
     if (!container) return;
@@ -237,13 +389,22 @@ export function ChartPanel() {
       const p = Math.max(0, roundPx(price));
       drag.currentPrice = p;
       const lines = linesRef.current.get(drag.ticket);
-      const pos = symbolPositions.find((x) => x.ticket === drag.ticket) ?? useTelemetryStore.getState().positions.find((x) => x.ticket === drag.ticket);
+      const pos =
+        symbolPositions.find((x) => x.ticket === drag.ticket) ??
+        useTelemetryStore.getState().positions.find((x) => x.ticket === drag.ticket);
       if (lines && pos) {
         if (drag.kind === 'sl' && lines.sl) lines.sl.applyOptions({ price: p });
         if (drag.kind === 'tp' && lines.tp) lines.tp.applyOptions({ price: p });
         const sl = drag.kind === 'sl' ? p : pos.sl;
         const tp = drag.kind === 'tp' ? p : pos.tp;
-        setDragPreview({ x: e.clientX - rect.left, y, ticket: drag.ticket, kind: drag.kind, price: p, impact: estimateImpact(pos.side, pos.open_price, pos.volume_lots, sl, tp, pos.symbol) });
+        setDragPreview({
+          x: e.clientX - rect.left,
+          y,
+          ticket: drag.ticket,
+          kind: drag.kind,
+          price: p,
+          impact: estimateImpact(pos.side, pos.open_price, pos.volume_lots, sl, tp, pos.symbol),
+        });
       }
     };
     const onUp = async () => {
@@ -251,6 +412,7 @@ export function ChartPanel() {
       if (!drag) return;
       dragRef.current = null;
       setDragPreview(null);
+      container.style.cursor = '';
       const pos = useTelemetryStore.getState().positions.find((x) => x.ticket === drag.ticket);
       if (!pos) return;
       const prevSl = pos.sl ?? 0;
@@ -272,7 +434,7 @@ export function ChartPanel() {
         });
         if (!res.ok) {
           const rb = res.rollback_to ?? { sl: prevSl, tp: prevTp };
-          rollbackLevels(drag.ticket, rb.sl ?? prevSl, rb.tp ?? prevTp, `${res.error_code ?? 'REJECTED'}: ${res.message || 'Modification rejetee'}`);
+          rollbackLevels(drag.ticket, rb.sl ?? prevSl, rb.tp ?? prevTp, `${res.error_code ?? 'REJECTED'}: ${res.message || 'Modification rejetée'}`);
         }
       } catch (err) {
         rollbackLevels(drag.ticket, prevSl, prevTp, err instanceof Error ? err.message : 'Erreur modification SL/TP');
@@ -285,16 +447,19 @@ export function ChartPanel() {
       const rect = container.getBoundingClientRect();
       const y = e.clientY - rect.top;
       let best: { ticket: number; kind: 'sl' | 'tp'; price: number; dist: number } | null = null;
-      useTelemetryStore.getState().positions.filter((p) => p.symbol === selectedSymbol).forEach((pos) => {
-        (['sl', 'tp'] as const).forEach((kind) => {
-          const price = kind === 'sl' ? pos.sl : pos.tp;
-          if (!price || price <= 0) return;
-          const coord = series.priceToCoordinate(price);
-          if (coord === null) return;
-          const dist = Math.abs(coord - y);
-          if (dist <= 7 && (!best || dist < best.dist)) best = { ticket: pos.ticket, kind, price, dist };
+      useTelemetryStore
+        .getState()
+        .positions.filter((p) => p.symbol === selectedSymbol)
+        .forEach((pos) => {
+          (['sl', 'tp'] as const).forEach((kind) => {
+            const price = kind === 'sl' ? pos.sl : pos.tp;
+            if (!price || price <= 0) return;
+            const coord = series.priceToCoordinate(price);
+            if (coord === null) return;
+            const dist = Math.abs(coord - y);
+            if (dist <= 7 && (!best || dist < best.dist)) best = { ticket: pos.ticket, kind, price, dist };
+          });
         });
-      });
       if (best) {
         const b = best as { ticket: number; kind: 'sl' | 'tp'; price: number; dist: number };
         dragRef.current = { ticket: b.ticket, kind: b.kind, startPrice: b.price, currentPrice: b.price };
@@ -312,10 +477,14 @@ export function ChartPanel() {
     };
   }, [selectedSymbol, chartType, spec.digits, symbolPositions, estimateImpact, beginLevelsOptimistic, rollbackLevels, health?.bot_state]);
 
-  const currentPrice = symbolCandles.length > 0 ? symbolCandles[symbolCandles.length - 1].close : 0;
+  const lastCandle = symbolCandles.length > 0 ? symbolCandles[symbolCandles.length - 1] : null;
+  const currentPrice = lastCandle?.close ?? tick?.bid ?? 0;
   const prevClose = symbolCandles.length > 1 ? symbolCandles[symbolCandles.length - 2].close : currentPrice;
   const priceChange = prevClose ? ((currentPrice - prevClose) / prevClose) * 100 : 0;
-  const spreadPts = tick ? tick.spread_points : null;
+  const priceFlash = useValueFlash(currentPrice || null);
+  const spreadPts = tick?.spread_points ?? null;
+  const spreadLimit = spreadLimitFor(selectedSymbol, config);
+  const spreadExceeded = spreadPts !== null && spreadLimit !== null && spreadPts > spreadLimit;
 
   const fmtMoney = (raw: number) => {
     const std = raw / centScale;
@@ -325,48 +494,194 @@ export function ChartPanel() {
   };
 
   return (
-    <div className="flex flex-col flex-1 min-w-0 min-h-0 h-full bg-bg border-r border-line">
-      <div className="flex items-center justify-between flex-wrap gap-2 px-4 py-2 border-b border-line bg-card/50">
-        <div className="flex items-center gap-2">
-          <select value={selectedSymbol} onChange={(e) => setSelectedSymbol(e.target.value as Symbol)} className="px-2 py-1 bg-bg border border-line rounded text-sm font-mono focus:outline-none focus:border-acc">
-            {SYMBOLS.map((s) => <option key={s} value={s}>{s}</option>)}
+    <div className="flex flex-col flex-1 min-w-0 min-h-0 h-full bg-bg">
+      <div className="h-10 shrink-0 flex items-center justify-between gap-2 px-2.5 border-b border-line bg-card/40 overflow-x-auto md:overflow-hidden scrollbar-none">
+        <div className="flex items-center gap-1.5 min-w-0 shrink-0">
+          <select
+            value={selectedSymbol}
+            onChange={(e) => setSelectedSymbol(e.target.value)}
+            className="select-dark font-mono font-semibold text-txt min-w-[92px]"
+            title="Symbole"
+          >
+            {availableSymbols.map((s) => (
+              <option key={s} value={s}>
+                {s}
+              </option>
+            ))}
           </select>
-          <select value={selectedTimeframe} onChange={(e) => setSelectedTimeframe(e.target.value as Timeframe)} className="px-2 py-1 bg-bg border border-line rounded text-sm font-mono focus:outline-none focus:border-acc">
-            {TIMEFRAMES.map((tf) => <option key={tf} value={tf}>{tf}</option>)}
+          <select
+            value={selectedTimeframe}
+            onChange={(e) => setSelectedTimeframe(e.target.value as Timeframe)}
+            className="select-dark font-mono"
+            title={`Timeframe (données serveur : ${config?.timeframe ?? 'M5'})`}
+          >
+            {TIMEFRAMES.map((tf) => (
+              <option key={tf} value={tf}>
+                {tf}
+              </option>
+            ))}
           </select>
-          <div className="flex items-center gap-1 ml-2">
-            <button onClick={() => setChartType('candles')} title="Chandeliers" className={`px-2 py-1 rounded text-xs transition-colors ${chartType === 'candles' ? 'bg-acc/20 text-acc' : 'text-mut hover:text-txt'}`}><CandlestickChart className="w-4 h-4" /></button>
-            <button onClick={() => setChartType('equity')} title="Courbe d'equite" className={`px-2 py-1 rounded text-xs transition-colors ${chartType === 'equity' ? 'bg-acc/20 text-acc' : 'text-mut hover:text-txt'}`}><LineChart className="w-4 h-4" /></button>
-          </div>
-          <label className="flex items-center gap-1.5 text-xs text-mut ml-2 cursor-pointer">
-            <input type="checkbox" checked={showMlMarkers} onChange={(e) => setShowMlMarkers(e.target.checked)} className="w-3.5 h-3.5" /> ML
-          </label>
+          {config?.timeframe && selectedTimeframe !== config.timeframe && (
+            <span className="hidden xl:inline text-[9.5px] font-mono text-warn/80 whitespace-nowrap" title="Le backend ne fournit que le timeframe configuré">
+              flux {config.timeframe}
+            </span>
+          )}
+          <div className="w-px h-4 bg-line mx-0.5" />
+          <button
+            type="button"
+            onClick={() => setChartType('candles')}
+            title="Chandeliers"
+            className={cn('h-7 px-1.5 rounded-md transition-colors duration-150', chartType === 'candles' ? 'bg-acc/15 text-acc' : 'text-mut hover:text-txt hover:bg-white/[0.05]')}
+          >
+            <CandlestickChart className="w-4 h-4" />
+          </button>
+          <button
+            type="button"
+            onClick={() => setChartType('equity')}
+            title="Courbe d'équité"
+            className={cn('h-7 px-1.5 rounded-md transition-colors duration-150', chartType === 'equity' ? 'bg-acc/15 text-acc' : 'text-mut hover:text-txt hover:bg-white/[0.05]')}
+          >
+            <LineChart className="w-4 h-4" />
+          </button>
+          <div className="w-px h-4 bg-line mx-0.5" />
+          <button
+            type="button"
+            onClick={() => setShowMlMarkers(!showMlMarkers)}
+            title="Indicateur : marqueurs de signaux ML"
+            className={cn(
+              'h-6 px-2 rounded-md border text-[10px] font-mono transition-colors duration-150',
+              showMlMarkers ? 'border-acc/40 bg-acc/10 text-acc' : 'border-line text-dim hover:text-mut'
+            )}
+          >
+            ML
+          </button>
+          <button
+            type="button"
+            onClick={() => setShowVolume(!showVolume)}
+            title="Indicateur : volume"
+            className={cn(
+              'h-6 px-2 rounded-md border text-[10px] font-mono transition-colors duration-150',
+              showVolume ? 'border-acc/40 bg-acc/10 text-acc' : 'border-line text-dim hover:text-mut'
+            )}
+          >
+            VOL
+          </button>
         </div>
-        <div className="flex items-center gap-4">
-          <span className="text-xs text-mut">Spread: <span className="font-mono text-acc">{spreadPts !== null ? `${spreadPts} pts` : '—'}</span></span>
-          <div className={`flex items-center gap-1 font-mono text-sm ${priceChange >= 0 ? 'text-ok' : 'text-bad'}`}>
-            {currentPrice ? currentPrice.toFixed(spec.digits) : '—'}
-            <span className="text-xs">({priceChange >= 0 ? '+' : ''}{priceChange.toFixed(2)}%)</span>
-          </div>
-          <button onClick={() => setIsFullscreen(!isFullscreen)} className="p-1 rounded hover:bg-line transition-colors text-mut hover:text-txt">
-            {isFullscreen ? <Minimize2 className="w-4 h-4" /> : <Maximize2 className="w-4 h-4" />}
+
+        <div className="flex items-center gap-2.5 shrink-0">
+          <span
+            className={cn('hidden md:inline-flex items-center gap-1 text-[11px] font-mono whitespace-nowrap', spreadExceeded ? 'text-bad' : 'text-mut')}
+            title={spreadLimit !== null ? `Spread courant vs limite ${spreadLimit} pts` : 'Spread courant'}
+          >
+            Spread <span className={spreadExceeded ? 'text-bad font-semibold' : 'text-acc'}>{spreadPts !== null ? `${spreadPts} pts` : '—'}</span>
+            {spreadLimit !== null && <span className="text-dim">/ {spreadLimit}</span>}
+          </span>
+          <span
+            className={cn(
+              'flex items-center gap-1 font-mono text-xs font-semibold whitespace-nowrap rounded px-1',
+              currentPrice && priceChange >= 0 ? 'text-ok' : currentPrice ? 'text-bad' : 'text-mut',
+              priceFlash === 'up' && 'animate-flash-up',
+              priceFlash === 'down' && 'animate-flash-down'
+            )}
+            title={`Dernier prix ${selectedSymbol}`}
+          >
+            {currentPrice ? formatPrice(currentPrice, selectedSymbol) : '—'}
+            <span className="text-[10px] font-normal opacity-80">
+              ({priceChange >= 0 ? '+' : ''}
+              {priceChange.toFixed(2)}%)
+            </span>
+          </span>
+          <button
+            type="button"
+            onClick={toggleRightPanel}
+            className="p-1 rounded-md hover:bg-white/[0.06] text-mut hover:text-txt transition-colors hidden md:inline-flex"
+            title={rightPanelOpen ? 'Rétracter le panneau droit' : 'Déployer le panneau droit'}
+          >
+            {rightPanelOpen ? <PanelRightClose className="w-4 h-4" /> : <PanelRightOpen className="w-4 h-4" />}
+          </button>
+          <button
+            type="button"
+            onClick={() => setIsFullscreen(true)}
+            className="p-1 rounded-md hover:bg-white/[0.06] text-mut hover:text-txt transition-colors"
+            title="Plein écran"
+          >
+            <Maximize2 className="w-4 h-4" />
           </button>
         </div>
       </div>
+
       {lastLevelsError && (
-        <div className="px-4 py-1.5 text-xs font-mono bg-bad/10 border-b border-bad/30 text-bad">SL/TP rollback: {lastLevelsError}</div>
+        <div className="shrink-0 px-3 py-1 text-[11px] font-mono bg-bad/10 border-b border-bad/30 text-bad truncate" title={lastLevelsError}>
+          SL/TP rollback : {lastLevelsError}
+        </div>
       )}
-      {symbolPositions.length > 0 && (
-        <div className="px-4 py-1 text-[11px] text-mut border-b border-line bg-card/30">Glissez les lignes SL/TP (rouge/vert) pour modifier les niveaux — rollback automatique en cas de rejet.</div>
+      {symbolPositions.length > 0 && !lastLevelsError && (
+        <div className="shrink-0 px-3 h-5 flex items-center text-[10px] text-dim border-b border-line bg-card/25">
+          Glissez les lignes SL/TP (rouge/vert) pour modifier les niveaux — rollback automatique en cas de rejet.
+        </div>
       )}
+
       <div className="flex-1 relative min-h-0 min-w-0">
-        <div ref={containerRef} className={`absolute inset-0 ${isFullscreen ? 'fixed inset-0 z-50 bg-bg' : ''}`} />
+        <div
+          ref={containerRef}
+          className={cn('absolute inset-0', isFullscreen && 'fixed inset-0 z-[70] bg-bg')}
+          title="Graphique Lightweight Charts — glissez les lignes SL/TP pour les modifier"
+        />
+
+        {lastCandle && (
+          <div className="absolute left-2.5 top-2 z-10 pointer-events-none rounded-lg border border-line bg-card/75 backdrop-blur-sm px-2.5 py-1.5">
+            <div className="flex items-center gap-1.5 text-[10px] font-mono text-mut leading-none">
+              <Radio className="w-3 h-3 text-acc" />
+              <span className="font-semibold text-txt">{selectedSymbol}</span>
+              <span className="text-dim">·</span>
+              <span>{config?.timeframe ?? selectedTimeframe}</span>
+              {chartType === 'equity' && <span className="text-acc">· ÉQUITÉ</span>}
+            </div>
+            {chartType === 'candles' && (
+              <div className="mt-1 flex items-center gap-2 text-[10px] font-mono leading-none">
+                <span className="text-dim">O</span>
+                <span>{formatPrice(lastCandle.open, selectedSymbol)}</span>
+                <span className="text-dim">H</span>
+                <span>{formatPrice(lastCandle.high, selectedSymbol)}</span>
+                <span className="text-dim">L</span>
+                <span>{formatPrice(lastCandle.low, selectedSymbol)}</span>
+                <span className="text-dim">C</span>
+                <span className={lastCandle.close >= lastCandle.open ? 'text-ok' : 'text-bad'}>{formatPrice(lastCandle.close, selectedSymbol)}</span>
+              </div>
+            )}
+          </div>
+        )}
+
+        {isFullscreen && (
+          <button
+            type="button"
+            onClick={() => setIsFullscreen(false)}
+            className="absolute top-2 right-2 z-[75] h-8 px-2.5 rounded-md border border-line bg-card/90 text-mut hover:text-txt text-xs inline-flex items-center gap-1.5"
+            title="Quitter le plein écran (Échap)"
+          >
+            <Minimize2 className="w-4 h-4" /> Quitter
+          </button>
+        )}
+
+        {symbolCandles.length === 0 && (
+          <div className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-1.5 pointer-events-none text-mut">
+            <CandlestickChart className="w-8 h-8 opacity-30" />
+            <p className="text-xs font-medium">En attente des bougies {selectedSymbol}…</p>
+            <p className="text-[10px] text-dim font-mono">Flux MT5 · timeframe configuré {config?.timeframe ?? 'M5'}</p>
+          </div>
+        )}
+
         {dragPreview && (
-          <div className="absolute z-20 pointer-events-none bg-card border border-acc rounded-lg px-3 py-2 font-mono text-[11px] shadow-xl" style={{ left: dragPreview.x + 14, top: Math.max(8, dragPreview.y - 96) }}>
-            <div className="text-acc font-semibold">{dragPreview.kind.toUpperCase()} #{dragPreview.ticket} → {dragPreview.price.toFixed(spec.digits)}</div>
-            <div className="text-bad">Perte estimee: {fmtMoney(dragPreview.impact.estimated_loss_raw)}</div>
-            <div className="text-ok">Profit estime: {fmtMoney(dragPreview.impact.estimated_profit_raw)}</div>
-            <div className="text-mut mt-0.5">Relachez pour confirmer</div>
+          <div
+            className="absolute z-20 pointer-events-none bg-card border border-acc/50 rounded-lg px-3 py-2 font-mono text-[11px] shadow-2xl"
+            style={{ left: dragPreview.x + 14, top: Math.max(8, dragPreview.y - 96) }}
+          >
+            <div className="text-acc font-semibold">
+              {dragPreview.kind.toUpperCase()} #{dragPreview.ticket} → {dragPreview.price.toFixed(spec.digits)}
+            </div>
+            <div className="text-bad">Perte estimée : {fmtMoney(dragPreview.impact.estimated_loss_raw)}</div>
+            <div className="text-ok">Profit estimé : {fmtMoney(dragPreview.impact.estimated_profit_raw)}</div>
+            <div className="text-mut mt-0.5">Relâchez pour confirmer</div>
           </div>
         )}
       </div>

@@ -159,6 +159,8 @@ class BotConfigPayload(BaseModel):
     model_config = ConfigDict(extra="allow")
     symbol: str = "EURUSD"
     symbol_suffix: str = "c"
+    symbols: list[str] = Field(default_factory=list)
+    signal_engine_mode: str = "OFF"
     timeframe: str = "M5"
     risk_per_trade_pct: float = Field(default=0.5, gt=0, le=10.0)
     max_daily_loss_pct: float = Field(default=2.0, gt=0, le=50.0)

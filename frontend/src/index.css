@@ -2,57 +2,169 @@
 @tailwind components;
 @tailwind utilities;
 
+:root {
+  color-scheme: dark;
+  --bg: #090C10;
+  --card: #11161F;
+  --line: rgba(255, 255, 255, 0.06);
+  --txt: #E6EDF3;
+  --mut: #8B98A9;
+  --ok: #10B981;
+  --bad: #EF4444;
+  --warn: #F59E0B;
+  --acc: #3B82F6;
+}
+
 * {
   box-sizing: border-box;
 }
 
-body {
+html, body, #root {
+  height: 100%;
+  width: 100%;
   margin: 0;
-  background: #0b0f14;
-  color: #e6edf3;
+  overflow: hidden;
+}
+
+body {
+  background: var(--bg);
+  color: var(--txt);
   font-family: 'Inter', system-ui, sans-serif;
+  font-size: 13px;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
+  font-variant-numeric: tabular-nums;
+}
+
+.font-mono, .mono {
+  font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
 }
 
 ::-webkit-scrollbar {
-  width: 8px;
-  height: 8px;
+  width: 6px;
+  height: 6px;
 }
-
 ::-webkit-scrollbar-track {
-  background: #0b0f14;
+  background: transparent;
 }
-
 ::-webkit-scrollbar-thumb {
-  background: #243142;
-  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.12);
+  border-radius: 999px;
 }
-
 ::-webkit-scrollbar-thumb:hover {
-  background: #303f50;
+  background: rgba(255, 255, 255, 0.22);
 }
 
-input, select, button {
+input, select, button, textarea {
   font-family: inherit;
 }
 
-.font-mono {
-  font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+select option {
+  background: #11161F;
+  color: #E6EDF3;
 }
 
-@layer utilities {
-  .scrollbar-thin {
-    scrollbar-width: thin;
-    scrollbar-color: #243142 #0b0f14;
+@layer components {
+  .panel {
+    @apply bg-card border border-line rounded-xl;
+  }
+  .panel-header {
+    @apply flex items-center justify-between gap-2 px-3 h-9 border-b border-line shrink-0;
+  }
+  .chip {
+    @apply inline-flex items-center gap-1.5 rounded-md border border-line bg-white/[0.03] px-2 py-0.5 text-[11px] font-medium;
+  }
+  .btn-ghost {
+    @apply inline-flex items-center justify-center gap-1.5 rounded-md border border-line bg-white/[0.02] px-2.5 h-7 text-xs font-medium text-mut transition-colors duration-150 hover:text-txt hover:bg-white/[0.06] disabled:opacity-40 disabled:pointer-events-none;
+  }
+  .select-dark {
+    @apply bg-panel border border-line rounded-md px-2 h-7 text-xs text-txt outline-none transition-colors duration-150 hover:border-lineStrong focus:border-acc/60;
   }
 }
 
-@keyframes blink {
-  0%, 100% { opacity: 1; }
-  50% { opacity: 0.5; }
+@layer utilities {
+  .scrollbar-none {
+    scrollbar-width: none;
+    -ms-overflow-style: none;
+  }
+  .scrollbar-none::-webkit-scrollbar {
+    display: none;
+  }
+  .scrollbar-thin {
+    scrollbar-width: thin;
+    scrollbar-color: rgba(255, 255, 255, 0.12) transparent;
+  }
+  .text-glow-ok {
+    text-shadow: 0 0 18px rgba(16, 185, 129, 0.35);
+  }
+  .text-glow-bad {
+    text-shadow: 0 0 18px rgba(239, 68, 68, 0.35);
+  }
 }
 
-.animate-blink {
-  animation: blink 1s ease-in-out infinite;
+@keyframes pulse-ring {
+  0% { box-shadow: 0 0 0 0 currentColor; opacity: 0.7; }
+  70% { box-shadow: 0 0 0 5px transparent; opacity: 0; }
+  100% { box-shadow: 0 0 0 0 transparent; opacity: 0; }
+}
+.pulse-ring::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: 9999px;
+  box-shadow: 0 0 0 0 currentColor;
+  animation: pulse-ring 2s cubic-bezier(0.4, 0, 0.6, 1) infinite;
+}
+
+.stripes-danger {
+  background-image: linear-gradient(
+    135deg,
+    rgba(239, 68, 68, 0.12) 25%,
+    transparent 25%,
+    transparent 50%,
+    rgba(239, 68, 68, 0.12) 50%,
+    rgba(239, 68, 68, 0.12) 75%,
+    transparent 75%,
+    transparent
+  );
+  background-size: 24px 24px;
+}
+
+.no-select {
+  user-select: none;
+}
+
+/* Accessibilité : anneau de focus visible et cohérent au clavier (UI/UX Pro Max — focus-states) */
+:focus-visible {
+  outline: 2px solid rgba(59, 130, 246, 0.75);
+  outline-offset: 1px;
+}
+button:focus:not(:focus-visible),
+select:focus:not(:focus-visible),
+a:focus:not(:focus-visible) {
+  outline: none;
+}
+
+/* Accessibilité : respect de prefers-reduced-motion (UI/UX Pro Max — reduced-motion) */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+  .pulse-ring::after {
+    animation: none !important;
+    display: none;
+  }
+  .animate-bar-stripe {
+    animation: none !important;
+  }
 }
