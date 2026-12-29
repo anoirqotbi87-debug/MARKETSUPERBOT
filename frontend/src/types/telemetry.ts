@@ -103,6 +103,7 @@ export interface BotConfigPayload {
   max_daily_loss_pct: number;
   max_drawdown_pct: number;
   max_open_positions: number;
+  max_open_positions_auto?: boolean;
   max_positions_per_symbol: number;
   max_total_lots: number;
   max_margin_usage_pct: number;

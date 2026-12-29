@@ -33,6 +33,8 @@ def _apply_runtime_config(settings) -> None:
     settings.max_daily_loss_pct = cfg.max_daily_loss_pct
     settings.max_drawdown_pct = cfg.max_drawdown_pct
     settings.max_open_positions = cfg.max_open_positions
+    if cfg.max_open_positions_auto is not None:
+        settings.max_open_positions_auto = cfg.max_open_positions_auto
     settings.max_spread_points = cfg.max_spread_points
     settings.real_cent_max_lot = cfg.real_cent_max_lot
     settings.ml_threshold = cfg.ml_confidence_threshold

@@ -180,6 +180,16 @@ class RiskManager:
             return sl_points * spec.point * spec.trade_contract_size
         return 0.0
 
+    def max_open_positions_limit(self) -> int:
+        """Plafond total effectif (dynamique 3 x symboles actifs si active, sinon valeur fixe)."""
+        effective = getattr(self.s, "effective_max_open_positions", None)
+        if effective is None:
+            return int(self.s.max_open_positions)
+        try:
+            return max(1, int(effective))
+        except (TypeError, ValueError):
+            return int(self.s.max_open_positions)
+
     async def evaluate_order(self, req: OrderRequest, spec, account: AccountState, positions, margin_estimate: float | None = None, spread_points: int | None = None, trades_today: int = 0, gap_points: float = 0.0, commission_per_lot: float = 0.0) -> RiskDecision:
         dec = RiskDecision(allowed=False)
         if self.kill_switch:
@@ -226,7 +236,7 @@ class RiskManager:
         dd = self.drawdown_pct(account)
         if self.peak_equity and self.peak_equity > 0 and dd >= self.s.max_drawdown_pct:
             return RiskDecision(allowed=False, reasons=[f"max_drawdown {dd:.2f}% >= {self.s.max_drawdown_pct}%"])
-        if len(positions) >= self.s.max_open_positions:
+        if len(positions) >= self.max_open_positions_limit():
             return RiskDecision(allowed=False, reasons=["max_open_positions"])
         same_symbol = [p for p in positions if p.symbol.upper().startswith(req.symbol.upper()[:6])]
         if len(same_symbol) >= self.s.max_positions_per_symbol:

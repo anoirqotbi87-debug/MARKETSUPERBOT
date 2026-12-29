@@ -31,6 +31,7 @@ class Settings(BaseSettings):
     max_drawdown_pct: float = Field(default=5.0, gt=0, le=80.0)
     risk_state_path: str | None = "runtime/risk_anchors.json"
     max_open_positions: int = Field(default=3, ge=1, le=100)
+    max_open_positions_auto: bool = False
     max_positions_per_symbol: int = Field(default=1, ge=1, le=20)
     max_total_lots: float = Field(default=0.10, gt=0, le=1000.0)
     max_margin_usage_pct: float = Field(default=30.0, gt=0, le=100.0)
@@ -123,6 +124,23 @@ class Settings(BaseSettings):
     @property
     def symbol_list(self) -> list[str]:
         return [s.strip().upper() for s in self.symbols.split(",") if s.strip()]
+
+    @property
+    def active_symbol_count(self) -> int:
+        """Nombre de symboles actifs distincts (sans doublons ni casse)."""
+        return len(dict.fromkeys(self.symbol_list))
+
+    @property
+    def effective_max_open_positions(self) -> int:
+        """Plafond total de positions ouvertes.
+
+        Si `max_open_positions_auto` est actif : 3 x nombre de symboles actifs
+        (max_positions_per_symbol x symboles distincts), borne a 100.
+        Sinon : valeur fixe `max_open_positions`.
+        """
+        if self.max_open_positions_auto:
+            return max(1, min(100, self.max_positions_per_symbol * max(1, self.active_symbol_count)))
+        return int(self.max_open_positions)
 
     def points_for_symbol(self, symbol: str) -> tuple[float, float]:
         return calibrated_points(

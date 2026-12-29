@@ -166,6 +166,7 @@ class BotConfigPayload(BaseModel):
     max_daily_loss_pct: float = Field(default=2.0, gt=0, le=50.0)
     max_drawdown_pct: float = Field(default=5.0, gt=0, le=80.0)
     max_open_positions: int = Field(default=3, ge=1, le=100)
+    max_open_positions_auto: bool | None = None
     max_positions_per_symbol: int = Field(default=1, ge=1, le=20)
     max_total_lots: float = Field(default=0.10, gt=0, le=1000.0)
     max_margin_usage_pct: float = Field(default=30.0, gt=0, le=100.0)

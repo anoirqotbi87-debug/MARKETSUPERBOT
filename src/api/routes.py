@@ -827,7 +827,8 @@ class RealTelemetryProvider(TelemetryProvider):
             risk_per_trade_pct=self._settings.risk_per_trade_pct,
             max_daily_loss_pct=self._settings.max_daily_loss_pct,
             max_drawdown_pct=self._settings.max_drawdown_pct,
-            max_open_positions=self._settings.max_open_positions,
+            max_open_positions=self._settings.effective_max_open_positions,
+            max_open_positions_auto=self._settings.max_open_positions_auto,
             max_positions_per_symbol=self._settings.max_positions_per_symbol,
             max_total_lots=self._settings.max_total_lots,
             max_margin_usage_pct=self._settings.max_margin_usage_pct,
@@ -865,6 +866,8 @@ class RealTelemetryProvider(TelemetryProvider):
         s.max_daily_loss_pct = config.max_daily_loss_pct
         s.max_drawdown_pct = config.max_drawdown_pct
         s.max_open_positions = config.max_open_positions
+        if config.max_open_positions_auto is not None:
+            s.max_open_positions_auto = config.max_open_positions_auto
         s.max_positions_per_symbol = config.max_positions_per_symbol
         s.max_total_lots = config.max_total_lots
         s.max_strategy_lots = config.max_strategy_lots
