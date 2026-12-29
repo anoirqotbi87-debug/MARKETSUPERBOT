@@ -29,6 +29,17 @@ class Settings(BaseSettings):
     risk_fixed_amount: float | None = Field(default=None, gt=0)
     max_daily_loss_pct: float = Field(default=2.0, gt=0, le=50.0)
     max_drawdown_pct: float = Field(default=5.0, gt=0, le=80.0)
+    # Garde-fou a deux niveaux (desactive par defaut : comportement historique conserve).
+    # Niveau 1 (bot, magic_number) : perte journaliere / drawdown / pertes consecutives
+    # calcules uniquement sur les trades du bot, rearmement auto au rollover UTC.
+    # Niveau 2 (compte, catastrophique) : niveau de marge et effondrement de l'equity
+    # totale ; kill-switch permanent (pas de rearmement auto). 0 = seuil desactive.
+    risk_bot_guard_enabled: bool = False
+    risk_bot_max_daily_loss_pct: float = Field(default=10.0, gt=0, le=50.0)
+    risk_bot_max_drawdown_pct: float = Field(default=20.0, gt=0, le=80.0)
+    risk_bot_max_consecutive_losses: int = Field(default=4, ge=0, le=100)
+    account_kill_margin_level_pct: float = Field(default=0.0, ge=0, le=10000)
+    account_kill_equity_drop_pct: float = Field(default=0.0, ge=0, le=100)
     risk_state_path: str | None = "runtime/risk_anchors.json"
     max_open_positions: int = Field(default=3, ge=1, le=100)
     max_open_positions_auto: bool = False
@@ -136,6 +147,12 @@ class Settings(BaseSettings):
             raise ValueError(
                 "max_daily_loss_pct must be strictly lower than max_drawdown_pct "
                 f"(got max_daily_loss_pct={self.max_daily_loss_pct}, max_drawdown_pct={self.max_drawdown_pct})"
+            )
+        if self.risk_bot_guard_enabled and self.risk_bot_max_daily_loss_pct >= self.risk_bot_max_drawdown_pct:
+            raise ValueError(
+                "risk_bot_max_daily_loss_pct must be strictly lower than risk_bot_max_drawdown_pct "
+                f"(got risk_bot_max_daily_loss_pct={self.risk_bot_max_daily_loss_pct}, "
+                f"risk_bot_max_drawdown_pct={self.risk_bot_max_drawdown_pct})"
             )
         # Une fenetre horaire vide (start == end) bloquerait toutes les entrees :
         # seules les bornes 0/24 signifient « pas de filtre ».

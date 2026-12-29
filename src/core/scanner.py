@@ -91,6 +91,12 @@ def classify_risk_reason(message: str | None) -> str:
         return "max_positions_reached"
     if "max_total_lots" in first:
         return "max_total_lots"
+    if "consecutive_losses" in first:
+        return "bot_max_consecutive_losses"
+    if "account_margin_level" in first:
+        return "account_margin_level"
+    if "account_equity_low" in first:
+        return "account_equity_low"
     if "max_daily_loss" in first:
         return "max_daily_loss"
     if "max_drawdown" in first:

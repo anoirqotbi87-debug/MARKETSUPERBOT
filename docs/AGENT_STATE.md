@@ -742,3 +742,26 @@ Retirer au minimum `EURGBPc` de `SYMBOLS`. Conserver le lot minimal (`REAL_CENT_
 - **Aucune position n'a ete modifiee ni fermee**, kill-switch **non** reinitialise pendant la baisse : le bot reste en pause jusqu'a la remise a zero automatique du jour UTC (00:00 UTC), qui re-ancre `day_start_equity`/`peak_equity` sur l'equity du moment et remet `running=true`.
 - Avec la session 07-17 UTC, aucune entree n'est possible avant le 2026-12-30 07:00 UTC ; les motifs `outside_session`, `adx_below_min`, `h1_trend_conflict` apparaitront dans le scanner.
 - Point d'attention produit (non modifie, hors perimetre) : `peak_equity`/`day_start_equity` sont mesures sur l'equity totale du compte, positions manuelles magic 0 incluses ; un trade manuel 0.5 lot declenche donc le kill-switch du bot meme quand celui-ci est plat.
+
+## Garde-fou double niveau (bot + compte) — 2026-12-29 (soir)
+
+- **Demande** : « fais le » — implementer le garde-fou recommande de bout en bout (backend, telemetrie/API, dashboard, `.env`, tests).
+- **Garde-fou BOT (scope magic 20261211, actif si `RISK_BOT_GUARD_ENABLED=true`)** :
+  - PnL bot du jour = deals de cloture reels depuis 00:00 UTC (profit+commission+swap, filtre magic) + flottant des positions du bot.
+  - Seuils : perte journaliere bot >= 10 % de `day_start_equity` (`bot_daily_loss`), drawdown bot depuis pic intraday >= 20 % (`bot_drawdown`), coupe-circuit 4 SL consecutifs (`bot_consecutive_losses`).
+  - Rearmement automatique au rollover UTC 00:00 (memes regles que les kills auto historiques).
+  - Quand le flag est actif, les controles historiques `max_daily_loss`/`max_drawdown` sur l'equity totale sont ignores (remplaces par bot guard + garde-fou compte). Flag a false : comportement legacy inchange.
+- **Garde-fou COMPTE (catastrophique, permanent)** :
+  - Declenche si niveau de marge (equity / marge utilisee) < 200 % (`account_margin_level`) ou equity < 50 % de l'equity de debut de jour (`account_equity_low`).
+  - Pause du bot + alerte ; **ne se rearme pas au rollover UTC** : seule une reinitialisation explicite (`reset_anchors(clear_kill=True)` / « Reinitialiser les compteurs ») libere le kill.
+  - Escalade ajoutee : si un kill auto (bot ou historique) est deja actif et qu'une condition compte catastrophique apparait, `RiskGuardAgent.run` remplace le motif par le motif permanent (`RiskGuard kill-switch escalated: ...`).
+  - Aucune position n'est modifiee ni fermee par ces garde-fous.
+- **Parametres `.env` ajoutes (non versionne, aucune valeur sensible imprimee)** : `RISK_BOT_GUARD_ENABLED=true`, `RISK_BOT_MAX_DAILY_LOSS_PCT=10`, `RISK_BOT_MAX_DRAWDOWN_PCT=20`, `RISK_BOT_MAX_CONSECUTIVE_LOSSES=4`, `ACCOUNT_KILL_MARGIN_LEVEL_PCT=200`, `ACCOUNT_KILL_EQUITY_DROP_PCT=50`. Ces champs sont lus par `/api/config` et `/api/state` mais restent pilotes par `.env` (non modifies par `set_config`).
+- **Etat persiste** : `runtime/risk_anchors.json` reste en `version: 1` avec la cle additive `bot_peak_pnl` (validation fail-closed si invalide).
+- **Verification** :
+  - Nouveau fichier `tests/test_dual_guard_2026_12_29.py` (29 tests) ; suite complete : **370 passed, 1 warning** ; `npm run build` OK.
+  - Redemarrage propre via `runtime/restart_scanner.ps1` (PID 13760) ; `/health` = `{"ok":true,"running":false,"kill_switch":true,"dry_run":false}`.
+  - Log : `RiskGuard kill-switch escalated: account_equity_low 72.28%` ; `runtime/risk_anchors.json` -> `kill_reason: "account_equity_low"`, `kill_switch: true`, `version: 1`, `bot_peak_pnl: 0.0`.
+  - Telemetrie live : equity 260.02 USC, day_start 858.68, daily_drawdown 69.72 %, margin level 256.35 % ; bot isole : PnL jour -39.05 USC, bot_daily_loss 4.55 %, bot_drawdown 4.55 %, 0 SL consecutif.
+  - Conclusion live : la baisse du compte provient des positions manuelles (magic 0), le bot n'est qu'a -4.55 % ; le garde-fou compte a donc escalade le kill en motif permanent `account_equity_low`. Le bot reste en pause jusqu'a reinitialisation explicite par l'utilisateur ; positions manuelles #283163375 (BTCUSDc) et #283711817 (XAUUSDc) intactes.
+- **Attention branches** : la branche `fix/risk-explicit-anchors-health-20261229` (autre session, non mergee) touche des fichiers proches (`routes.py`, `schemas.py`, `risk.ts`, `telemetry.ts`, `RiskView.tsx`) ; conflits possibles au merge ulterieur.

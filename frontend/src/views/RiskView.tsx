@@ -8,6 +8,24 @@ import { CollapsibleSection, SectionControls } from '@/components/CollapsibleSec
 
 const RISK_SECTION_IDS = ['risk-main', 'risk-thresholds', 'risk-history'];
 
+const KILL_REASON_LABELS: Record<string, string> = {
+  max_daily_loss: 'Perte journalière totale (historique)',
+  max_drawdown: 'Drawdown max total (historique)',
+  bot_daily_loss: 'Perte journalière du bot',
+  bot_drawdown: 'Drawdown du bot depuis son pic intraday',
+  bot_consecutive_losses: 'SL consécutifs du bot',
+  account_margin_level: 'Niveau de marge du compte trop bas',
+  account_equity_low: 'Effondrement de l’équité du compte',
+};
+
+function extractKillReason(message: string): string | null {
+  const m = /kill[- ]switch\s*:\s*([a-z_]+)/i.exec(message);
+  return m ? m[1].toLowerCase() : null;
+}
+
+const KILL_LOG_PATTERN =
+  /kill[- ]switch|max_daily_loss|max_drawdown|bot_daily_loss|bot_drawdown|bot_consecutive_losses|account_margin_level|account_equity_low/i;
+
 type Tone = 'ok' | 'warn' | 'bad' | 'idle';
 
 const TONE_STROKE: Record<Tone, string> = {
@@ -263,6 +281,39 @@ export function RiskView() {
   const dailyRatio = dailyDd !== null && dailyThreshold !== null && dailyThreshold > 0 ? dailyDd / dailyThreshold : null;
   const maxRatio = maxDd !== null && maxThreshold !== null && maxThreshold > 0 ? maxDd / maxThreshold : null;
   const marginRatio = marginUsage !== null && marginThreshold !== null && marginThreshold > 0 ? marginUsage / marginThreshold : null;
+
+  // Garde-fou a deux niveaux (bot scope magic + compte catastrophique).
+  const botGuardEnabled = Boolean(account?.bot_guard_enabled ?? config?.risk_bot_guard_enabled ?? false);
+  const botDailyLoss = account?.bot_daily_loss_pct ?? null;
+  const botDrawdown = account?.bot_drawdown_pct ?? null;
+  const botConsecutive = account?.bot_consecutive_losses ?? null;
+  const botDailyThreshold = config?.risk_bot_max_daily_loss_pct ?? null;
+  const botDrawdownThreshold = config?.risk_bot_max_drawdown_pct ?? null;
+  const botConsecutiveThreshold = config?.risk_bot_max_consecutive_losses ?? null;
+  const botDailyRatio =
+    botDailyLoss !== null && botDailyThreshold !== null && botDailyThreshold > 0 ? botDailyLoss / botDailyThreshold : null;
+  const botDrawdownRatio =
+    botDrawdown !== null && botDrawdownThreshold !== null && botDrawdownThreshold > 0 ? botDrawdown / botDrawdownThreshold : null;
+  const botConsecutiveRatio =
+    botConsecutive !== null && botConsecutiveThreshold !== null && botConsecutiveThreshold > 0
+      ? botConsecutive / botConsecutiveThreshold
+      : null;
+  const botConsecutiveTone: Tone = botConsecutiveRatio !== null ? riskTone(botConsecutiveRatio) : 'idle';
+  const marginLevel = account?.account_margin_level_pct ?? null;
+  const marginKillThreshold = config?.account_kill_margin_level_pct ?? 0;
+  const equityDropKillThreshold = config?.account_kill_equity_drop_pct ?? 0;
+  const marginKillActive = marginKillThreshold > 0;
+  const equityDropKillActive = equityDropKillThreshold > 0;
+  const marginKillTone: Tone =
+    marginKillActive && marginLevel !== null
+      ? marginLevel < marginKillThreshold
+        ? 'bad'
+        : marginLevel < marginKillThreshold * 1.5
+          ? 'warn'
+          : 'ok'
+      : 'idle';
+  const equityDropKillTone: Tone =
+    equityDropKillActive && dailyDd !== null ? (dailyDd >= equityDropKillThreshold ? 'bad' : dailyDd >= equityDropKillThreshold * 0.7 ? 'warn' : 'ok') : 'idle';
   const bases = useMemo(() => computeRiskBases(account, config), [account, config]);
   const currency = account?.currency ?? '';
   const fmtEq = (value: number | null | undefined) =>
@@ -275,18 +326,21 @@ export function RiskView() {
       .filter(
         (l) =>
           (l.level === 'RISK' || l.level === 'WARN' || l.level === 'ERROR') &&
-          /kill[- ]switch|max_daily_loss|max_drawdown/i.test(l.message) &&
+          KILL_LOG_PATTERN.test(l.message) &&
           !/health: kill_switch active/i.test(l.message)
       )
       .slice(0, 50);
   }, [logs]);
 
   const lastRiskLog = triggers[0] ?? null;
+  const lastKillReason = lastRiskLog ? extractKillReason(lastRiskLog.message) : null;
+  const lastKillReasonLabel = lastKillReason ? KILL_REASON_LABELS[lastKillReason] ?? lastKillReason : null;
   const riskGuardActive = Boolean(health?.active_agents?.some((a) => /riskguard/i.test(a)));
 
   const dailyCaption = (() => {
     if (dailyDd === null) return 'Métrique indisponible.';
     if (dailyThreshold === null) return 'Seuil indisponible (config non chargée).';
+    if (botGuardEnabled) return 'Garde-fou BOT actif : cette jauge historique (équité totale) n’est plus évaluée par RiskGuard.';
     if (dailyDd >= dailyThreshold) return 'Seuil de perte journalière dépassé — RiskGuard déclenche le kill-switch.';
     if (bases.aboveDayStart && bases.dayStartEquity !== null) {
       const delta = bases.dailyPnlRaw;
@@ -302,6 +356,7 @@ export function RiskView() {
   const maxCaption = (() => {
     if (maxDd === null) return 'Métrique indisponible.';
     if (maxThreshold === null) return 'Seuil indisponible (config non chargée).';
+    if (botGuardEnabled) return 'Garde-fou BOT actif : cette jauge historique (équité totale) n’est plus évaluée par RiskGuard.';
     if (maxDd >= maxThreshold) return 'Drawdown max (peak-to-valley) au-dessus du seuil — RiskGuard déclenche le kill-switch.';
     const trigger = bases.maxTriggerEquity !== null ? ` · seuil à ${fmtEq(bases.maxTriggerEquity)}` : '';
     return `Marge restante : ${(maxThreshold - maxDd).toFixed(2)} pts de %${trigger}.`;
@@ -407,6 +462,152 @@ export function RiskView() {
             />
           </div>
 
+          <div className="rounded-lg border border-line bg-panel/60 p-3 space-y-3" data-testid="risk-dual-guard">
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <div className="flex items-center gap-2 min-w-0">
+                <ShieldCheck className={cn('w-4 h-4 shrink-0', botGuardEnabled ? 'text-ok' : 'text-dim')} />
+                <div className="text-[10px] font-semibold uppercase tracking-wider text-dim">
+                  Garde-fou à deux niveaux — bot (magic {config?.magic_number ?? '—'}) + compte
+                </div>
+              </div>
+              <span
+                className={cn(
+                  'chip font-mono',
+                  botGuardEnabled ? 'text-ok bg-ok/10 border-ok/25' : 'text-dim bg-white/[0.04] border-line'
+                )}
+              >
+                {botGuardEnabled ? 'BOT GUARD ACTIF' : 'BOT GUARD DÉSACTIVÉ'}
+              </span>
+            </div>
+
+            {botGuardEnabled ? (
+              <>
+                <div className="grid grid-cols-1 lg:grid-cols-3 gap-3">
+                  <ArcGauge
+                    label="Perte journalière BOT"
+                    valuePct={botDailyLoss}
+                    thresholdPct={botDailyThreshold}
+                    ratio={botDailyRatio}
+                    tone={riskTone(botDailyRatio)}
+                    basis={
+                      account
+                        ? `PnL bot jour ${formatSigned(account.bot_pnl_today_raw ?? 0)} ${currency}`
+                        : undefined
+                    }
+                    caption={
+                      botDailyLoss === null
+                        ? 'Métrique bot indisponible.'
+                        : botDailyThreshold !== null && botDailyLoss >= botDailyThreshold
+                          ? 'Seuil bot atteint — pause du bot, réarmement auto au rollover UTC.'
+                          : `Réalisé (closing deals magic ${config?.magic_number ?? '—'}) + flottant des positions bot depuis 00:00 UTC.`
+                    }
+                  />
+                  <ArcGauge
+                    label="Drawdown BOT (pic intraday)"
+                    valuePct={botDrawdown}
+                    thresholdPct={botDrawdownThreshold}
+                    ratio={botDrawdownRatio}
+                    tone={riskTone(botDrawdownRatio)}
+                    basis={
+                      account
+                        ? `PnL bot jour ${formatSigned(account.bot_pnl_today_raw ?? 0)} ${currency}`
+                        : undefined
+                    }
+                    caption={
+                      botDrawdown === null
+                        ? 'Métrique bot indisponible.'
+                        : botDrawdownThreshold !== null && botDrawdown >= botDrawdownThreshold
+                          ? 'Seuil bot atteint — pause du bot, réarmement auto au rollover UTC.'
+                          : 'Baisse du PnL bot depuis son meilleur niveau intraday (relatif au capital de référence).'
+                    }
+                  />
+                  <div className="rounded-lg border border-line bg-panel/70 p-3 flex flex-col min-w-0">
+                    <div className="self-start text-[10px] font-semibold uppercase tracking-wider text-dim">
+                      SL consécutifs BOT
+                    </div>
+                    <div className="flex-1 flex flex-col items-center justify-center py-2">
+                      <div className={cn('font-mono text-[34px] font-semibold tabular-nums leading-none', TONE_TEXT[botConsecutiveTone])}>
+                        {botConsecutive !== null ? botConsecutive : '—'}
+                        <span className="text-[18px] text-mut">
+                          {' '}
+                          / {botConsecutiveThreshold !== null && botConsecutiveThreshold > 0 ? botConsecutiveThreshold : '—'}
+                        </span>
+                      </div>
+                      <div className={cn('mt-2 text-[10px] font-mono', TONE_TEXT[botConsecutiveTone])}>
+                        {botConsecutiveRatio !== null
+                          ? botConsecutiveRatio >= 1
+                            ? 'Seuil atteint'
+                            : `${(botConsecutiveRatio * 100).toFixed(0)}% du seuil`
+                          : botConsecutiveThreshold === 0
+                            ? 'Coupe-circuit désactivé'
+                            : '—'}
+                      </div>
+                    </div>
+                    <p className="mt-1 text-[10.5px] text-mut text-center leading-snug">
+                      Série de trades clôturés perdants la plus récente du bot (magic {config?.magic_number ?? '—'}).
+                    </p>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+                  <div
+                    className={cn(
+                      'rounded-md border px-2.5 py-2',
+                      marginKillTone === 'bad'
+                        ? 'border-bad/35 bg-bad/[0.06]'
+                        : marginKillTone === 'warn'
+                          ? 'border-warn/30 bg-warn/[0.05]'
+                          : 'border-line bg-panel/50'
+                    )}
+                    title="Niveau de marge du compte = équité / marge utilisée. Sous le seuil : pause du bot + alerte, sans toucher aux positions. Pas de réarmement au rollover."
+                  >
+                    <div className="text-[9.5px] uppercase tracking-wider text-dim">Garde-fou compte — niveau de marge</div>
+                    <div className="mt-0.5 flex items-baseline gap-2">
+                      <span className={cn('font-mono text-sm font-semibold tabular-nums', TONE_TEXT[marginKillTone])}>
+                        {marginLevel !== null ? `${marginLevel.toFixed(0)} %` : '—'}
+                      </span>
+                      <span className="text-[10px] font-mono text-mut">
+                        {marginKillActive ? `seuil < ${marginKillThreshold} %` : 'seuil désactivé (0)'}
+                      </span>
+                    </div>
+                  </div>
+                  <div
+                    className={cn(
+                      'rounded-md border px-2.5 py-2',
+                      equityDropKillTone === 'bad'
+                        ? 'border-bad/35 bg-bad/[0.06]'
+                        : equityDropKillTone === 'warn'
+                          ? 'border-warn/30 bg-warn/[0.05]'
+                          : 'border-line bg-panel/50'
+                    )}
+                    title="Baisse de l'équité totale du compte (positions manuelles incluses) depuis l'équité de début de journée UTC. Au seuil : pause du bot + alerte, sans toucher aux positions. Pas de réarmement au rollover."
+                  >
+                    <div className="text-[9.5px] uppercase tracking-wider text-dim">Garde-fou compte — baisse équité totale</div>
+                    <div className="mt-0.5 flex items-baseline gap-2">
+                      <span className={cn('font-mono text-sm font-semibold tabular-nums', TONE_TEXT[equityDropKillTone])}>
+                        {dailyDd !== null ? `${dailyDd.toFixed(2)} %` : '—'}
+                      </span>
+                      <span className="text-[10px] font-mono text-mut">
+                        {equityDropKillActive ? `seuil ≥ ${equityDropKillThreshold} %` : 'seuil désactivé (0)'}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+                <p className="text-[10.5px] text-mut leading-relaxed">
+                  Le garde-fou bot surveille uniquement le bot (magic {config?.magic_number ?? '—'}) : les positions manuelles n’entrent pas
+                  dans son PnL et ne peuvent pas le déclencher. Le garde-fou compte surveille l’équité totale (positions manuelles incluses) ;
+                  s’il déclenche, le bot est mis en pause avec alerte, les positions ne sont pas touchées et il{' '}
+                  <span className="text-txt">ne se réarme pas au rollover UTC</span> (réinitialisation explicite requise).
+                </p>
+              </>
+            ) : (
+              <p className="text-[10.5px] text-mut leading-relaxed">
+                <span className="font-mono text-txt">RISK_BOT_GUARD_ENABLED=false</span> : comportement historique conservé — RiskGuard évalue
+                Daily DD et Max DD sur l’équité totale du compte (jauges ci-dessus). Les seuils bot et compte ci-dessous ne sont pas armés.
+              </p>
+            )}
+          </div>
+
           <div className="rounded-lg border border-line bg-panel/60 p-3 space-y-2.5" data-testid="risk-bases">
             <div className="flex items-center justify-between gap-2 flex-wrap">
               <div className="text-[10px] font-semibold uppercase tracking-wider text-dim">Bases de calcul & ordre de déclenchement</div>
@@ -479,6 +680,11 @@ export function RiskView() {
               <div className="mt-1 text-[10px] text-mut font-mono truncate" title={lastRiskLog?.message}>
                 {lastRiskLog ? lastRiskLog.message : 'Logs bot.log non chargés ou aucun événement'}
               </div>
+              {lastKillReasonLabel && (
+                <div className="mt-1 text-[10px] text-warn truncate" title={lastKillReasonLabel}>
+                  Motif : {lastKillReasonLabel}
+                </div>
+              )}
             </div>
             <div className="rounded-lg border border-line bg-panel/60 p-2.5">
               <div className="text-[9.5px] uppercase tracking-wider text-dim">Agents actifs</div>
@@ -535,6 +741,56 @@ export function RiskView() {
               <ThresholdRow label="ML Confidence Threshold" value={config ? `${(config.ml_confidence_threshold * 100).toFixed(0)} % (${config.ml_confidence_threshold})` : '—'} />
               <ThresholdRow label="Usage marge max" value={config ? `${config.max_margin_usage_pct.toFixed(1)} %` : '—'} />
               <ThresholdRow label="Risque par trade" value={config ? `${config.risk_per_trade_pct.toFixed(2)} %` : '—'} />
+            </div>
+            <div className="rounded-lg border border-line bg-panel/50 overflow-hidden">
+              <ThresholdRow
+                label="Garde-fou bot (RISK_BOT_GUARD_ENABLED)"
+                value={config ? (config.risk_bot_guard_enabled ? 'activé' : 'désactivé (historique)') : '—'}
+                hint="Active le garde-fou par bot (magic_number) et le garde-fou catastrophique compte ; remplace les seuils historiques sur l'équité totale."
+              />
+              <ThresholdRow
+                label="Bot — perte journalière max"
+                value={config?.risk_bot_max_daily_loss_pct != null ? `${config.risk_bot_max_daily_loss_pct.toFixed(1)} %` : '—'}
+                hint="RISK_BOT_MAX_DAILY_LOSS_PCT : PnL bot réalisé (closing deals) + flottant des positions bot depuis 00:00 UTC vs equity de début de journée."
+              />
+              <ThresholdRow
+                label="Bot — drawdown max depuis pic intraday"
+                value={config?.risk_bot_max_drawdown_pct != null ? `${config.risk_bot_max_drawdown_pct.toFixed(1)} %` : '—'}
+                hint="RISK_BOT_MAX_DRAWDOWN_PCT : baisse du PnL bot depuis son meilleur niveau intraday."
+              />
+              <ThresholdRow
+                label="Bot — SL consécutifs max"
+                value={
+                  config?.risk_bot_max_consecutive_losses != null
+                    ? config.risk_bot_max_consecutive_losses > 0
+                      ? `${config.risk_bot_max_consecutive_losses}`
+                      : 'désactivé (0)'
+                    : '—'
+                }
+                hint="RISK_BOT_MAX_CONSECUTIVE_LOSSES : nombre de trades clôturés perdants consécutifs du bot déclenchant le coupe-circuit."
+              />
+              <ThresholdRow
+                label="Compte — niveau de marge min"
+                value={
+                  config?.account_kill_margin_level_pct != null
+                    ? config.account_kill_margin_level_pct > 0
+                      ? `< ${config.account_kill_margin_level_pct.toFixed(0)} %`
+                      : 'désactivé (0)'
+                    : '—'
+                }
+                hint="ACCOUNT_KILL_MARGIN_LEVEL_PCT : equity / marge utilisée sous ce niveau → pause du bot + alerte (pas de réarmement auto)."
+              />
+              <ThresholdRow
+                label="Compte — baisse équité totale max"
+                value={
+                  config?.account_kill_equity_drop_pct != null
+                    ? config.account_kill_equity_drop_pct > 0
+                      ? `≥ ${config.account_kill_equity_drop_pct.toFixed(0)} %`
+                      : 'désactivé (0)'
+                    : '—'
+                }
+                hint="ACCOUNT_KILL_EQUITY_DROP_PCT : baisse de l'équité totale (positions manuelles incluses) depuis le début de journée UTC → pause du bot + alerte (pas de réarmement auto)."
+              />
             </div>
             <div className="rounded-lg border border-line bg-panel/50 overflow-hidden">
               <ThresholdRow label="Positions max (total / par symbole)" value={config ? `${config.max_open_positions}${config.max_open_positions_auto ? ' (auto 3 × symboles)' : ''} / ${config.max_positions_per_symbol}` : '—'} />
@@ -595,7 +851,9 @@ export function RiskView() {
           Daily DD = perte depuis l'équité de début de journée (ancrage <span className="font-mono text-mut">day_start_equity</span>) →{' '}
           <span className="font-mono text-mut">MAX_DAILY_LOSS_PCT</span> ; Max DD = peak-to-valley depuis le pic intrajournalier →{' '}
           <span className="font-mono text-mut">MAX_DRAWDOWN_PCT</span> ; Marge → <span className="font-mono text-mut">max_margin_usage_pct</span>. Un seuil
-          atteint ou dépassé passe la jauge en rouge et déclenche le kill-switch via RiskGuard.
+          atteint ou dépassé passe la jauge en rouge et déclenche le kill-switch via RiskGuard. Quand le garde-fou bot est actif, les seuils
+          historiques sont remplacés par le garde-fou bot (perte journalière, drawdown, SL consécutifs — réarmement auto au rollover UTC) et le
+          garde-fou catastrophique compte (marge &lt; seuil ou baisse d’équité ≥ seuil — réarmement manuel uniquement).
         </span>
       </div>
       {resetOpen && <ResetRiskModal onClose={() => setResetOpen(false)} />}

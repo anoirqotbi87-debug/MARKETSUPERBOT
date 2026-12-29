@@ -77,6 +77,16 @@ class AccountSnapshot(BaseModel):
     daily_pnl_standard: float = 0.0
     daily_drawdown_pct: float = 0.0
     max_drawdown_pct: float = 0.0
+    day_start_equity_raw: float = 0.0
+    peak_equity_raw: float = 0.0
+    # Garde-fou bot (scope magic_number) + niveau de marge compte (lecture seule, telemetrie).
+    bot_guard_enabled: bool = False
+    bot_pnl_today_raw: float = 0.0
+    bot_pnl_today_standard: float = 0.0
+    bot_daily_loss_pct: float = 0.0
+    bot_drawdown_pct: float = 0.0
+    bot_consecutive_losses: int = 0
+    account_margin_level_pct: float | None = None
 
     @property
     def is_cent(self) -> bool:
@@ -193,6 +203,13 @@ class BotConfigPayload(BaseModel):
     dry_run: bool = True
     max_strategy_lots: float = Field(default=0.10, gt=0, le=1000.0)
     magic_number: int = Field(default=20261211, ge=1, le=2_147_483_647)
+    # Garde-fou a deux niveaux (lecture seule via l'API : pilote par le .env).
+    risk_bot_guard_enabled: bool = False
+    risk_bot_max_daily_loss_pct: float = Field(default=10.0, gt=0, le=50.0)
+    risk_bot_max_drawdown_pct: float = Field(default=20.0, gt=0, le=80.0)
+    risk_bot_max_consecutive_losses: int = Field(default=4, ge=0, le=100)
+    account_kill_margin_level_pct: float = Field(default=0.0, ge=0, le=10000)
+    account_kill_equity_drop_pct: float = Field(default=0.0, ge=0, le=100)
 
     @field_validator("timeframe")
     @classmethod
@@ -216,6 +233,12 @@ class BotConfigPayload(BaseModel):
             raise ValueError(
                 "max_daily_loss_pct must be strictly lower than max_drawdown_pct "
                 f"(got max_daily_loss_pct={self.max_daily_loss_pct}, max_drawdown_pct={self.max_drawdown_pct})"
+            )
+        if self.risk_bot_guard_enabled and self.risk_bot_max_daily_loss_pct >= self.risk_bot_max_drawdown_pct:
+            raise ValueError(
+                "risk_bot_max_daily_loss_pct must be strictly lower than risk_bot_max_drawdown_pct "
+                f"(got risk_bot_max_daily_loss_pct={self.risk_bot_max_daily_loss_pct}, "
+                f"risk_bot_max_drawdown_pct={self.risk_bot_max_drawdown_pct})"
             )
         pairs = (
             ("stop_loss_points", self.stop_loss_points, "take_profit_points", self.take_profit_points),
