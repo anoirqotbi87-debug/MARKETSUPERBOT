@@ -162,6 +162,45 @@ async def health() -> HealthResponse:
     )
 
 
+def _is_loopback_host(value: str) -> bool:
+    """Vrai si la valeur est un hote de boucle locale (127.0.0.1, localhost, ::1), avec ou sans port."""
+    host = (value or "").strip().lower()
+    if not host:
+        return False
+    if host.startswith("["):
+        end = host.find("]")
+        host = host[1:end] if end > 0 else host
+    elif host.count(":") == 1:
+        host = host.rsplit(":", 1)[0]
+    return host in {"127.0.0.1", "localhost", "::1"}
+
+
+@router.get("/api/local-session")
+async def local_session(request: Request) -> dict[str, str]:
+    """Fournit le jeton API au dashboard local uniquement (boucle locale), pour eviter la saisie manuelle.
+
+    Refuse si le serveur n'ecoute pas en boucle locale, si le client ou l'en-tete Host n'est pas
+    loopback (protection contre le DNS rebinding) ou si l'en-tete X-MSB-Client attendu est absent.
+    """
+    from src.core.config import get_settings
+
+    settings = get_settings()
+    client_host = request.client.host if request.client else ""
+    host_header = request.headers.get("host", "")
+    is_local = (
+        _is_loopback_host(getattr(settings, "api_host", ""))
+        and _is_loopback_host(client_host)
+        and _is_loopback_host(host_header)
+    )
+    client_tag = request.headers.get("x-msb-client", "").strip().lower()
+    if not is_local or client_tag != "dashboard":
+        raise HTTPException(status_code=403, detail="Local session bootstrap is restricted to loopback dashboard clients")
+    token = configured_api_token()
+    if token is None:
+        raise HTTPException(status_code=503, detail="API access token is not configured")
+    return {"token": token}
+
+
 @router.get("/state", dependencies=[Depends(require_api_token)])
 async def get_state_legacy() -> dict[str, Any]:
     account = _provider.get_account_snapshot()
