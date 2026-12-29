@@ -64,6 +64,9 @@ class TelemetryProvider(ABC):
     def get_signals(self, symbol: str, count: int) -> list[SignalMarker]:
         pass
 
+    def get_symbols(self) -> list[str]:
+        return []
+
     @abstractmethod
     def get_logs(self, count: int) -> list[LogEntry]:
         pass
@@ -120,7 +123,7 @@ class MockExnessCentStream(TelemetryProvider):
     def __init__(self):
         self._running = False
         self._callbacks: list[callable] = []
-        self._config = BotConfigPayload()
+        self._config = BotConfigPayload(symbols=list(self.SYMBOLS))
         self._account = AccountSnapshot(
             login=None,
             server="FAKE_BROKER_SIMULATION",
@@ -382,6 +385,9 @@ class MockExnessCentStream(TelemetryProvider):
         signals = list(self._signals.get(symbol, []))
         return signals[-count:] if count > 0 else signals
 
+    def get_symbols(self) -> list[str]:
+        return list(self.SYMBOLS)
+
     def get_logs(self, count: int) -> list[LogEntry]:
         logs = list(self._logs)
         return logs[:count] if count > 0 else logs
@@ -389,6 +395,7 @@ class MockExnessCentStream(TelemetryProvider):
     def get_config(self) -> BotConfigPayload:
         from src.core.asset_class import calibration_table
 
+        self._config.symbols = list(self.SYMBOLS)
         self._config.calibration = calibration_table(
             self._config.stop_loss_points,
             self._config.take_profit_points,

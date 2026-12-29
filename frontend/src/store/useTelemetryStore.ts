@@ -9,8 +9,10 @@ import type {
   LogEntry,
   BotConfigPayload,
   TelemetryMessage,
-  Symbol,
   Timeframe,
+  ChartType,
+  LogFilter,
+  ViewId,
   PositionLevelsPending,
   PositionLevelsUpdated,
   PositionLevelsRejected,
@@ -23,21 +25,24 @@ interface TelemetryState {
   account: AccountSnapshot | null;
   health: SystemHealth | null;
   positions: PositionItem[];
-  candles: Map<Symbol, CandlePoint[]>;
-  signals: Map<Symbol, SignalMarker[]>;
+  candles: Map<string, CandlePoint[]>;
+  signals: Map<string, SignalMarker[]>;
   equityCurve: number[];
   logs: LogEntry[];
   config: BotConfigPayload | null;
-  selectedSymbol: Symbol;
+  activeView: ViewId;
+  rightPanelOpen: boolean;
+  selectedSymbol: string;
   selectedTimeframe: Timeframe;
-  logFilter: 'ALL' | 'TRADE' | 'RISK' | 'WARN' | 'ERROR' | 'INFO';
+  logFilter: LogFilter;
   logSearch: string;
   logAutoScroll: boolean;
-  chartType: 'candles' | 'equity';
+  chartType: ChartType;
   ticks: Map<string, { bid: number; ask: number; time: number; spread_points: number }>;
   pendingLevels: Record<number, { request_id: string; prev_sl: number; prev_tp: number; sl: number; tp: number }>;
   lastLevelsError: string | null;
   showMlMarkers: boolean;
+  showVolume: boolean;
 
   setWsConnected: (connected: boolean) => void;
   setWsConnecting: (connecting: boolean) => void;
@@ -46,54 +51,36 @@ interface TelemetryState {
   setAccount: (account: AccountSnapshot) => void;
   setHealth: (health: SystemHealth) => void;
   setPositions: (positions: PositionItem[]) => void;
-  setCandles: (symbol: Symbol, candles: CandlePoint[]) => void;
-  setSignals: (symbol: Symbol, signals: SignalMarker[]) => void;
+  setCandles: (symbol: string, candles: CandlePoint[]) => void;
+  setSignals: (symbol: string, signals: SignalMarker[]) => void;
   setEquityCurve: (curve: number[]) => void;
   setLogs: (logs: LogEntry[]) => void;
   addLog: (log: LogEntry) => void;
   setConfig: (config: BotConfigPayload) => void;
-  setSelectedSymbol: (symbol: Symbol) => void;
+  setActiveView: (view: ViewId) => void;
+  toggleRightPanel: () => void;
+  setRightPanelOpen: (open: boolean) => void;
+  setSelectedSymbol: (symbol: string) => void;
   setSelectedTimeframe: (tf: Timeframe) => void;
-  setLogFilter: (filter: 'ALL' | 'TRADE' | 'RISK' | 'WARN' | 'ERROR' | 'INFO') => void;
+  setLogFilter: (filter: LogFilter) => void;
   setLogSearch: (search: string) => void;
   setLogAutoScroll: (auto: boolean) => void;
-  setChartType: (type: 'candles' | 'equity') => void;
+  setChartType: (type: ChartType) => void;
   clearLogs: () => void;
   beginLevelsOptimistic: (ticket: number, requestId: string, sl: number, tp: number) => void;
   rollbackLevels: (ticket: number, sl: number, tp: number, error?: string) => void;
   setShowMlMarkers: (show: boolean) => void;
+  setShowVolume: (show: boolean) => void;
 }
 
-const initialConfig: BotConfigPayload = {
-  symbol: 'EURUSDc',
-  symbol_suffix: 'c',
-  timeframe: 'M5',
-  risk_per_trade_pct: 0.5,
-  max_daily_loss_pct: 2.0,
-  max_drawdown_pct: 5.0,
-  max_open_positions: 3,
-  max_positions_per_symbol: 1,
-  max_total_lots: 0.1,
-  max_margin_usage_pct: 30,
-  max_spread_points: 300,
-  max_spread_points_metals: null,
-  max_spread_points_crypto: null,
-  real_cent_max_lot: 0.01,
-  allow_min_lot_override: false,
-  stop_loss_points: 150,
-  take_profit_points: 300,
-  sl_tp_profile: 'AUTO',
-  metals_stop_loss_points: null,
-  metals_take_profit_points: null,
-  crypto_stop_loss_points: null,
-  crypto_take_profit_points: null,
-  calibration: null,
-  ml_confidence_threshold: 0.62,
-  ml_model_path: 'runtime/model.pkl',
-  allow_live_trading: false,
-  allow_real_cent_trading: false,
-  dry_run: true,
-};
+const MAX_LOGS = 1500;
+
+function isDuplicateLog(existing: LogEntry[], entry: LogEntry): boolean {
+  const head = existing.length > 80 ? existing.slice(0, 80) : existing;
+  return head.some(
+    (l) => l.timestamp === entry.timestamp && l.message === entry.message && l.source === entry.source
+  );
+}
 
 export const useTelemetryStore = create<TelemetryState>()(
   subscribeWithSelector((set) => ({
@@ -107,7 +94,9 @@ export const useTelemetryStore = create<TelemetryState>()(
     signals: new Map(),
     equityCurve: [],
     logs: [],
-    config: initialConfig,
+    config: null,
+    activeView: 'cockpit',
+    rightPanelOpen: true,
     selectedSymbol: 'EURUSDc',
     selectedTimeframe: 'M5',
     logFilter: 'ALL',
@@ -118,6 +107,7 @@ export const useTelemetryStore = create<TelemetryState>()(
     pendingLevels: {},
     lastLevelsError: null,
     showMlMarkers: true,
+    showVolume: true,
 
     setWsConnected: (connected) => set({ wsConnected: connected, wsConnecting: false, wsError: null }),
     setWsConnecting: (connecting) => set({ wsConnecting: connecting }),
@@ -154,7 +144,7 @@ export const useTelemetryStore = create<TelemetryState>()(
           break;
         }
         case 'candle': {
-          const data = payload as { symbol: Symbol } & CandlePoint;
+          const data = payload as { symbol: string } & CandlePoint;
           const { symbol, ...candle } = data;
           set((state) => {
             const newCandles = new Map(state.candles);
@@ -168,7 +158,7 @@ export const useTelemetryStore = create<TelemetryState>()(
           break;
         }
         case 'candles': {
-          const data = payload as { symbol: Symbol; candles: CandlePoint[] };
+          const data = payload as { symbol: string; candles: CandlePoint[] };
           set((state) => {
             const newCandles = new Map(state.candles);
             const byTime = new Map((data.candles || []).map((c) => [c.time, c]));
@@ -178,7 +168,7 @@ export const useTelemetryStore = create<TelemetryState>()(
           break;
         }
         case 'signal': {
-          const data = payload as { symbol: Symbol } & SignalMarker;
+          const data = payload as { symbol: string } & SignalMarker;
           const { symbol, ...signal } = data;
           set((state) => {
             const newSignals = new Map(state.signals);
@@ -190,7 +180,7 @@ export const useTelemetryStore = create<TelemetryState>()(
           break;
         }
         case 'signals': {
-          const data = payload as { symbol: Symbol; signals: SignalMarker[] };
+          const data = payload as { symbol: string; signals: SignalMarker[] };
           set((state) => {
             const newSignals = new Map(state.signals);
             newSignals.set(data.symbol, data.signals);
@@ -203,8 +193,11 @@ export const useTelemetryStore = create<TelemetryState>()(
           break;
         }
         case 'log': {
-          const log = payload as LogEntry;
-          set((state) => ({ logs: [log, ...state.logs].slice(0, 1000) }));
+          const entry = payload as LogEntry;
+          set((state) => {
+            if (isDuplicateLog(state.logs, entry)) return state;
+            return { logs: [entry, ...state.logs].slice(0, MAX_LOGS) };
+          });
           break;
         }
         case 'config': {
@@ -291,8 +284,15 @@ export const useTelemetryStore = create<TelemetryState>()(
       }),
     setEquityCurve: (curve) => set({ equityCurve: curve }),
     setLogs: (logs) => set({ logs }),
-    addLog: (log) => set((state) => ({ logs: [log, ...state.logs].slice(0, 1000) })),
+    addLog: (log) =>
+      set((state) => {
+        if (isDuplicateLog(state.logs, log)) return state;
+        return { logs: [log, ...state.logs].slice(0, MAX_LOGS) };
+      }),
     setConfig: (config) => set({ config }),
+    setActiveView: (view) => set({ activeView: view }),
+    toggleRightPanel: () => set((state) => ({ rightPanelOpen: !state.rightPanelOpen })),
+    setRightPanelOpen: (open) => set({ rightPanelOpen: open }),
     setSelectedSymbol: (symbol) => set({ selectedSymbol: symbol }),
     setSelectedTimeframe: (tf) => set({ selectedTimeframe: tf }),
     setLogFilter: (filter) => set({ logFilter: filter }),
@@ -301,6 +301,7 @@ export const useTelemetryStore = create<TelemetryState>()(
     setChartType: (type) => set({ chartType: type }),
     clearLogs: () => set({ logs: [] }),
     setShowMlMarkers: (show) => set({ showMlMarkers: show }),
+    setShowVolume: (show) => set({ showVolume: show }),
     beginLevelsOptimistic: (ticket, requestId, sl, tp) =>
       set((state) => {
         const pos = state.positions.find((p) => p.ticket === ticket);

@@ -96,6 +96,8 @@ export interface SlTpCalibrationEntry {
 export interface BotConfigPayload {
   symbol: string;
   symbol_suffix: string;
+  symbols?: string[];
+  signal_engine_mode?: string;
   timeframe: string;
   risk_per_trade_pct: number;
   max_daily_loss_pct: number;
@@ -208,7 +210,12 @@ export interface TradeResponse {
 
 export type Timeframe = 'M1' | 'M5' | 'M15' | 'H1' | 'H4' | 'D1';
 
-export const SYMBOLS = ['EURUSDc', 'XAUUSDc', 'BTCUSDc'] as const;
-export type Symbol = typeof SYMBOLS[number];
+export const DEFAULT_SYMBOLS = ['EURUSDc', 'GBPUSDc', 'XAUUSDc', 'BTCUSDc', 'US30c'] as const;
+export const SYMBOLS = DEFAULT_SYMBOLS;
+export type Symbol = string;
 
 export const TIMEFRAMES: Timeframe[] = ['M1', 'M5', 'M15', 'H1', 'H4', 'D1'];
+
+export type LogFilter = 'ALL' | 'INFO' | 'WARN' | 'ERROR' | 'RISK' | 'TRADE';
+export type ViewId = 'cockpit' | 'execution' | 'risk' | 'logs';
+export type ChartType = 'candles' | 'equity';
