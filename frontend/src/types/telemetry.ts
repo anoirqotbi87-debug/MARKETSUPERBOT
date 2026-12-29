@@ -193,6 +193,57 @@ export interface TelemetryMessage {
   timestamp: string;
 }
 
+export type ScanStatus = 'executed' | 'rejected' | 'blocked' | 'failed';
+
+export interface ScanRecord {
+  id: number;
+  ts: number;
+  symbol: string;
+  side: 'BUY' | 'SELL' | null;
+  status: ScanStatus;
+  reason_code: string;
+  detail: string;
+  confidence: number;
+  proba: number;
+  direction_proba: number | null;
+  threshold: number;
+  spread_points: number;
+  ticket: number | null;
+  volume: number | null;
+  price: number | null;
+}
+
+export interface ScanSymbolStat {
+  scanned: number;
+  executed: number;
+  rejected: number;
+  blocked: number;
+  failed: number;
+  last_status: ScanStatus | null;
+  last_reason: string | null;
+  last_ts: number | null;
+}
+
+export interface ScanStats {
+  scanned: number;
+  executed: number;
+  rejected: number;
+  blocked: number;
+  failed: number;
+  signals: number;
+  by_reason: Record<string, number>;
+  by_symbol: Record<string, ScanSymbolStat>;
+  last_execution: ScanRecord | null;
+  last_record_ts: number | null;
+  since: number;
+}
+
+export interface ScannerSnapshot {
+  records: ScanRecord[];
+  stats: ScanStats;
+  max_seq?: number;
+}
+
 export interface HealthResponse {
   ok: boolean;
   running: boolean;

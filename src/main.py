@@ -10,6 +10,7 @@ from src.brokers.mt5_exness.fake import FakeBroker
 from src.brokers.paper import ReproduciblePaperBroker
 from src.core.cent import CentConverter
 from src.core.models import OrderRequest, OrderResult, OrderStatus
+from src.core.scanner import ScanRecorder, classify_risk_reason, classify_strategy_reason, infer_signal_side
 from src.ml.model import MLModel
 from src.risk.manager import RiskManager
 from src.strategy.signals import StrategyEngine
@@ -64,6 +65,7 @@ class BotOrchestrator:
         self._entry_block_until: dict[str, float] = {}
         self._cooldown_until: dict[str, float] = {}
         self._cooldown_last_sync: float = 0.0
+        self.scanner = ScanRecorder()
 
     def sync_kill_from_state(self) -> None:
         snap = self.state.snapshot()
@@ -71,6 +73,61 @@ class BotOrchestrator:
             self.risk.activate_kill()
         # Ne jamais desactiver automatiquement le kill-switch depuis l'etat :
         # seule une action explicite (dialogue de reinitialisation / API) peut le lever.
+
+    def _scan_recorder(self) -> ScanRecorder:
+        """Recorder attache paresseusement (tests/orchestrateurs construits via __new__)."""
+        scanner = getattr(self, "scanner", None)
+        if scanner is None:
+            scanner = ScanRecorder()
+            self.scanner = scanner
+        return scanner
+
+    def _record_scan(
+        self,
+        symbol: str,
+        signal,
+        *,
+        status: str,
+        reason_code: str,
+        detail: str = "",
+        side: str | None = None,
+        ticket: int | None = None,
+        volume: float | None = None,
+        price: float | None = None,
+        ts: float | None = None,
+    ) -> None:
+        """Journalise une decision de scan sans jamais perturber le cycle de trading."""
+        try:
+            scanner = self._scan_recorder()
+            reason = getattr(signal, "reason", "") or ""
+            raw_side = getattr(getattr(signal, "side", None), "value", None)
+            evaluated_side = infer_signal_side(side or raw_side, reason)
+            proba = float(getattr(signal, "proba", 0.5) if getattr(signal, "proba", None) is not None else 0.5)
+            overlay = bool(getattr(self.s, "signal_ml_overlay", False)) and getattr(self, "ml", None) is not None
+            direction_proba = None
+            if overlay and evaluated_side == "BUY":
+                direction_proba = proba
+            elif overlay and evaluated_side == "SELL":
+                direction_proba = 1.0 - proba
+            threshold = float(getattr(self.s, "ml_threshold", 0.62) or 0.62)
+            scanner.record(
+                symbol=symbol,
+                status=status,
+                reason_code=reason_code,
+                side=evaluated_side,
+                detail=detail or reason,
+                confidence=float(getattr(signal, "confidence", 0.0) or 0.0),
+                proba=proba,
+                direction_proba=direction_proba,
+                threshold=threshold,
+                spread_points=int(getattr(signal, "spread_points", 0) or 0),
+                ticket=ticket,
+                volume=volume,
+                price=price,
+                ts=ts,
+            )
+        except Exception as e:  # pragma: no cover - le scanner ne doit jamais casser le trading
+            log.debug("scan record failed %s: %s", symbol, e)
 
     @staticmethod
     def _timeframe_seconds(timeframe: str) -> int:
@@ -270,21 +327,85 @@ class BotOrchestrator:
         self.state.update(last_signal={"symbol": signal.symbol, "side": signal.side.value if signal.side else None, "proba": signal.proba, "confidence": signal.confidence, "reason": signal.reason, "spread_points": signal.spread_points, "sl_points": signal.stop_loss_points, "tp_points": signal.take_profit_points})
         await self.bus.publish("signal", {"symbol": signal.symbol, "side": signal.side.value if signal.side else None, "proba": signal.proba, "reason": signal.reason})
         snap = self.state.snapshot()
-        if signal.side and snap.get("running") and not snap.get("paused") and not snap.get("kill_switch") and not self.risk.kill_switch:
+        if not signal.side:
+            self._record_scan(
+                symbol,
+                signal,
+                status="rejected",
+                reason_code=classify_strategy_reason(signal.reason),
+                detail=signal.reason,
+                ts=now_ts,
+            )
+            return
+        if snap.get("kill_switch") or self.risk.kill_switch:
+            self._record_scan(
+                symbol,
+                signal,
+                status="blocked",
+                reason_code="kill_switch_active",
+                detail=f"signal {signal.side.value} retenu : kill-switch actif",
+                ts=now_ts,
+            )
+            return
+        if not snap.get("running"):
+            self._record_scan(
+                symbol,
+                signal,
+                status="blocked",
+                reason_code="bot_not_running",
+                detail=f"signal {signal.side.value} retenu : bot arrete",
+                ts=now_ts,
+            )
+            return
+        if snap.get("paused"):
+            self._record_scan(
+                symbol,
+                signal,
+                status="blocked",
+                reason_code="bot_paused",
+                detail=f"signal {signal.side.value} retenu : bot en pause",
+                ts=now_ts,
+            )
+            return
+        if signal.side:
             tick_server_time = float(getattr(tick, "time", 0) or 0)
             await self._refresh_loss_cooldowns(now_ts, tick_server_time if tick_server_time > 0 else None)
             sym_key = RiskManager._symbol_key(symbol)
             cooldown_until = float((getattr(self, "_cooldown_until", None) or {}).get(sym_key, 0.0) or 0.0)
             if cooldown_until > now_ts:
                 log.info("entree %s bloquee: cooldown apres perte (%.0fs restants)", symbol, cooldown_until - now_ts)
+                self._record_scan(
+                    symbol,
+                    signal,
+                    status="blocked",
+                    reason_code="loss_cooldown",
+                    detail=f"cooldown apres perte : {cooldown_until - now_ts:.0f}s restants",
+                    ts=now_ts,
+                )
                 return
             block_until = float((getattr(self, "_entry_block_until", None) or {}).get(sym_key, 0.0) or 0.0)
             if block_until > now_ts:
                 log.info("entree %s bloquee: reconciliation en attente (%.0fs restants)", symbol, block_until - now_ts)
+                self._record_scan(
+                    symbol,
+                    signal,
+                    status="blocked",
+                    reason_code="reconciliation_pending",
+                    detail=f"reconciliation en attente : {block_until - now_ts:.0f}s restants",
+                    ts=now_ts,
+                )
                 return
             bar_key = self._bar_key(symbol, df, now_ts)
             last_entry = getattr(self, "_last_entry_bar", None) or {}
             if bool(getattr(self.s, "one_entry_per_symbol_per_bar", True)) and last_entry.get(symbol) == bar_key:
+                self._record_scan(
+                    symbol,
+                    signal,
+                    status="blocked",
+                    reason_code="one_entry_per_bar",
+                    detail=f"une entree deja prise sur cette bougie ({bar_key})",
+                    ts=now_ts,
+                )
                 return
             sl_pts = signal.stop_loss_points if signal.stop_loss_points is not None else self.s.points_for_symbol(symbol)[0]
             tp_pts = signal.take_profit_points if signal.take_profit_points is not None else self.s.points_for_symbol(symbol)[1]
@@ -292,18 +413,80 @@ class BotOrchestrator:
             try:
                 result = await self.execute(req)
             except BrokerOutcomeUnknownError as e:
+                self._record_scan(
+                    symbol,
+                    signal,
+                    status="failed",
+                    reason_code="broker_outcome_unknown",
+                    detail=str(e) or "issue broker inconnue",
+                    ts=now_ts,
+                )
                 self._block_entries(symbol, now_ts, "issue broker inconnue")
                 await self.bus.publish("error", {"symbol": symbol, "error": str(e)})
                 return
-            if result is not None:
-                if getattr(result, "reconciliation_required", False):
-                    self._block_entries(symbol, now_ts, "reconciliation requise")
-                if getattr(result, "filled_volume", 0) > 0 or getattr(result, "ticket", None):
-                    entries = getattr(self, "_last_entry_bar", None)
-                    if entries is None:
-                        entries = {}
-                        self._last_entry_bar = entries
-                    entries[symbol] = bar_key
+            except Exception as e:
+                self._record_scan(
+                    symbol,
+                    signal,
+                    status="failed",
+                    reason_code="execution_error",
+                    detail=f"{type(e).__name__}: {e}",
+                    ts=now_ts,
+                )
+                raise
+            if result is None:
+                self._record_scan(
+                    symbol,
+                    signal,
+                    status="failed",
+                    reason_code="no_result",
+                    detail="aucun resultat d'execution retourne",
+                    ts=now_ts,
+                )
+                return
+            filled = float(getattr(result, "filled_volume", 0) or 0)
+            ticket = getattr(result, "ticket", None)
+            if filled > 0 or (getattr(result, "ok", False) and ticket):
+                vol = filled or float(getattr(result, "volume", 0) or getattr(req, "volume", 0) or 0) or None
+                price = float(getattr(result, "price", 0) or 0) or None
+                self._record_scan(
+                    symbol,
+                    signal,
+                    status="executed",
+                    reason_code="order_filled",
+                    detail=f"ordre execute ticket={ticket} volume={vol} prix={price} | signal: {signal.reason}",
+                    ticket=int(ticket) if ticket else None,
+                    volume=vol,
+                    price=price,
+                    ts=now_ts,
+                )
+            elif getattr(result, "reconciliation_required", False):
+                self._record_scan(
+                    symbol,
+                    signal,
+                    status="failed",
+                    reason_code="reconciliation_required",
+                    detail=str(getattr(result, "message", "") or "reconciliation requise"),
+                    ts=now_ts,
+                )
+            else:
+                message = str(getattr(result, "message", "") or "rejet broker")
+                self._record_scan(
+                    symbol,
+                    signal,
+                    status="rejected",
+                    reason_code=classify_risk_reason(message),
+                    detail=message,
+                    ts=now_ts,
+                )
+            if getattr(result, "reconciliation_required", False):
+                self._block_entries(symbol, now_ts, "reconciliation requise")
+            if getattr(result, "filled_volume", 0) > 0 or getattr(result, "ticket", None):
+                entries = getattr(self, "_last_entry_bar", None)
+                if entries is None:
+                    entries = {}
+                    self._last_entry_bar = entries
+                entries[symbol] = bar_key
 
     async def refresh_state(self):
         try:

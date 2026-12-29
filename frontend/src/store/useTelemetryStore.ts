@@ -16,6 +16,9 @@ import type {
   PositionLevelsPending,
   PositionLevelsUpdated,
   PositionLevelsRejected,
+  ScanRecord,
+  ScanStats,
+  ScannerSnapshot,
 } from '@/types/telemetry';
 
 interface TelemetryState {
@@ -30,6 +33,8 @@ interface TelemetryState {
   equityCurve: number[];
   logs: LogEntry[];
   config: BotConfigPayload | null;
+  scanRecords: ScanRecord[];
+  scanStats: ScanStats | null;
   activeView: ViewId;
   rightPanelOpen: boolean;
   selectedSymbol: string;
@@ -74,6 +79,7 @@ interface TelemetryState {
 }
 
 const MAX_LOGS = 1500;
+const MAX_SCAN_RECORDS = 600;
 
 function isDuplicateLog(existing: LogEntry[], entry: LogEntry): boolean {
   const head = existing.length > 80 ? existing.slice(0, 80) : existing;
@@ -106,6 +112,8 @@ export const useTelemetryStore = create<TelemetryState>()(
     equityCurve: [],
     logs: [],
     config: null,
+    scanRecords: [],
+    scanStats: null,
     activeView: 'cockpit',
     rightPanelOpen: true,
     selectedSymbol: 'EURUSDc',
@@ -213,6 +221,25 @@ export const useTelemetryStore = create<TelemetryState>()(
         }
         case 'config': {
           set({ config: payload as BotConfigPayload });
+          break;
+        }
+        case 'scanner': {
+          const data = payload as ScannerSnapshot;
+          const records = [...(data?.records || [])].sort((a, b) => b.ts - a.ts).slice(0, MAX_SCAN_RECORDS);
+          set({ scanRecords: records, scanStats: data?.stats || null });
+          break;
+        }
+        case 'scan': {
+          const data = payload as { records: ScanRecord[]; stats: ScanStats };
+          if (data?.stats) {
+            const incoming = data.records || [];
+            set((state) => {
+              const seen = new Set(state.scanRecords.map((r) => r.id));
+              const fresh = incoming.filter((r) => !seen.has(r.id));
+              const merged = [...fresh, ...state.scanRecords].sort((a, b) => b.ts - a.ts).slice(0, MAX_SCAN_RECORDS);
+              return { scanRecords: merged, scanStats: data.stats };
+            });
+          }
           break;
         }
         case 'tick': {
