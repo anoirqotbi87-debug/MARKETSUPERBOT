@@ -24,6 +24,12 @@ const TONE_TEXT: Record<Tone, string> = {
   idle: 'text-mut',
 };
 
+const KILL_REASON_LABELS: Record<string, string> = {
+  max_daily_loss: 'Perte journalière maximale',
+  max_drawdown: 'Drawdown maximal',
+  manual: 'Arrêt manuel',
+};
+
 function riskTone(ratio: number | null): Tone {
   if (ratio === null) return 'idle';
   if (ratio >= 1) return 'bad';
@@ -128,7 +134,7 @@ function ResetRiskModal({ onClose }: { onClose: () => void }) {
     }
   };
 
-  const killActive = health?.bot_state === 'KILL_SWITCH_ACTIVE';
+  const killActive = Boolean(health?.kill_switch) || health?.bot_state === 'KILL_SWITCH_ACTIVE';
   return (
     <div
       className="fixed inset-0 z-[90] flex items-center justify-center bg-black/70 backdrop-blur-sm p-4"
@@ -268,7 +274,9 @@ export function RiskView() {
   const fmtEq = (value: number | null | undefined) =>
     value === null || value === undefined ? '—' : `${value.toFixed(2)}${currency ? ` ${currency}` : ''}`;
 
-  const killActive = health?.bot_state === 'KILL_SWITCH_ACTIVE';
+  const killActive = Boolean(health?.kill_switch) || health?.bot_state === 'KILL_SWITCH_ACTIVE';
+  const killReason = health?.kill_reason ?? null;
+  const killReasonLabel = killReason ? KILL_REASON_LABELS[killReason] ?? killReason : null;
 
   const triggers = useMemo(() => {
     return logs
@@ -468,7 +476,13 @@ export function RiskView() {
                 </span>
               </div>
               <div className="mt-1 text-[10px] text-mut">
-                {riskGuardActive ? 'Boucle RiskGuard ~15 s (active_agents)' : 'RiskGuard absent de active_agents'}
+                {killActive
+                  ? killReasonLabel
+                    ? `Motif : ${killReasonLabel} (${killReason})`
+                    : 'Motif détaillé dans les logs'
+                  : riskGuardActive
+                    ? 'Boucle RiskGuard ~15 s (active_agents)'
+                    : 'RiskGuard absent de active_agents'}
               </div>
             </div>
             <div className="rounded-lg border border-line bg-panel/60 p-2.5">

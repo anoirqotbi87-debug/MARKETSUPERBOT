@@ -31,6 +31,8 @@ export interface AccountSnapshot {
   margin_usage_pct: number;
   floating_pnl_raw: number;
   floating_pnl_standard: number;
+  day_start_equity_raw?: number;
+  peak_equity_raw?: number;
   daily_pnl_raw: number;
   daily_pnl_standard: number;
   daily_drawdown_pct: number;
@@ -42,6 +44,9 @@ export interface SystemHealth {
   algo_trading_enabled: boolean;
   bot_state: BotState;
   execution_mode: ExecutionMode;
+  kill_switch?: boolean;
+  kill_reason?: string | null;
+  dry_run?: boolean;
   ping_ms: number;
   tick_lag_ms: number;
   active_agents: string[];

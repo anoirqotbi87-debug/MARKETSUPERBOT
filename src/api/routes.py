@@ -884,7 +884,7 @@ class RealTelemetryProvider(TelemetryProvider):
                 return float(tick.get("bid", 0) or 0) if side == "BUY" else float(tick.get("ask", 0) or 0)
         return float(pos.get("price_open", 0) or 0)
 
-    def _risk_pcts(self, acc: dict) -> tuple[float, float, float, float]:
+    def _risk_pcts(self, acc: dict) -> tuple[float, float, float, float, float]:
         risk = getattr(self._orchestrator, "risk", None)
         equity = float(acc.get("equity", 0) or 0)
         day_start = float(getattr(risk, "day_start_equity", None) or acc.get("day_start_equity") or equity or 0)
@@ -892,14 +892,14 @@ class RealTelemetryProvider(TelemetryProvider):
         daily_raw = equity - day_start if day_start else 0.0
         daily_dd = max(0.0, (day_start - equity) / day_start * 100) if day_start > 0 else 0.0
         max_dd = max(0.0, (peak - equity) / peak * 100) if peak > 0 else 0.0
-        return daily_raw, daily_dd, max_dd, peak
+        return daily_raw, daily_dd, max_dd, day_start, peak
 
     def get_account_snapshot(self) -> AccountSnapshot:
         snap = self._orchestrator.state.snapshot()
         acc = snap.get("account", {})
         dual = acc.get("dual", {})
         scale = 100.0 if acc.get("is_cent") else 1.0
-        daily_raw, daily_dd, max_dd, _peak = self._risk_pcts(acc)
+        daily_raw, daily_dd, max_dd, day_start, peak = self._risk_pcts(acc)
         return AccountSnapshot(
             login=acc.get("login", 0),
             server=acc.get("server", ""),
@@ -915,6 +915,8 @@ class RealTelemetryProvider(TelemetryProvider):
             margin_used_standard=acc.get("margin", 0) / scale,
             floating_pnl_raw=acc.get("profit", 0),
             floating_pnl_standard=dual.get("profit", {}).get("standard", acc.get("profit", 0) / scale),
+            day_start_equity_raw=day_start,
+            peak_equity_raw=peak,
             daily_pnl_raw=daily_raw,
             daily_pnl_standard=daily_raw / scale,
             daily_drawdown_pct=daily_dd,
@@ -927,7 +929,10 @@ class RealTelemetryProvider(TelemetryProvider):
         ticks = snap.get("ticks", {}) or {}
         newest = max((float(t.get("_ts", 0) or 0) for t in ticks.values()), default=0.0)
         ping = int(getattr(self._orchestrator.broker, "last_ping_ms", 0) or 0)
-        kill = bool(snap.get("kill_switch") or getattr(self._orchestrator.risk, "kill_switch", False))
+        risk = getattr(self._orchestrator, "risk", None)
+        kill = bool(snap.get("kill_switch") or getattr(risk, "kill_switch", False))
+        raw_reason = getattr(risk, "kill_reason", None) or snap.get("kill_reason")
+        kill_reason = str(raw_reason) if (kill and raw_reason) else None
         actively_trading = bool(snap.get("connected") and snap.get("running") and not snap.get("paused") and not kill)
         # En pause / kill-switch le cycle de marche est volontairement gele : l'age du dernier
         # tick n'est pas une anomalie de flux, on le neutralise pour eviter les fausses alertes.
@@ -960,6 +965,9 @@ class RealTelemetryProvider(TelemetryProvider):
             algo_trading_enabled=bool(connected and snap.get("running", False) and not snap.get("paused", False) and not kill),
             bot_state=bot_state,
             execution_mode=execution_mode,
+            kill_switch=kill,
+            kill_reason=kill_reason,
+            dry_run=execution_mode != ExecutionMode.LIVE_MT5,
             ping_ms=ping,
             tick_lag_ms=max(0, tick_lag),
             active_agents=agent_names,

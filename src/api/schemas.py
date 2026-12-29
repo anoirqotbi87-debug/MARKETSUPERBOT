@@ -73,6 +73,8 @@ class AccountSnapshot(BaseModel):
     margin_used_standard: float = 0.0
     floating_pnl_raw: float = 0.0
     floating_pnl_standard: float = 0.0
+    day_start_equity_raw: float = 0.0
+    peak_equity_raw: float = 0.0
     daily_pnl_raw: float = 0.0
     daily_pnl_standard: float = 0.0
     daily_drawdown_pct: float = 0.0
@@ -109,6 +111,9 @@ class SystemHealth(BaseModel):
     algo_trading_enabled: bool = False
     bot_state: BotState = BotState.PAUSED
     execution_mode: ExecutionMode = ExecutionMode.OBSERVATION
+    kill_switch: bool = False
+    kill_reason: str | None = None
+    dry_run: bool = True
     ping_ms: int = 0
     tick_lag_ms: int = 0
     active_agents: list[str] = Field(default_factory=list)
