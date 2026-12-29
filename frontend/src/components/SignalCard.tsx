@@ -2,6 +2,7 @@ import { useMemo } from 'react';
 import { Brain, CheckCircle2, MinusCircle } from 'lucide-react';
 import { useTelemetryStore } from '@/store/useTelemetryStore';
 import { cn, formatUtcTime } from '@/lib/format';
+import { CollapsibleSection } from '@/components/CollapsibleSection';
 
 export function SignalCard() {
   const signalsMap = useTelemetryStore((s) => s.signals);
@@ -37,18 +38,20 @@ export function SignalCard() {
   const engineOff = engineMode === 'OFF';
 
   return (
-    <section className="panel flex flex-col">
-      <header className="panel-header">
-        <div className="flex items-center gap-1.5">
-          <Brain className="w-3.5 h-3.5 text-acc" />
-          <span className="text-[11px] font-semibold uppercase tracking-wider text-txt">Signal ML</span>
-        </div>
-        <span className="text-[10px] font-mono text-mut" title="Seuil de confiance ML (config live)">
+    <CollapsibleSection
+      id="cockpit-signal"
+      title="Signal ML"
+      icon={Brain}
+      defaultOpen
+      className="flex flex-col shrink-0"
+      headerClassName="h-9 flex-nowrap"
+      meta={
+        <span className="text-[10px] font-mono text-mut shrink-0" title="Seuil de confiance ML (config live)">
           seuil {threshold !== null ? `${(threshold * 100).toFixed(0)}%` : '—'}
         </span>
-      </header>
-
-      <div className="p-2.5 space-y-2.5">
+      }
+      bodyClassName="p-2.5 space-y-2.5"
+    >
         <div className="rounded-lg border border-line bg-panel/60 p-2.5">
           {latest ? (
             <>
@@ -141,7 +144,6 @@ export function SignalCard() {
           </span>
           <span>Mode {health?.execution_mode ?? '—'}</span>
         </div>
-      </div>
-    </section>
+    </CollapsibleSection>
   );
 }

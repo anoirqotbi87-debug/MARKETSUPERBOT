@@ -5,6 +5,7 @@ import { api } from '@/services/api';
 import type { PositionItem } from '@/types/telemetry';
 import { cn, formatDuration, formatPrice, formatSigned } from '@/lib/format';
 import { useValueFlash } from '@/hooks/useValueFlash';
+import { CollapsibleSection } from '@/components/CollapsibleSection';
 
 type ConfirmState = { kind: 'one'; pos: PositionItem } | { kind: 'all' } | null;
 
@@ -62,35 +63,38 @@ export function PositionsPanel() {
   };
 
   return (
-    <section className="panel flex flex-col shrink-0">
-      <header className="panel-header">
-        <div className="flex items-center gap-1.5">
-          <Briefcase className="w-3.5 h-3.5 text-acc" />
-          <span className="text-[11px] font-semibold uppercase tracking-wider text-txt">Positions</span>
-          <span className="text-[10px] font-mono text-mut px-1.5 rounded bg-white/[0.05]">{positions.length}</span>
-        </div>
-        <div className="flex items-center gap-2">
-          {positions.length > 0 && (
-            <span className={cn('text-[10.5px] font-mono tabular-nums', totalRaw > 0 ? 'text-ok' : totalRaw < 0 ? 'text-bad' : 'text-mut')} title={`Total flottant ${formatSigned(totalRaw)} ${cur}`}>
-              {formatSigned(totalRaw)} {cur}
-            </span>
-          )}
-          {positions.length > 0 && (
-            <button
-              type="button"
-              onClick={() => setConfirm({ kind: 'all' })}
-              className="text-[10px] font-medium text-mut hover:text-bad transition-colors"
-              title="Tout clôturer (confirmation requise)"
-            >
-              Tout clôturer
-            </button>
-          )}
-        </div>
-      </header>
+    <>
+      <CollapsibleSection
+        id="cockpit-positions"
+        title="Positions"
+        icon={Briefcase}
+        defaultOpen
+        className="flex flex-col shrink-0"
+        headerClassName="h-9 flex-nowrap"
+        badge={<span className="text-[10px] font-mono text-mut px-1.5 rounded bg-white/[0.05]">{positions.length}</span>}
+        actions={
+          <>
+            {positions.length > 0 && (
+              <span className={cn('text-[10.5px] font-mono tabular-nums', totalRaw > 0 ? 'text-ok' : totalRaw < 0 ? 'text-bad' : 'text-mut')} title={`Total flottant ${formatSigned(totalRaw)} ${cur}`}>
+                {formatSigned(totalRaw)} {cur}
+              </span>
+            )}
+            {positions.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setConfirm({ kind: 'all' })}
+                className="text-[10px] font-medium text-mut hover:text-bad transition-colors"
+                title="Tout clôturer (confirmation requise)"
+              >
+                Tout clôturer
+              </button>
+            )}
+          </>
+        }
+      >
+        {error && <div className="px-2.5 py-1 text-[10.5px] font-mono text-bad bg-bad/10 border-b border-bad/25 truncate">{error}</div>}
 
-      {error && <div className="px-2.5 py-1 text-[10.5px] font-mono text-bad bg-bad/10 border-b border-bad/25 truncate">{error}</div>}
-
-      <div className="max-h-[380px] xl:max-h-[420px] overflow-y-auto scrollbar-thin p-2 space-y-2">
+        <div className="max-h-[380px] xl:max-h-[420px] overflow-y-auto scrollbar-thin p-2 space-y-2">
         {positions.length === 0 && (
           <div className="py-6 text-center text-[11px] text-dim">
             Aucune position ouverte.
@@ -174,7 +178,8 @@ export function PositionsPanel() {
             </article>
           );
         })}
-      </div>
+        </div>
+      </CollapsibleSection>
 
       {confirm && (
         <div className="fixed inset-0 z-[90] flex items-center justify-center bg-black/70 backdrop-blur-sm p-4" role="dialog" aria-modal="true">
@@ -218,6 +223,6 @@ export function PositionsPanel() {
           </div>
         </div>
       )}
-    </section>
+    </>
   );
 }

@@ -1,10 +1,13 @@
 import { useMemo, useState } from 'react';
 import {
   Activity,
+  ArrowRight,
   Brain,
+  Briefcase,
   CheckCircle2,
   Filter,
   Lightbulb,
+  LineChart,
   ListFilter,
   Radio,
   Search,
@@ -16,7 +19,10 @@ import {
 } from 'lucide-react';
 import { useTelemetryStore } from '@/store/useTelemetryStore';
 import type { BotConfigPayload, LogEntry, ScanStatus } from '@/types/telemetry';
-import { LEVEL_STYLES, cn, formatLag, formatUtcDateTime, formatUtcTime } from '@/lib/format';
+import { LEVEL_STYLES, cn, formatLag, formatSigned, formatUtcDateTime, formatUtcTime } from '@/lib/format';
+import { CollapsibleSection, SectionControls } from '@/components/CollapsibleSection';
+
+const EXEC_SECTION_IDS = ['exec-scanner', 'exec-pipeline', 'exec-monitoring', 'exec-plain', 'exec-events'];
 
 type NodeStatus = 'ok' | 'warn' | 'bad' | 'idle';
 
@@ -143,6 +149,38 @@ function spreadLimitFor(symbol: string, config: BotConfigPayload | null): number
   return config.max_spread_points;
 }
 
+function MonitorTile({
+  label,
+  value,
+  sub,
+  tone = 'neutral',
+  title,
+}: {
+  label: string;
+  value: string;
+  sub?: string;
+  tone?: 'neutral' | 'ok' | 'warn' | 'bad' | 'acc';
+  title?: string;
+}) {
+  const toneCls =
+    tone === 'ok' ? 'text-ok' : tone === 'warn' ? 'text-warn' : tone === 'bad' ? 'text-bad' : tone === 'acc' ? 'text-acc' : 'text-txt';
+  return (
+    <div className="rounded-lg border border-line bg-panel/60 px-2.5 py-2 min-w-0" title={title}>
+      <div className="text-[9.5px] uppercase tracking-wider text-dim leading-tight truncate">{label}</div>
+      <div className={cn('mt-1 font-mono text-sm font-semibold tabular-nums truncate', toneCls)}>{value}</div>
+      {sub && <div className="mt-0.5 text-[10px] text-mut truncate">{sub}</div>}
+    </div>
+  );
+}
+
+function ddTone(value: number | null, limit: number | null): 'neutral' | 'ok' | 'warn' | 'bad' {
+  if (value === null || limit === null || limit <= 0) return 'neutral';
+  const ratio = value / limit;
+  if (ratio >= 1) return 'bad';
+  if (ratio >= 0.7) return 'warn';
+  return 'ok';
+}
+
 export function ExecutionView() {
   const health = useTelemetryStore((s) => s.health);
   const config = useTelemetryStore((s) => s.config);
@@ -153,6 +191,8 @@ export function ExecutionView() {
   const pendingLevels = useTelemetryStore((s) => s.pendingLevels);
   const scanRecords = useTelemetryStore((s) => s.scanRecords);
   const scanStats = useTelemetryStore((s) => s.scanStats);
+  const setSelectedSymbol = useTelemetryStore((s) => s.setSelectedSymbol);
+  const setActiveView = useTelemetryStore((s) => s.setActiveView);
 
   const [scanStatus, setScanStatus] = useState<'ALL' | ScanStatus>('ALL');
   const [scanSymbol, setScanSymbol] = useState('ALL');
@@ -685,226 +725,60 @@ export function ExecutionView() {
 
   const lastError = logs.find((l) => l.level === 'ERROR');
 
+  // --- Monitoring & gestion (premier plan) ---
+  const magic = config?.magic_number;
+  const isBotPos = (p: (typeof positions)[number]) => Boolean(magic != null && p.magic_number === magic);
+  const quickPositions = useMemo(
+    () => [...positions].sort((a, b) => Math.abs(b.profit_raw) - Math.abs(a.profit_raw)).slice(0, 6),
+    [positions]
+  );
+  const totalLots = positions.reduce((s, p) => s + p.volume_lots, 0);
+  const unprotectedPositions = positions.filter((p) => !(p.sl > 0) || !(p.tp > 0));
+  const floatingPnl = account?.floating_pnl_raw ?? positions.reduce((s, p) => s + p.profit_raw, 0);
+  const dailyDd = account?.daily_drawdown_pct ?? null;
+  const maxDd = account?.max_drawdown_pct ?? null;
+  const dailyThreshold = config?.max_daily_loss_pct ?? null;
+  const maxThreshold = config?.max_drawdown_pct ?? null;
+  const marginUsage = account?.margin_usage_pct ?? null;
+  const marginThreshold = config?.max_margin_usage_pct ?? null;
+
+  const goChart = (symbol: string) => {
+    setSelectedSymbol(symbol);
+    setActiveView('cockpit');
+  };
+
+  const stateChipCls =
+    health?.bot_state === 'RUNNING'
+      ? 'text-ok bg-ok/10 border-ok/25'
+      : health?.bot_state === 'KILL_SWITCH_ACTIVE' || health?.bot_state === 'DEGRADED'
+        ? 'text-bad bg-bad/15 border-bad/35'
+        : 'text-warn bg-warn/10 border-warn/25';
+
   return (
     <div className="h-full overflow-y-auto scrollbar-thin p-3 space-y-3">
-      <div className="panel">
-        <header className="panel-header">
-          <div className="flex items-center gap-2">
-            <Activity className="w-4 h-4 text-acc" />
-            <h1 className="text-xs font-semibold uppercase tracking-wider">Chaîne d'exécution — pipeline de décision</h1>
-          </div>
-          <span className="text-[10px] font-mono text-dim">Statuts dérivés de /api/state, /api/config, ticks WS et logs streamés</span>
-        </header>
-        <div className="p-3">
-          <div className="grid grid-cols-2 lg:grid-cols-3 2xl:grid-cols-6 gap-2">
-            {nodes.map((node, idx) => {
-              const Icon = node.icon;
-              const ui = STATUS_UI[node.status];
-              return (
-                <div key={node.id} className={cn('relative rounded-lg border bg-panel/70 p-2.5', ui.border)} title={node.reason}>
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-1.5 min-w-0">
-                      <Icon className={cn('w-4 h-4 shrink-0', ui.text)} />
-                      <span className="text-[11px] font-semibold text-txt truncate">
-                        <span className="text-dim font-mono mr-1">{idx + 1}.</span>
-                        {node.title}
-                      </span>
-                    </div>
-                    <span className="relative inline-flex w-2 h-2 shrink-0">
-                      <span className={cn('w-2 h-2 rounded-full animate-dot-pulse', ui.dot)} />
-                    </span>
-                  </div>
-                  <div className="mt-1 text-[9.5px] uppercase tracking-wider text-dim">{node.subtitle}</div>
-                  <div className={cn('mt-1.5 text-[10.5px] font-mono tabular-nums truncate', ui.text)} title={node.metric}>
-                    {node.metric}
-                  </div>
-                  <div className="mt-1 text-[10px] text-mut leading-snug line-clamp-3" title={node.reason}>
-                    {node.reason}
-                  </div>
-                  <div className="mt-1 text-[9.5px] text-dim leading-snug line-clamp-2" title={node.simple}>
-                    {node.simple}
-                  </div>
-                  <div
-                    className="mt-1.5 rounded-md border border-line/70 bg-white/[0.025] px-1.5 py-1 text-[10px] text-txt/85 leading-snug"
-                    title={node.plain}
-                  >
-                    <span className="text-acc font-medium">En clair : </span>
-                    {node.plain}
-                  </div>
-                  <div className="mt-1.5 inline-flex items-center gap-1 text-[9px] font-mono">
-                    {node.status === 'ok' ? (
-                      <CheckCircle2 className={cn('w-3 h-3', ui.text)} />
-                    ) : node.status === 'idle' ? (
-                      <span className="w-3 h-3 rounded-full border border-dim inline-block" />
-                    ) : (
-                      <XCircle className={cn('w-3 h-3', ui.text)} />
-                    )}
-                    <span className={ui.text}>{ui.label}</span>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-
-          <div className="mt-3 grid grid-cols-1 lg:grid-cols-2 gap-3">
-            <div className="rounded-lg border border-line bg-panel/50 p-2.5">
-              <div className="text-[10px] font-semibold uppercase tracking-wider text-dim mb-1.5">Spreads courants vs limites</div>
-              <div className="flex flex-wrap gap-1.5">
-                {spreadRows.length === 0 && <span className="text-[10.5px] text-dim">Aucun tick spread reçu.</span>}
-                {spreadRows.map((r) => (
-                  <span
-                    key={r.symbol}
-                    className={cn(
-                      'inline-flex items-center gap-1 rounded-md border px-2 py-1 text-[10px] font-mono',
-                      r.exceeded ? 'border-bad/40 bg-bad/10 text-bad' : r.spread === null ? 'border-line text-dim' : 'border-line bg-card/60 text-mut'
-                    )}
-                    title={`${r.symbol} : spread ${r.spread ?? '—'} pts${r.limit !== null ? ` / limite ${r.limit} pts` : ''}`}
-                  >
-                    <span className="text-txt">{r.symbol}</span>
-                    <span className="tabular-nums">{r.spread !== null ? `${r.spread} pts` : '—'}</span>
-                    {r.limit !== null && <span className="text-dim">/ {r.limit}</span>}
-                  </span>
-                ))}
-              </div>
-            </div>
-            <div className="rounded-lg border border-line bg-panel/50 p-2.5">
-              <div className="text-[10px] font-semibold uppercase tracking-wider text-dim mb-1.5">Dernière erreur / rejet journalisé</div>
-              {lastError ? (
-                <div className="text-[10.5px] font-mono text-bad/90 break-words">
-                  <span className="text-dim">{formatUtcDateTime(lastError.timestamp)}</span> · {lastError.source} — {lastError.message}
-                </div>
-              ) : (
-                <div className="text-[10.5px] text-dim">Aucune ligne ERROR dans les logs chargés.</div>
-              )}
-            </div>
-          </div>
-
-          <div className="mt-3 rounded-lg border border-acc/25 bg-acc/[0.05] px-2.5 py-1.5 text-[10.5px] text-mut leading-relaxed">
-            <span className="text-acc font-medium">Traçabilité des décisions :</span> chaque évaluation de symbole est enregistrée par le backend avec son issue
-            réelle — <span className="text-ok">exécuté</span> (ticket, volume et prix du courtier), <span className="text-warn">rejeté</span> (signal ou règle de
-            risque), <span className="text-orange-400">bloqué</span> (cooldown, réconciliation, une entrée par bougie, pause) ou <span className="text-bad">échoué</span>{' '}
-            (erreur/issue incertaine). Elle est exposée par <span className="font-mono">GET /api/scanner</span> et les topics WebSocket{' '}
-            <span className="font-mono">scanner</span> / <span className="font-mono">scan</span>, puis affichée dans le Scanner ci-dessous. La latence de bout en bout
-            de l’envoi d’ordre (aller-retour réseau au tick près) et l’état du trailing restent, eux, non exposés par l’API.
-          </div>
+      <div className="flex items-center justify-between gap-2 flex-wrap px-0.5">
+        <div className="flex items-center gap-1.5 flex-wrap text-[10.5px] text-mut min-w-0">
+          <span className="font-semibold uppercase tracking-wider text-dim">Analyse &amp; Exécution</span>
+          <span className="text-dim hidden sm:inline">·</span>
+          <span className="hidden sm:inline">Décisions réelles du scanner, chaîne d’exécution et monitoring des positions</span>
         </div>
+        <SectionControls ids={EXEC_SECTION_IDS} />
       </div>
 
-      <div className="panel">
-        <header className="panel-header">
-          <div className="flex items-center gap-2">
-            <Lightbulb className="w-4 h-4 text-acc" />
-            <h2 className="text-xs font-semibold uppercase tracking-wider">En clair — comprendre ce que fait le bot</h2>
-          </div>
-          <span className="text-[10px] text-dim hidden sm:inline">Explications simples, sans jargon</span>
-        </header>
-        <div className="p-3 space-y-3">
-          <div
-            className={cn(
-              'rounded-lg border p-3',
-              summary.tone === 'ok'
-                ? 'border-ok/30 bg-ok/[0.07]'
-                : summary.tone === 'bad'
-                  ? 'border-bad/35 bg-bad/[0.08]'
-                  : summary.tone === 'warn'
-                    ? 'border-warn/30 bg-warn/[0.06]'
-                    : 'border-line bg-panel/60'
-            )}
-          >
-            <div
-              className={cn(
-                'text-sm font-semibold',
-                summary.tone === 'ok'
-                  ? 'text-ok'
-                  : summary.tone === 'bad'
-                    ? 'text-bad'
-                    : summary.tone === 'warn'
-                      ? 'text-warn'
-                      : 'text-txt'
-              )}
-            >
-              {summary.title}
-            </div>
-            <p className="mt-1 text-[11.5px] text-txt/85 leading-relaxed">{summary.text}</p>
-          </div>
-
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
-            <div className="rounded-lg border border-line bg-panel/50 p-3">
-              <h3 className="text-[10px] font-semibold uppercase tracking-wider text-dim">
-                Pourquoi le bot n’ouvre-t-il pas de nouvelle position en ce moment ?
-              </h3>
-              {blockers.length === 0 ? (
-                <div className="mt-2 flex items-start gap-2 rounded-md border border-ok/30 bg-ok/[0.06] p-2.5 text-[11px] text-txt/90 leading-relaxed">
-                  <CheckCircle2 className="w-4 h-4 text-ok shrink-0 mt-0.5" />
-                  <span>
-                    Rien ne bloque actuellement : le bot est autorisé à ouvrir une position dès qu’un signal valide apparaît. S’il n’ouvre rien,
-                    c’est simplement que les conditions de marché ou le niveau de confiance ne sont pas encore réunis.
-                  </span>
-                </div>
-              ) : (
-                <ul className="mt-2 space-y-1.5">
-                  {blockers.map((b, i) => (
-                    <li key={b.key} className="rounded-md border border-warn/25 bg-warn/[0.04] p-2">
-                      <div className="flex items-center gap-1.5 text-[11px] font-semibold text-warn">
-                        <span className="font-mono text-[10px] text-dim">{i + 1}.</span>
-                        {b.title}
-                      </div>
-                      <div className="mt-0.5 text-[11px] text-txt/85 leading-snug">{b.detail}</div>
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </div>
-
-            <div className="rounded-lg border border-line bg-panel/50 p-3">
-              <h3 className="text-[10px] font-semibold uppercase tracking-wider text-dim">Les 6 étapes, expliquées simplement</h3>
-              <ol className="mt-2 space-y-1.5">
-                {nodes.map((node, idx) => {
-                  const ui = STATUS_UI[node.status];
-                  return (
-                    <li key={node.id} className="flex items-start gap-2 rounded-md border border-line/70 bg-card/40 px-2 py-1.5">
-                      <span className="mt-0.5 inline-flex w-4 h-4 shrink-0 items-center justify-center rounded-full border border-line bg-panel text-[9px] font-mono text-mut">
-                        {idx + 1}
-                      </span>
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-1.5 flex-wrap">
-                          <span className="text-[11px] font-semibold text-txt">{node.title}</span>
-                          <span className={cn('text-[9px] font-mono', ui.text)}>{ui.label}</span>
-                        </div>
-                        <div className="text-[10.5px] text-mut leading-snug">{node.simple}</div>
-                        <div className="text-[10.5px] text-txt/80 leading-snug">{node.plain}</div>
-                      </div>
-                    </li>
-                  );
-                })}
-              </ol>
-            </div>
-          </div>
-
-          <div className="rounded-lg border border-line bg-panel/50 p-3">
-            <h3 className="text-[10px] font-semibold uppercase tracking-wider text-dim">
-              Raisons de rejet courantes — traduites en mots simples
-            </h3>
-            <div className="mt-2 grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-1.5">
-              {REJECTION_GLOSSARY.map((item) => (
-                <div key={item.code} className="rounded-md border border-line/70 bg-card/40 px-2 py-1.5">
-                  <div className="font-mono text-[9.5px] text-acc/90">{item.code}</div>
-                  <div className="mt-0.5 text-[10.5px] text-txt/85 leading-snug">{item.plain}</div>
-                </div>
-              ))}
-            </div>
-          </div>
-        </div>
-      </div>
-
-      <div className="panel">
-        <header className="panel-header h-auto min-h-9 flex-wrap gap-x-3 gap-y-1.5 py-1.5">
-          <div className="flex items-center gap-2 flex-wrap min-w-0">
-            <ListFilter className="w-4 h-4 text-acc shrink-0" />
-            <h2 className="text-xs font-semibold uppercase tracking-wider leading-snug">Scanner — décisions réelles : exécuté / rejeté / bloqué / échoué</h2>
-            <span className="text-[10px] font-mono text-mut">{filteredScans.length} / {scanRecords.length}</span>
-          </div>
-          <div className="flex items-center gap-1.5 flex-wrap justify-start sm:justify-end w-full sm:w-auto">
+      {/* 1. Scanner — décisions réelles (premier plan) */}
+      <CollapsibleSection
+        id="exec-scanner"
+        headingLevel={1}
+        icon={ListFilter}
+        title="Scanner — décisions réelles : exécuté / rejeté / bloqué / échoué"
+        defaultOpen
+        badge={
+          <span className="text-[10px] font-mono text-mut">
+            {filteredScans.length} / {scanRecords.length}
+          </span>
+        }
+        actions={
+          <>
             <select value={scanSymbol} onChange={(e) => setScanSymbol(e.target.value)} className="select-dark h-6 text-[10.5px] font-mono" title="Filtrer par symbole">
               <option value="ALL">Tous symboles</option>
               {scanSymbols.map((s) => (
@@ -934,182 +808,620 @@ export function ExecutionView() {
                 </button>
               ))}
             </div>
+          </>
+        }
+        bodyClassName="p-3 space-y-3"
+      >
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2">
+          {[
+            { key: 'scanned', label: 'Évaluations scannées', value: scanTotals.scanned, cls: 'text-txt' },
+            { key: 'signals', label: 'Signaux directionnels', value: scanTotals.signals, cls: 'text-acc' },
+            { key: 'executed', label: 'Exécutés (ordres réels)', value: scanTotals.executed, cls: 'text-ok' },
+            { key: 'rejected', label: 'Rejetés', value: scanTotals.rejected, cls: 'text-warn' },
+            { key: 'blocked', label: 'Bloqués', value: scanTotals.blocked, cls: 'text-orange-400' },
+            { key: 'failed', label: 'Échoués', value: scanTotals.failed, cls: 'text-bad' },
+          ].map((k) => (
+            <div key={k.key} className="rounded-lg border border-line bg-panel/60 px-2.5 py-2">
+              <div className="text-[9.5px] uppercase tracking-wider text-dim leading-tight">{k.label}</div>
+              <div className={cn('mt-1 text-lg font-semibold tabular-nums font-mono', k.cls)}>{k.value}</div>
+            </div>
+          ))}
+        </div>
+
+        <div
+          className={cn(
+            'rounded-lg border px-3 py-2 text-[11px] leading-relaxed',
+            scanStats?.last_execution ? 'border-ok/30 bg-ok/[0.06] text-txt/90' : 'border-line bg-panel/50 text-mut'
+          )}
+        >
+          {scanStats?.last_execution ? (
+            <span>
+              <span className="text-ok font-semibold">Dernier ordre réellement exécuté :</span> ticket{' '}
+              <span className="font-mono text-ok">#{scanStats.last_execution.ticket}</span> · {scanStats.last_execution.side} {scanStats.last_execution.symbol} ·
+              volume <span className="font-mono">{scanStats.last_execution.volume ?? '—'}</span> · prix{' '}
+              <span className="font-mono">{scanStats.last_execution.price ?? '—'}</span> · {formatUtcDateTime(scanStats.last_execution.ts * 1000)} (
+              {agoLabel(scanStats.last_execution.ts)}) — position ouverte chez le courtier.
+            </span>
+          ) : (
+            <span>
+              Aucun ordre exécuté depuis le démarrage du suivi : chaque cycle est journalisé ci-dessous avec son motif réel (rejeté / bloqué / échoué), et
+              chaque exécution éventuelle fera apparaître son ticket, son volume et son prix.
+            </span>
+          )}
+        </div>
+
+        {topScanReasons.length > 0 && (
+          <div className="rounded-lg border border-line bg-panel/50 p-2.5">
+            <div className="text-[10px] font-semibold uppercase tracking-wider text-dim mb-1.5">
+              Principaux motifs sur les {scanWindow.length} derniers scans (hors exécutés)
+            </div>
+            <div className="space-y-1.5">
+              {topScanReasons.map((r) => (
+                <div key={r.code} className="flex items-center gap-2">
+                  <span className="w-[150px] shrink-0 font-mono text-[10px] text-acc/90 truncate" title={r.code}>
+                    {r.code}
+                  </span>
+                  <div className="flex-1 h-2 rounded bg-white/[0.05] overflow-hidden">
+                    <div className="h-full rounded bg-warn/70" style={{ width: `${Math.max(2, r.pct)}%` }} />
+                  </div>
+                  <span className="w-[86px] shrink-0 text-right font-mono text-[10px] text-mut tabular-nums">
+                    {r.count} · {r.pct}%
+                  </span>
+                  <span className="hidden xl:block w-[300px] shrink-0 text-[10px] text-mut truncate" title={reasonPlain(r.code)}>
+                    {reasonPlain(r.code)}
+                  </span>
+                </div>
+              ))}
+            </div>
           </div>
-        </header>
-        <div className="p-3 space-y-3">
-          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2">
-            {[
-              { key: 'scanned', label: 'Évaluations scannées', value: scanTotals.scanned, cls: 'text-txt' },
-              { key: 'signals', label: 'Signaux directionnels', value: scanTotals.signals, cls: 'text-acc' },
-              { key: 'executed', label: 'Exécutés (ordres réels)', value: scanTotals.executed, cls: 'text-ok' },
-              { key: 'rejected', label: 'Rejetés', value: scanTotals.rejected, cls: 'text-warn' },
-              { key: 'blocked', label: 'Bloqués', value: scanTotals.blocked, cls: 'text-orange-400' },
-              { key: 'failed', label: 'Échoués', value: scanTotals.failed, cls: 'text-bad' },
-            ].map((k) => (
-              <div key={k.key} className="rounded-lg border border-line bg-panel/60 px-2.5 py-2">
-                <div className="text-[9.5px] uppercase tracking-wider text-dim leading-tight">{k.label}</div>
-                <div className={cn('mt-1 text-lg font-semibold tabular-nums font-mono', k.cls)}>{k.value}</div>
+        )}
+
+        <div className="overflow-auto max-h-[440px] scrollbar-thin rounded-lg border border-line">
+          <table className="w-full min-w-[980px] text-[11px]">
+            <thead className="sticky top-0 z-10 bg-card">
+              <tr className="text-[9.5px] uppercase tracking-wider text-dim border-b border-line bg-card">
+                <th className="text-left font-medium px-3 py-1.5">Heure UTC</th>
+                <th className="text-left font-medium px-2 py-1.5">Symbole</th>
+                <th className="text-left font-medium px-2 py-1.5">Sens</th>
+                <th className="text-right font-medium px-2 py-1.5" title="Probabilité directionnelle du modèle ML face au seuil configuré">
+                  Proba ML / seuil
+                </th>
+                <th className="text-left font-medium px-2 py-1.5">Statut</th>
+                <th className="text-left font-medium px-2 py-1.5">Motif (code + traduction)</th>
+                <th className="text-left font-medium px-2 py-1.5">Détail technique</th>
+                <th className="text-left font-medium px-2 py-1.5">Ticket / volume / prix</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-line/60">
+              {filteredScans.length === 0 && (
+                <tr>
+                  <td colSpan={8} className="px-3 py-4 text-center text-dim font-sans">
+                    {scanRecords.length === 0
+                      ? 'Aucune évaluation enregistrée par le scanner pour l’instant : le bot remplit ce journal à chaque cycle d’analyse (toutes les 5 s environ).'
+                      : 'Aucune décision ne correspond aux filtres sélectionnés.'}
+                  </td>
+                </tr>
+              )}
+              {filteredScans.slice(0, 150).map((r) => {
+                const st = SCAN_STATUS_UI[r.status] ?? SCAN_STATUS_UI.rejected;
+                const StIcon = st.icon;
+                const probaText =
+                  r.direction_proba !== null ? `${(r.direction_proba * 100).toFixed(1)}% / ${(r.threshold * 100).toFixed(0)}%` : '—';
+                const probaOk = r.direction_proba !== null && r.direction_proba >= r.threshold;
+                return (
+                  <tr key={r.id} className="hover:bg-white/[0.02] align-top">
+                    <td className="px-3 py-1.5 text-mut whitespace-nowrap font-mono">{formatUtcDateTime(r.ts * 1000).replace(' UTC', '')}</td>
+                    <td className="px-2 py-1.5 text-txt font-mono whitespace-nowrap">{r.symbol}</td>
+                    <td className="px-2 py-1.5">
+                      {r.side ? (
+                        <span
+                          className={cn(
+                            'text-[9.5px] font-bold px-1.5 py-0.5 rounded font-mono',
+                            r.side === 'BUY' ? 'bg-ok/15 text-ok' : 'bg-bad/15 text-bad'
+                          )}
+                        >
+                          {r.side}
+                        </span>
+                      ) : (
+                        <span className="text-dim">—</span>
+                      )}
+                    </td>
+                    <td
+                      className={cn(
+                        'px-2 py-1.5 text-right tabular-nums font-mono whitespace-nowrap',
+                        r.direction_proba === null ? 'text-dim' : probaOk ? 'text-ok' : 'text-warn'
+                      )}
+                    >
+                      {probaText}
+                    </td>
+                    <td className="px-2 py-1.5 whitespace-nowrap">
+                      <span className={cn('inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[9.5px] font-semibold', st.badge)}>
+                        <StIcon className="w-3 h-3" />
+                        {st.label}
+                      </span>
+                    </td>
+                    <td className="px-2 py-1.5 min-w-[220px]">
+                      <div className="font-mono text-[10px] text-acc/90">{r.reason_code}</div>
+                      <div className="text-[10.5px] text-txt/85 leading-snug">{reasonPlain(r.reason_code)}</div>
+                    </td>
+                    <td className="px-2 py-1.5 min-w-[170px] max-w-[280px]">
+                      <div className="font-mono text-[9.5px] text-mut break-words leading-snug" title={r.detail}>
+                        {r.detail || '—'}
+                      </div>
+                    </td>
+                    <td className="px-2 py-1.5 font-mono text-[10px] whitespace-nowrap">
+                      {r.ticket ? (
+                        <div>
+                          <div className="text-ok">#{r.ticket}</div>
+                          <div className="text-mut">
+                            {r.volume ?? '—'} lot · {r.price ?? '—'}
+                          </div>
+                        </div>
+                      ) : (
+                        <span className="text-dim">—</span>
+                      )}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+
+        <div className="text-[9.5px] text-dim leading-relaxed">
+          Source temps réel : journal structuré du backend (GET /api/scanner + topic WebSocket « scan »), mis à jour à chaque cycle d’analyse. « Exécuté » = ordre
+          accepté et rempli chez le courtier (ticket/volume/prix réels) ; « Rejeté » = signal ou règle de risque refusé avant envoi ; « Bloqué » = règle d’attente
+          (cooldown, réconciliation, une entrée par bougie, pause) ; « Échoué » = tentative d’ordre en erreur ou issue incertaine.
+        </div>
+      </CollapsibleSection>
+
+      {/* 2. Chaîne d'exécution — pipeline de décision */}
+      <CollapsibleSection
+        id="exec-pipeline"
+        headingLevel={2}
+        icon={Activity}
+        title="Chaîne d'exécution — pipeline de décision"
+        defaultOpen
+        meta={<span className="text-[10px] font-mono text-dim hidden lg:inline">Statuts dérivés de /api/state, /api/config, ticks WS et logs streamés</span>}
+        bodyClassName="p-3"
+      >
+        <div className="grid grid-cols-2 lg:grid-cols-3 2xl:grid-cols-6 gap-2">
+          {nodes.map((node, idx) => {
+            const Icon = node.icon;
+            const ui = STATUS_UI[node.status];
+            return (
+              <div key={node.id} className={cn('relative rounded-lg border bg-panel/70 p-2.5', ui.border)} title={node.reason}>
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <Icon className={cn('w-4 h-4 shrink-0', ui.text)} />
+                    <span className="text-[11px] font-semibold text-txt truncate">
+                      <span className="text-dim font-mono mr-1">{idx + 1}.</span>
+                      {node.title}
+                    </span>
+                  </div>
+                  <span className="relative inline-flex w-2 h-2 shrink-0">
+                    <span className={cn('w-2 h-2 rounded-full animate-dot-pulse', ui.dot)} />
+                  </span>
+                </div>
+                <div className="mt-1 text-[9.5px] uppercase tracking-wider text-dim">{node.subtitle}</div>
+                <div className={cn('mt-1.5 text-[10.5px] font-mono tabular-nums truncate', ui.text)} title={node.metric}>
+                  {node.metric}
+                </div>
+                <div className="mt-1 text-[10px] text-mut leading-snug line-clamp-3" title={node.reason}>
+                  {node.reason}
+                </div>
+                <div className="mt-1 text-[9.5px] text-dim leading-snug line-clamp-2" title={node.simple}>
+                  {node.simple}
+                </div>
+                <div
+                  className="mt-1.5 rounded-md border border-line/70 bg-white/[0.025] px-1.5 py-1 text-[10px] text-txt/85 leading-snug"
+                  title={node.plain}
+                >
+                  <span className="text-acc font-medium">En clair : </span>
+                  {node.plain}
+                </div>
+                <div className="mt-1.5 inline-flex items-center gap-1 text-[9px] font-mono">
+                  {node.status === 'ok' ? (
+                    <CheckCircle2 className={cn('w-3 h-3', ui.text)} />
+                  ) : node.status === 'idle' ? (
+                    <span className="w-3 h-3 rounded-full border border-dim inline-block" />
+                  ) : (
+                    <XCircle className={cn('w-3 h-3', ui.text)} />
+                  )}
+                  <span className={ui.text}>{ui.label}</span>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+
+        <div className="mt-3 grid grid-cols-1 lg:grid-cols-2 gap-3">
+          <div className="rounded-lg border border-line bg-panel/50 p-2.5">
+            <div className="text-[10px] font-semibold uppercase tracking-wider text-dim mb-1.5">Spreads courants vs limites</div>
+            <div className="flex flex-wrap gap-1.5">
+              {spreadRows.length === 0 && <span className="text-[10.5px] text-dim">Aucun tick spread reçu.</span>}
+              {spreadRows.map((r) => (
+                <span
+                  key={r.symbol}
+                  className={cn(
+                    'inline-flex items-center gap-1 rounded-md border px-2 py-1 text-[10px] font-mono',
+                    r.exceeded ? 'border-bad/40 bg-bad/10 text-bad' : r.spread === null ? 'border-line text-dim' : 'border-line bg-card/60 text-mut'
+                  )}
+                  title={`${r.symbol} : spread ${r.spread ?? '—'} pts${r.limit !== null ? ` / limite ${r.limit} pts` : ''}`}
+                >
+                  <span className="text-txt">{r.symbol}</span>
+                  <span className="tabular-nums">{r.spread !== null ? `${r.spread} pts` : '—'}</span>
+                  {r.limit !== null && <span className="text-dim">/ {r.limit}</span>}
+                </span>
+              ))}
+            </div>
+          </div>
+          <div className="rounded-lg border border-line bg-panel/50 p-2.5">
+            <div className="text-[10px] font-semibold uppercase tracking-wider text-dim mb-1.5">Dernière erreur / rejet journalisé</div>
+            {lastError ? (
+              <div className="text-[10.5px] font-mono text-bad/90 break-words">
+                <span className="text-dim">{formatUtcDateTime(lastError.timestamp)}</span> · {lastError.source} — {lastError.message}
+              </div>
+            ) : (
+              <div className="text-[10.5px] text-dim">Aucune ligne ERROR dans les logs chargés.</div>
+            )}
+          </div>
+        </div>
+
+        <div className="mt-3 rounded-lg border border-acc/25 bg-acc/[0.05] px-2.5 py-1.5 text-[10.5px] text-mut leading-relaxed">
+          <span className="text-acc font-medium">Traçabilité des décisions :</span> chaque évaluation de symbole est enregistrée par le backend avec son issue
+          réelle — <span className="text-ok">exécuté</span> (ticket, volume et prix du courtier), <span className="text-warn">rejeté</span> (signal ou règle de
+          risque), <span className="text-orange-400">bloqué</span> (cooldown, réconciliation, une entrée par bougie, pause) ou <span className="text-bad">échoué</span>{' '}
+          (erreur/issue incertaine). Elle est exposée par <span className="font-mono">GET /api/scanner</span> et les topics WebSocket{' '}
+          <span className="font-mono">scanner</span> / <span className="font-mono">scan</span>, puis affichée dans le Scanner ci-dessus. La latence de bout en bout
+          de l’envoi d’ordre (aller-retour réseau au tick près) et l’état du trailing restent, eux, non exposés par l’API.
+        </div>
+      </CollapsibleSection>
+
+      {/* 3. Monitoring & gestion — premier plan trading */}
+      <CollapsibleSection
+        id="exec-monitoring"
+        headingLevel={2}
+        icon={Briefcase}
+        title="Monitoring & gestion — état du bot, risque et positions"
+        defaultOpen
+        badge={
+          <span
+            className={cn(
+              'chip font-mono text-[10px]',
+              positions.length > 0 && unprotectedPositions.length > 0 ? 'text-warn border-warn/30 bg-warn/10' : 'text-mut'
+            )}
+            title="Positions ouvertes et protection SL/TP"
+          >
+            {positions.length} position(s)
+            {positions.length > 0 ? ` · ${positions.length - unprotectedPositions.length}/${positions.length} protégée(s)` : ''}
+          </span>
+        }
+        actions={
+          <>
+            <button
+              type="button"
+              onClick={() => setActiveView('positions')}
+              className="btn-ghost h-6 px-2 text-[10.5px]"
+              title="Ouvrir la page Positions (filtres, tri, détail)"
+            >
+              Positions <ArrowRight className="w-3 h-3" />
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveView('cockpit')}
+              className="btn-ghost h-6 px-2 text-[10.5px]"
+              title="Ouvrir le Cockpit (graphique + panneau Positions pour clôturer / gérer)"
+            >
+              Cockpit <ArrowRight className="w-3 h-3" />
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveView('risk')}
+              className="btn-ghost h-6 px-2 text-[10.5px]"
+              title="Ouvrir Risk Management (jauges, réinitialisation des compteurs)"
+            >
+              Risk <ArrowRight className="w-3 h-3" />
+            </button>
+          </>
+        }
+        bodyClassName="p-3 space-y-3"
+      >
+        <div className="grid grid-cols-1 xl:grid-cols-2 gap-3">
+          <div
+            className={cn(
+              'rounded-lg border p-3',
+              summary.tone === 'ok'
+                ? 'border-ok/30 bg-ok/[0.07]'
+                : summary.tone === 'bad'
+                  ? 'border-bad/35 bg-bad/[0.08]'
+                  : summary.tone === 'warn'
+                    ? 'border-warn/30 bg-warn/[0.06]'
+                    : 'border-line bg-panel/60'
+            )}
+          >
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <div
+                className={cn(
+                  'text-sm font-semibold',
+                  summary.tone === 'ok'
+                    ? 'text-ok'
+                    : summary.tone === 'bad'
+                      ? 'text-bad'
+                      : summary.tone === 'warn'
+                        ? 'text-warn'
+                        : 'text-txt'
+                )}
+              >
+                {summary.title}
+              </div>
+              <span className={cn('chip font-mono text-[10px]', stateChipCls)} title={`État du bot : ${health?.bot_state ?? 'inconnu'}`}>
+                <span
+                  className={cn(
+                    'w-1.5 h-1.5 rounded-full',
+                    health?.bot_state === 'RUNNING'
+                      ? 'bg-ok'
+                      : health?.bot_state === 'KILL_SWITCH_ACTIVE' || health?.bot_state === 'DEGRADED'
+                        ? 'bg-bad animate-dot-pulse'
+                        : 'bg-warn'
+                  )}
+                />
+                {health?.bot_state ?? '—'}
+              </span>
+            </div>
+            <p className="mt-1 text-[11.5px] text-txt/85 leading-relaxed">{summary.text}</p>
+            <div className="mt-2 flex items-center gap-1.5 flex-wrap text-[10px] font-mono text-mut">
+              <span className="chip text-[10px] font-mono">Mode {health?.execution_mode ?? '—'}</span>
+              {killActive && (
+                <span className="chip text-[10px] font-mono text-bad border-bad/35 bg-bad/10">Kill-switch actif — entrées bloquées, positions inchangées</span>
+              )}
+              {health && !health.algo_trading_enabled && (
+                <span className="chip text-[10px] font-mono text-warn border-warn/30 bg-warn/10">Algo trading MT5 désactivé</span>
+              )}
+            </div>
+          </div>
+
+          <div className="rounded-lg border border-line bg-panel/50 p-3">
+            <h3 className="text-[10px] font-semibold uppercase tracking-wider text-dim">
+              Pourquoi le bot n’ouvre-t-il pas de nouvelle position en ce moment ?
+            </h3>
+            {blockers.length === 0 ? (
+              <div className="mt-2 flex items-start gap-2 rounded-md border border-ok/30 bg-ok/[0.06] p-2.5 text-[11px] text-txt/90 leading-relaxed">
+                <CheckCircle2 className="w-4 h-4 text-ok shrink-0 mt-0.5" />
+                <span>
+                  Rien ne bloque actuellement : le bot est autorisé à ouvrir une position dès qu’un signal valide apparaît. S’il n’ouvre rien,
+                  c’est simplement que les conditions de marché ou le niveau de confiance ne sont pas encore réunis.
+                </span>
+              </div>
+            ) : (
+              <ul className="mt-2 space-y-1.5">
+                {blockers.map((b, i) => (
+                  <li key={b.key} className="rounded-md border border-warn/25 bg-warn/[0.04] p-2">
+                    <div className="flex items-center gap-1.5 text-[11px] font-semibold text-warn">
+                      <span className="font-mono text-[10px] text-dim">{i + 1}.</span>
+                      {b.title}
+                    </div>
+                    <div className="mt-0.5 text-[11px] text-txt/85 leading-snug">{b.detail}</div>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        </div>
+
+        <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-2">
+          <MonitorTile
+            label="Équité"
+            value={account ? `${account.equity_raw.toFixed(2)} ${account.currency}` : '—'}
+            sub={account ? `Balance ${account.balance_raw.toFixed(2)} ${account.currency}` : 'Compte indisponible'}
+            tone="acc"
+            title="Équité et balance réelles du compte"
+          />
+          <MonitorTile
+            label="PnL flottant"
+            value={account ? `${formatSigned(floatingPnl)} ${account.currency}` : formatSigned(floatingPnl)}
+            sub={`${positions.length} pos. · ${totalLots.toFixed(2)} lot(s)`}
+            tone={floatingPnl > 0 ? 'ok' : floatingPnl < 0 ? 'bad' : 'neutral'}
+            title="Somme du PnL flottant des positions ouvertes"
+          />
+          <MonitorTile
+            label="PnL jour"
+            value={account ? `${formatSigned(account.daily_pnl_raw)} ${account.currency}` : '—'}
+            sub={account ? `${formatSigned(account.daily_pnl_standard)} std` : '—'}
+            tone={account ? (account.daily_pnl_raw > 0 ? 'ok' : account.daily_pnl_raw < 0 ? 'bad' : 'neutral') : 'neutral'}
+            title="Variation depuis l'ancrage de début de journée (UTC)"
+          />
+          <MonitorTile
+            label="Daily DD"
+            value={dailyDd !== null ? `${dailyDd.toFixed(2)}%` : '—'}
+            sub={`Seuil ${dailyThreshold !== null ? `${dailyThreshold.toFixed(1)}%` : '—'}`}
+            tone={ddTone(dailyDd, dailyThreshold)}
+            title="Perte journalière vs MAX_DAILY_LOSS_PCT"
+          />
+          <MonitorTile
+            label="Drawdown max"
+            value={maxDd !== null ? `${maxDd.toFixed(2)}%` : '—'}
+            sub={`Seuil ${maxThreshold !== null ? `${maxThreshold.toFixed(1)}%` : '—'}`}
+            tone={ddTone(maxDd, maxThreshold)}
+            title="Drawdown peak-to-valley vs MAX_DRAWDOWN_PCT"
+          />
+          <MonitorTile
+            label="Marge utilisée"
+            value={marginUsage !== null ? `${marginUsage.toFixed(2)}%` : '—'}
+            sub={`Seuil ${marginThreshold !== null ? `${marginThreshold.toFixed(1)}%` : '—'}`}
+            tone={ddTone(marginUsage, marginThreshold)}
+            title="Usage de marge vs max_margin_usage_pct"
+          />
+        </div>
+
+        <div className="rounded-lg border border-line bg-panel/50 overflow-hidden">
+          <div className="flex items-center justify-between gap-2 flex-wrap px-2.5 py-2 border-b border-line/70">
+            <div className="flex items-center gap-1.5 flex-wrap">
+              <span className="text-[10px] font-semibold uppercase tracking-wider text-dim">Positions ouvertes — gestion rapide</span>
+              <span className="font-mono text-[10.5px] text-mut">
+                {positions.length} pos. · {totalLots.toFixed(2)} lot(s)
+              </span>
+              {unprotectedPositions.length > 0 && (
+                <span className="chip font-mono text-[10px] text-warn border-warn/30 bg-warn/10" title={unprotectedPositions.map((p) => `#${p.ticket} ${p.symbol}`).join(', ')}>
+                  {unprotectedPositions.length} sans SL et/ou TP
+                </span>
+              )}
+            </div>
+            <button
+              type="button"
+              onClick={() => setActiveView('cockpit')}
+              className="btn-ghost h-6 px-2 text-[10.5px]"
+              title="Clôturer une position depuis le panneau Positions du Cockpit"
+            >
+              Gérer / clôturer sur le Cockpit <ArrowRight className="w-3 h-3" />
+            </button>
+          </div>
+          {positions.length === 0 ? (
+            <div className="px-3 py-4 text-center text-[11px] text-dim">Aucune position ouverte pour le moment.</div>
+          ) : (
+            <div className="overflow-x-auto scrollbar-thin">
+              <table className="w-full min-w-[640px] text-[11px]">
+                <thead>
+                  <tr className="text-[9.5px] uppercase tracking-wider text-dim border-b border-line bg-panel/40">
+                    <th className="text-left font-medium px-2.5 py-1.5">Symbole / ticket</th>
+                    <th className="text-left font-medium px-2 py-1.5">Sens</th>
+                    <th className="text-right font-medium px-2 py-1.5">Volume</th>
+                    <th className="text-right font-medium px-2 py-1.5">PnL flottant</th>
+                    <th className="text-left font-medium px-2 py-1.5">Protection SL / TP</th>
+                    <th className="text-right font-medium px-2 py-1.5">Graphique</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-line/60 font-mono">
+                  {quickPositions.map((pos) => (
+                    <tr key={pos.ticket} className="hover:bg-white/[0.02] align-middle">
+                      <td className="px-2.5 py-1.5 whitespace-nowrap">
+                        <span className="text-[11px] font-semibold text-txt">{pos.symbol}</span>
+                        <span className="ml-1.5 text-[9.5px] text-dim">
+                          #{pos.ticket}
+                          {isBotPos(pos) ? '' : ' · manuel'}
+                        </span>
+                      </td>
+                      <td className="px-2 py-1.5">
+                        <span
+                          className={cn(
+                            'text-[9.5px] font-bold px-1.5 py-0.5 rounded',
+                            pos.side === 'BUY' ? 'bg-ok/15 text-ok' : 'bg-bad/15 text-bad'
+                          )}
+                        >
+                          {pos.side}
+                        </span>
+                      </td>
+                      <td className="px-2 py-1.5 text-right text-mut tabular-nums whitespace-nowrap">{pos.volume_lots.toFixed(2)}</td>
+                      <td
+                        className={cn(
+                          'px-2 py-1.5 text-right tabular-nums whitespace-nowrap font-semibold',
+                          pos.profit_raw > 0 ? 'text-ok' : pos.profit_raw < 0 ? 'text-bad' : 'text-txt'
+                        )}
+                      >
+                        {formatSigned(pos.profit_raw)}
+                      </td>
+                      <td className="px-2 py-1.5 whitespace-nowrap">
+                        {pos.sl > 0 && pos.tp > 0 ? (
+                          <span className="text-[10px] text-ok">SL + TP</span>
+                        ) : (
+                          <span className="text-[10px] text-warn">
+                            {pos.sl > 0 ? 'TP manquant' : pos.tp > 0 ? 'SL manquant' : 'SL + TP manquants'}
+                          </span>
+                        )}
+                      </td>
+                      <td className="px-2 py-1.5 text-right whitespace-nowrap">
+                        <button
+                          type="button"
+                          onClick={() => goChart(pos.symbol)}
+                          className="inline-flex items-center gap-1 rounded border border-line px-1.5 h-6 text-[10px] text-mut hover:text-txt hover:border-lineStrong transition-colors font-sans"
+                          title={`Afficher ${pos.symbol} sur le Cockpit`}
+                        >
+                          <LineChart className="w-3 h-3" /> Graph
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              {positions.length > quickPositions.length && (
+                <div className="px-2.5 py-1.5 text-[10px] text-dim border-t border-line/60">
+                  + {positions.length - quickPositions.length} autre(s) position(s) (les 6 plus fortes variations de PnL sont affichées) —{' '}
+                  <button type="button" className="text-acc hover:underline" onClick={() => setActiveView('positions')}>
+                    voir toutes les positions
+                  </button>
+                  .
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      </CollapsibleSection>
+
+      {/* 4. En clair — pédagogie (replié par défaut) */}
+      <CollapsibleSection
+        id="exec-plain"
+        headingLevel={2}
+        icon={Lightbulb}
+        title="En clair — comprendre ce que fait le bot"
+        defaultOpen={false}
+        meta={<span className="text-[10px] text-dim hidden sm:inline">Explications simples, sans jargon</span>}
+        bodyClassName="p-3 space-y-3"
+      >
+        <div className="rounded-lg border border-line bg-panel/50 p-3">
+          <h3 className="text-[10px] font-semibold uppercase tracking-wider text-dim">Les 6 étapes, expliquées simplement</h3>
+          <ol className="mt-2 grid grid-cols-1 lg:grid-cols-2 gap-1.5">
+            {nodes.map((node, idx) => {
+              const ui = STATUS_UI[node.status];
+              return (
+                <li key={node.id} className="flex items-start gap-2 rounded-md border border-line/70 bg-card/40 px-2 py-1.5">
+                  <span className="mt-0.5 inline-flex w-4 h-4 shrink-0 items-center justify-center rounded-full border border-line bg-panel text-[9px] font-mono text-mut">
+                    {idx + 1}
+                  </span>
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      <span className="text-[11px] font-semibold text-txt">{node.title}</span>
+                      <span className={cn('text-[9px] font-mono', ui.text)}>{ui.label}</span>
+                    </div>
+                    <div className="text-[10.5px] text-mut leading-snug">{node.simple}</div>
+                    <div className="text-[10.5px] text-txt/80 leading-snug">{node.plain}</div>
+                  </div>
+                </li>
+              );
+            })}
+          </ol>
+        </div>
+
+        <div className="rounded-lg border border-line bg-panel/50 p-3">
+          <h3 className="text-[10px] font-semibold uppercase tracking-wider text-dim">
+            Raisons de rejet courantes — traduites en mots simples
+          </h3>
+          <div className="mt-2 grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-1.5">
+            {REJECTION_GLOSSARY.map((item) => (
+              <div key={item.code} className="rounded-md border border-line/70 bg-card/40 px-2 py-1.5">
+                <div className="font-mono text-[9.5px] text-acc/90">{item.code}</div>
+                <div className="mt-0.5 text-[10.5px] text-txt/85 leading-snug">{item.plain}</div>
               </div>
             ))}
           </div>
-
-          <div
-            className={cn(
-              'rounded-lg border px-3 py-2 text-[11px] leading-relaxed',
-              scanStats?.last_execution ? 'border-ok/30 bg-ok/[0.06] text-txt/90' : 'border-line bg-panel/50 text-mut'
-            )}
-          >
-            {scanStats?.last_execution ? (
-              <span>
-                <span className="text-ok font-semibold">Dernier ordre réellement exécuté :</span> ticket{' '}
-                <span className="font-mono text-ok">#{scanStats.last_execution.ticket}</span> · {scanStats.last_execution.side} {scanStats.last_execution.symbol} ·
-                volume <span className="font-mono">{scanStats.last_execution.volume ?? '—'}</span> · prix{' '}
-                <span className="font-mono">{scanStats.last_execution.price ?? '—'}</span> · {formatUtcDateTime(scanStats.last_execution.ts * 1000)} (
-                {agoLabel(scanStats.last_execution.ts)}) — position ouverte chez le courtier.
-              </span>
-            ) : (
-              <span>
-                Aucun ordre exécuté depuis le démarrage du suivi : chaque cycle est journalisé ci-dessous avec son motif réel (rejeté / bloqué / échoué), et
-                chaque exécution éventuelle fera apparaître son ticket, son volume et son prix.
-              </span>
-            )}
-          </div>
-
-          {topScanReasons.length > 0 && (
-            <div className="rounded-lg border border-line bg-panel/50 p-2.5">
-              <div className="text-[10px] font-semibold uppercase tracking-wider text-dim mb-1.5">
-                Principaux motifs sur les {scanWindow.length} derniers scans (hors exécutés)
-              </div>
-              <div className="space-y-1.5">
-                {topScanReasons.map((r) => (
-                  <div key={r.code} className="flex items-center gap-2">
-                    <span className="w-[150px] shrink-0 font-mono text-[10px] text-acc/90 truncate" title={r.code}>
-                      {r.code}
-                    </span>
-                    <div className="flex-1 h-2 rounded bg-white/[0.05] overflow-hidden">
-                      <div className="h-full rounded bg-warn/70" style={{ width: `${Math.max(2, r.pct)}%` }} />
-                    </div>
-                    <span className="w-[86px] shrink-0 text-right font-mono text-[10px] text-mut tabular-nums">
-                      {r.count} · {r.pct}%
-                    </span>
-                    <span className="hidden xl:block w-[300px] shrink-0 text-[10px] text-mut truncate" title={reasonPlain(r.code)}>
-                      {reasonPlain(r.code)}
-                    </span>
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
-
-          <div className="overflow-x-auto rounded-lg border border-line">
-            <table className="w-full min-w-[980px] text-[11px]">
-              <thead>
-                <tr className="text-[9.5px] uppercase tracking-wider text-dim border-b border-line bg-card/60">
-                  <th className="text-left font-medium px-3 py-1.5">Heure UTC</th>
-                  <th className="text-left font-medium px-2 py-1.5">Symbole</th>
-                  <th className="text-left font-medium px-2 py-1.5">Sens</th>
-                  <th className="text-right font-medium px-2 py-1.5" title="Probabilité directionnelle du modèle ML face au seuil configuré">
-                    Proba ML / seuil
-                  </th>
-                  <th className="text-left font-medium px-2 py-1.5">Statut</th>
-                  <th className="text-left font-medium px-2 py-1.5">Motif (code + traduction)</th>
-                  <th className="text-left font-medium px-2 py-1.5">Détail technique</th>
-                  <th className="text-left font-medium px-2 py-1.5">Ticket / volume / prix</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-line/60">
-                {filteredScans.length === 0 && (
-                  <tr>
-                    <td colSpan={8} className="px-3 py-4 text-center text-dim font-sans">
-                      {scanRecords.length === 0
-                        ? 'Aucune évaluation enregistrée par le scanner pour l’instant : le bot remplit ce journal à chaque cycle d’analyse (toutes les 5 s environ).'
-                        : 'Aucune décision ne correspond aux filtres sélectionnés.'}
-                    </td>
-                  </tr>
-                )}
-                {filteredScans.slice(0, 150).map((r) => {
-                  const st = SCAN_STATUS_UI[r.status] ?? SCAN_STATUS_UI.rejected;
-                  const StIcon = st.icon;
-                  const probaText =
-                    r.direction_proba !== null ? `${(r.direction_proba * 100).toFixed(1)}% / ${(r.threshold * 100).toFixed(0)}%` : '—';
-                  const probaOk = r.direction_proba !== null && r.direction_proba >= r.threshold;
-                  return (
-                    <tr key={r.id} className="hover:bg-white/[0.02] align-top">
-                      <td className="px-3 py-1.5 text-mut whitespace-nowrap font-mono">{formatUtcDateTime(r.ts * 1000).replace(' UTC', '')}</td>
-                      <td className="px-2 py-1.5 text-txt font-mono whitespace-nowrap">{r.symbol}</td>
-                      <td className="px-2 py-1.5">
-                        {r.side ? (
-                          <span
-                            className={cn(
-                              'text-[9.5px] font-bold px-1.5 py-0.5 rounded font-mono',
-                              r.side === 'BUY' ? 'bg-ok/15 text-ok' : 'bg-bad/15 text-bad'
-                            )}
-                          >
-                            {r.side}
-                          </span>
-                        ) : (
-                          <span className="text-dim">—</span>
-                        )}
-                      </td>
-                      <td
-                        className={cn(
-                          'px-2 py-1.5 text-right tabular-nums font-mono whitespace-nowrap',
-                          r.direction_proba === null ? 'text-dim' : probaOk ? 'text-ok' : 'text-warn'
-                        )}
-                      >
-                        {probaText}
-                      </td>
-                      <td className="px-2 py-1.5 whitespace-nowrap">
-                        <span className={cn('inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[9.5px] font-semibold', st.badge)}>
-                          <StIcon className="w-3 h-3" />
-                          {st.label}
-                        </span>
-                      </td>
-                      <td className="px-2 py-1.5 min-w-[220px]">
-                        <div className="font-mono text-[10px] text-acc/90">{r.reason_code}</div>
-                        <div className="text-[10.5px] text-txt/85 leading-snug">{reasonPlain(r.reason_code)}</div>
-                      </td>
-                      <td className="px-2 py-1.5 min-w-[170px] max-w-[280px]">
-                        <div className="font-mono text-[9.5px] text-mut break-words leading-snug" title={r.detail}>
-                          {r.detail || '—'}
-                        </div>
-                      </td>
-                      <td className="px-2 py-1.5 font-mono text-[10px] whitespace-nowrap">
-                        {r.ticket ? (
-                          <div>
-                            <div className="text-ok">#{r.ticket}</div>
-                            <div className="text-mut">
-                              {r.volume ?? '—'} lot · {r.price ?? '—'}
-                            </div>
-                          </div>
-                        ) : (
-                          <span className="text-dim">—</span>
-                        )}
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-
-          <div className="text-[9.5px] text-dim leading-relaxed">
-            Source temps réel : journal structuré du backend (GET /api/scanner + topic WebSocket « scan »), mis à jour à chaque cycle d’analyse. « Exécuté » = ordre
-            accepté et rempli chez le courtier (ticket/volume/prix réels) ; « Rejeté » = signal ou règle de risque refusé avant envoi ; « Bloqué » = règle d’attente
-            (cooldown, réconciliation, une entrée par bougie, pause) ; « Échoué » = tentative d’ordre en erreur ou issue incertaine.
-          </div>
         </div>
-      </div>
+      </CollapsibleSection>
 
-      <div className="panel">
-        <header className="panel-header">
-          <div className="flex items-center gap-2">
-            <Search className="w-4 h-4 text-acc" />
-            <h2 className="text-xs font-semibold uppercase tracking-wider">Trades exécutés & événements RiskGuard</h2>
-            <span className="text-[10px] font-mono text-mut">{eventRows.length}</span>
-          </div>
-          <div className="flex items-center gap-1.5 flex-wrap justify-end">
-            <select value={eventType} onChange={(e) => setEventType(e.target.value as 'ALL' | 'TRADE' | 'RISK' | 'ERROR')} className="select-dark h-6 text-[10.5px] font-mono" title="Type d'événement">
+      {/* 5. Trades exécutés & événements RiskGuard (replié par défaut) */}
+      <CollapsibleSection
+        id="exec-events"
+        headingLevel={2}
+        icon={Search}
+        title="Trades exécutés & événements RiskGuard"
+        defaultOpen={false}
+        badge={<span className="text-[10px] font-mono text-mut">{eventRows.length}</span>}
+        actions={
+          <>
+            <select
+              value={eventType}
+              onChange={(e) => setEventType(e.target.value as 'ALL' | 'TRADE' | 'RISK' | 'ERROR')}
+              className="select-dark h-6 text-[10.5px] font-mono"
+              title="Type d'événement"
+            >
               <option value="ALL">TRADE + RISK + ERROR</option>
               <option value="TRADE">TRADE</option>
               <option value="RISK">RISK</option>
@@ -1127,8 +1439,9 @@ export function ExecutionView() {
               placeholder="Recherche…"
               className="h-6 w-[130px] rounded-md border border-line bg-panel px-2 text-[10.5px] font-mono text-txt placeholder:text-dim focus:outline-none focus:border-acc/50"
             />
-          </div>
-        </header>
+          </>
+        }
+      >
         <div className="overflow-x-auto max-h-[360px] overflow-y-auto scrollbar-thin">
           <table className="w-full text-[11px]">
             <thead className="sticky top-0 bg-card z-10">
@@ -1169,7 +1482,7 @@ export function ExecutionView() {
             </tbody>
           </table>
         </div>
-      </div>
+      </CollapsibleSection>
     </div>
   );
 }

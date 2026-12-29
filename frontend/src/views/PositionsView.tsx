@@ -16,6 +16,9 @@ import {
 import { useTelemetryStore } from '@/store/useTelemetryStore';
 import type { PositionItem } from '@/types/telemetry';
 import { cn, formatDuration, formatPrice, formatSigned } from '@/lib/format';
+import { CollapsibleSection, SectionControls } from '@/components/CollapsibleSection';
+
+const POSITIONS_SECTION_IDS = ['positions-summary', 'positions-detail'];
 
 type OriginFilter = 'all' | 'bot' | 'manual';
 type SortKey = 'pnl_desc' | 'pnl_asc' | 'symbol' | 'volume_desc' | 'age_desc';
@@ -274,19 +277,31 @@ export function PositionsView() {
 
   return (
     <div className="h-full min-h-0 overflow-y-auto scrollbar-thin p-3 space-y-3">
-      <div className="panel">
-        <header className="panel-header">
-          <div className="flex items-center gap-2 min-w-0">
-            <Briefcase className="w-4 h-4 text-acc shrink-0" />
-            <h1 className="text-xs font-semibold uppercase tracking-wider truncate">Positions ouvertes</h1>
-            <span className="chip font-mono text-[10px] text-mut shrink-0">{positions.length}</span>
-            {killActive && (
-              <span className="hidden sm:inline chip font-mono text-[10px] text-bad border-bad/35 bg-bad/10 shrink-0">
-                kill-switch actif · positions inchangées
-              </span>
-            )}
-          </div>
-          <div className="flex items-center gap-1.5 shrink-0">
+      <div className="flex items-center justify-between gap-2 flex-wrap px-0.5">
+        <div className="flex items-center gap-1.5 flex-wrap text-[10.5px] text-mut min-w-0">
+          <span className="font-semibold uppercase tracking-wider text-dim">Positions</span>
+          <span className="text-dim hidden sm:inline">·</span>
+          <span className="hidden sm:inline">Résumé, filtres et détail (lecture seule)</span>
+        </div>
+        <SectionControls ids={POSITIONS_SECTION_IDS} />
+      </div>
+
+      <CollapsibleSection
+        id="positions-summary"
+        headingLevel={1}
+        icon={Briefcase}
+        title="Positions ouvertes"
+        defaultOpen
+        badge={<span className="chip font-mono text-[10px] text-mut shrink-0">{positions.length}</span>}
+        meta={
+          killActive ? (
+            <span className="hidden sm:inline chip font-mono text-[10px] text-bad border-bad/35 bg-bad/10 shrink-0">
+              kill-switch actif · positions inchangées
+            </span>
+          ) : undefined
+        }
+        actions={
+          <>
             <div className="inline-flex rounded-md border border-line overflow-hidden" role="group" aria-label="Filtrer par origine">
               {(
                 [
@@ -324,10 +339,10 @@ export function PositionsView() {
                 ))}
               </select>
             </label>
-          </div>
-        </header>
-
-        <div className="p-3 grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-2">
+          </>
+        }
+        bodyClassName="p-3 grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-2"
+      >
           <KpiCard
             label="Positions ouvertes"
             value={String(positions.length)}
@@ -394,20 +409,21 @@ export function PositionsView() {
             tone={stats.unprotected > 0 ? 'warn' : 'ok'}
             hint="Positions disposant d'un stop loss (SL) et d'un take profit (TP)"
           />
-        </div>
-      </div>
+        </CollapsibleSection>
 
-      <div className="panel">
-        <header className="panel-header">
-          <div className="flex items-center gap-2">
-            <h2 className="text-xs font-semibold uppercase tracking-wider">Détail des positions</h2>
-            <span className="text-[10px] font-mono text-mut">{visible.length} affichée(s)</span>
-          </div>
+      <CollapsibleSection
+        id="positions-detail"
+        headingLevel={2}
+        icon={Briefcase}
+        title="Détail des positions"
+        defaultOpen
+        badge={<span className="text-[10px] font-mono text-mut">{visible.length} affichée(s)</span>}
+        meta={
           <span className="text-[10px] text-dim hidden sm:inline">
             Lecture seule — aucune position n'est modifiée depuis cet onglet
           </span>
-        </header>
-
+        }
+      >
         {positions.length === 0 ? (
           <div className="py-10 text-center text-xs text-dim">
             <Briefcase className="w-6 h-6 mx-auto text-dim/60 mb-2" />
@@ -425,10 +441,10 @@ export function PositionsView() {
           </div>
         ) : (
           <>
-            <div className="hidden md:block overflow-x-auto scrollbar-thin">
+            <div className="hidden md:block overflow-auto max-h-[65vh] scrollbar-thin">
               <table className="w-full min-w-[860px] border-collapse text-left">
-                <thead>
-                  <tr className="border-b border-line bg-panel/60 text-[9.5px] uppercase tracking-wider text-dim">
+                <thead className="sticky top-0 z-10">
+                  <tr className="border-b border-line bg-card text-[9.5px] uppercase tracking-wider text-dim">
                     <th className="px-2.5 py-1.5 font-semibold">Symbole / Ticket</th>
                     <th className="px-2.5 py-1.5 font-semibold">Sens</th>
                     <th className="px-2.5 py-1.5 font-semibold text-right">Volume</th>
@@ -537,7 +553,7 @@ export function PositionsView() {
             </div>
           </>
         )}
-      </div>
+      </CollapsibleSection>
 
       <div className="flex items-center gap-2 text-[10px] text-dim px-1">
         <Bot className="w-3.5 h-3.5 shrink-0" />
