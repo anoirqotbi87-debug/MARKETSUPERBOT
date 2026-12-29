@@ -655,3 +655,72 @@ Voir `docs/ARCHITECTURE.md` et `docs/EXNESS_MT5_SETUP.md`.
 - **Impact live** : correctifs backend effectifs au prochain redémarrage propre ; aucun redémarrage, aucune position, aucun ordre touché pendant la supervision.
 - **Suite** : analyse de performance (pourquoi la majorité des trades touchent le SL avant d'aller dans le sens de l'ordre) sur l'historique MT5 réel, décision de stratégie basée sur les données.
 
+
+## Phase 2 — Analyse de performance et decision de strategie — 2026-12-29 (nuit)
+
+- **Question** : pourquoi la majorite des trades touchent le SL avant d'aller dans le sens de l'ordre, et quelle strategie est a la fois juste et rentable ?
+- **Methode** : analyse de l'historique live (172 trades bot sur 45 jours, lecture seule) + backtest sur l'historique MT5 reel (15 symboles, 30/60/90 jours, spread reel applique a l'entree, PnL en multiples de la distance de stop = R). Scripts : `runtime/audit/analyze_trades.py`, `runtime/audit/backtest_variants.py` (non versionnes), resultats `runtime/audit/backtest_results.json`.
+
+### Constat live
+
+- 172 trades, 32.0 % de gagnants, -38.06 USC ; sorties SL 65 %, TP 9 %, cloture client 26 % ; duree mediane 22 min ; gain moyen 0.65 / perte moyenne 0.63 (payoff ~1.03).
+- Le seuil d'equilibre avec un TP a 2R est 33.3 % de gagnants : le bot est structurellement sous ce seuil, le payoff ne compense pas.
+
+### Constat backtest (esperance par trade, en R)
+
+| variante | 30 j | 60 j | 90 j |
+|---|---|---|---|
+| BASE live (M5 EMA12/26 + RSI, SL 1.5 ATR, TP 3 ATR) | -0.156 | -0.138 | -0.149 |
+| + filtre H1 seul | -0.123 | -0.099 | -0.129 |
+| + ADX>20 seul | -0.140 | -0.120 | -0.145 |
+| + session 07-17 seule | -0.103 | -0.081 | -0.084 |
+| SL 2.5 ATR seul | -0.088 | -0.066 | -0.081 |
+| TP 2 ATR | -0.160 | -0.144 | -0.159 |
+| Scalp SL 1 ATR / TP 1 ATR | **-0.217** | **-0.209** | **-0.223** |
+| **H1 + ADX>20 + session 07-17 + SL 2.5 ATR** | **-0.003** | **+0.018** | **-0.021** |
+| Entrees alternatives (cassure Donchian, pullback EMA20, MACD+ADX, retour a la moyenne RSI) | — | -0.057 a -0.107 | — |
+
+### Cause racine (pourquoi le SL part avant)
+
+1. **Pas d'edge brut sur l'entree** : EMA12/26 + RSI est un etat persistant (le croisement reste vrai des dizaines de bougies), donc le bot entre a n'importe quel moment de la tendance, souvent en fin de mouvement. Taux de gagnants mesure 28.9 % pour un TP a 2R, soit une esperance brute d'environ -0.13R *avant* les couts.
+2. **Stop trop serre pour le bruit M5** : 1.5 x ATR(M5) place le stop a une distance que le bruit intraday franchit couramment ; sur certains symboles le stop ne vaut que ~2.5x le spread, les couts pesent donc une part disproportionnee du stop.
+3. **Aucun filtre de regime** : les memes regles entrent en marche comme en range, or en range le prix oscille autour des EMA et touche le stop sans direction.
+4. **Objectif 2R en M5** : il faut un deplacement de ~3 ATR sans retracement de 1.5 ATR, ce qui est rare a cette echelle de temps.
+
+### Decision (basee sur les donnees, pas sur une intuition)
+
+- **Refus d'augmenter le lot** : a -0.138R/trade, multiplier le volume multiplie la perte ; aucune variante testee ne produit une esperance positive robuste qui justifierait un dimensionnement superieur.
+- **Refus du scalp** : la variante SL 1 ATR / TP 1 ATR est la pire mesuree (-0.209R a -0.223R/trade, 31 000 a 47 000 trades) ; les couts dominent les micro-variations.
+- **Decision retenue** : reduire l'exposition aux seuls regimes ou le cout est neutralise (H1 + ADX + session + stop elargi a 2.5 ATR), soit ~5x moins de trades pour une esperance ~0R au lieu de -0.15R. Ce n'est pas une promesse de gain : c'est l'arret de l'hemorragie, a valider en avant avec le lot minimal.
+- **Symboles a retirer** (negatifs dans les trois fenetres et dans toutes les variantes filtrees) : EURGBP (pire : -0.49R/trade en base, -0.12R filtre), USDJPY, GBPAUD, USDCHF, USDCAD, NZDUSD. Symboles non penalises : GBPUSD, AUDJPY, EURJPY, GBPJPY, BTCUSD.
+
+### Implementation (desactivee par defaut, aucun redemarrage effectue)
+
+- `src/strategy/regime.py` : ADX Wilder (formule identique au backtest), tendance H1 (cloture vs EMA50 sur bougies terminees), fenetre horaire (support du passage de minuit).
+- `StrategyEngine._regime_reject` + parametre optionnel `h1_df` : rejette avec un motif lisible (`adx_below_min`, `adx_unavailable`, `h1_trend_conflict`, `h1_unavailable`, `outside_session`) ; **strictement neutre** si la configuration ne les active pas.
+- `src/main.py` : bougies H1 chargees uniquement si `SIGNAL_H1_TREND_FILTER=true`, cache 5 min, fail-closed explicite si le flux H1 manque.
+- `src/core/config.py` : `SIGNAL_ADX_MIN` (0 = off), `SIGNAL_H1_TREND_FILTER` (false), `SIGNAL_SESSION_START_HOUR` / `SIGNAL_SESSION_END_HOUR` (0/24 = off, fenetre vide refusee).
+- Scanner/dashboard : les trois motifs sont classes et documentes en clair.
+- Tests : `tests/test_regime_filters_2026_12_29.py` (9 tests : neutralite par defaut, ADX, H1 aligne/oppose/absent, session + passage de minuit, validation, cache H1, classification) ; suite complete **341 passed**.
+
+### Activation (a faire par l'utilisateur, apres arret de la supervision)
+
+Lignes a ajouter au `.env` puis redemarrage propre via `START_SUPERBOT.bat` :
+
+```
+SIGNAL_H1_TREND_FILTER=true
+SIGNAL_ADX_MIN=20
+SIGNAL_SESSION_START_HOUR=7
+SIGNAL_SESSION_END_HOUR=17
+SIGNAL_ATR_SL_MULT=2.5
+SIGNAL_ATR_TP_MULT=3.0
+```
+
+Retirer au minimum `EURGBPc` de `SYMBOLS`. Conserver le lot minimal (`REAL_CENT_MAX_LOT=0.01`) pendant la validation en avant (2 a 4 semaines) ; ne reaugmenter qu'apres une esperance positive constatee sur >= 100 trades reels.
+
+### Limites de l'etude
+
+- Spread constant (spread courant applique a tout l'historique) : le backtest est pessimiste en heures creuses, optimiste en news.
+- SL prioritaire quand SL et TP sont touches dans la meme bougie M5 (hypothese conservatrice coherente avec le "SL d'abord" observe).
+- Pas de swap/commission explicites, une seule position par symbole, horizon 90 jours sans validation walk-forward out-of-sample.
+- +0.018R sur 60 jours reste dans le bruit : a lire comme « cout neutralise », pas comme « strategie rentable ».
