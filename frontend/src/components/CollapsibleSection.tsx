@@ -1,6 +1,12 @@
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { ChevronRight, ChevronsDownUp, ChevronsUpDown, type LucideIcon } from 'lucide-react';
 import { cn } from '@/lib/format';
+import {
+  readStoredOpen,
+  setAllSectionsOpen,
+  setSectionOpen,
+  subscribeSection,
+} from '@/lib/sectionState';
 
 /**
  * Sections repliables du dashboard.
@@ -10,52 +16,14 @@ import { cn } from '@/lib/format';
  * rechargement (et l'état survit aux mises à jour du frontend).
  */
 
-const STORAGE_PREFIX = 'msb.section.';
-const listeners = new Map<string, Set<(open: boolean) => void>>();
-
-function readStoredOpen(id: string, fallback: boolean): boolean {
-  try {
-    const raw = window.localStorage.getItem(STORAGE_PREFIX + id);
-    if (raw === '1') return true;
-    if (raw === '0') return false;
-  } catch {
-    /* localStorage indisponible (mode privé strict) : on garde le défaut */
-  }
-  return fallback;
-}
-
-/** Ouvre ou replie une section (persisté) et notifie les instances montées. */
-export function setSectionOpen(id: string, open: boolean): void {
-  try {
-    window.localStorage.setItem(STORAGE_PREFIX + id, open ? '1' : '0');
-  } catch {
-    /* ignore */
-  }
-  listeners.get(id)?.forEach((fn) => fn(open));
-}
-
-/** Ouvre ou replie plusieurs sections d'un coup (boutons « Tout réduire / développer »). */
-export function setAllSectionsOpen(open: boolean, ids?: string[]): void {
-  const target = ids ?? Array.from(listeners.keys());
-  target.forEach((id) => setSectionOpen(id, open));
-}
-
 function useSectionOpen(id: string, defaultOpen: boolean) {
   const [open, setOpenState] = useState<boolean>(() => readStoredOpen(id, defaultOpen));
 
   useEffect(() => {
     const fn = (value: boolean) => setOpenState(value);
-    let set = listeners.get(id);
-    if (!set) {
-      set = new Set();
-      listeners.set(id, set);
-    }
-    set.add(fn);
+    const unsubscribe = subscribeSection(id, fn);
     setOpenState(readStoredOpen(id, defaultOpen));
-    return () => {
-      set?.delete(fn);
-      if (set && set.size === 0) listeners.delete(id);
-    };
+    return unsubscribe;
   }, [id, defaultOpen]);
 
   const toggle = useCallback(() => {
