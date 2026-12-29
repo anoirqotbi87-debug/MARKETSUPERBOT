@@ -63,6 +63,11 @@ class Settings(BaseSettings):
     signal_trend_ema_fast: int = Field(default=12, ge=1)
     signal_trend_ema_slow: int = Field(default=26, ge=1)
     signal_ml_overlay: bool = Field(default=False)
+    signal_closed_bar_only: bool = True
+    signal_min_rr: float = Field(default=1.0, gt=0, le=50.0)
+    one_entry_per_symbol_per_bar: bool = True
+    loss_cooldown_minutes: int = Field(default=15, ge=0, le=1440)
+    reconcile_block_minutes: int = Field(default=15, ge=0, le=1440)
     api_host: str = "127.0.0.1"
     api_port: int = Field(default=8000, ge=1, le=65535)
     api_access_token: SecretStr | None = None

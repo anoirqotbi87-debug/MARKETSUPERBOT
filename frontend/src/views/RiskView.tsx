@@ -1,6 +1,7 @@
-import { useMemo } from 'react';
-import { Gauge, History, Lock, ShieldAlert, ShieldCheck } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
+import { CheckCircle2, Gauge, History, Lock, RotateCcw, ShieldAlert, ShieldCheck, X } from 'lucide-react';
 import { useTelemetryStore } from '@/store/useTelemetryStore';
+import { api } from '@/services/api';
 import { LEVEL_STYLES, cn, formatUtcDateTime, formatUtcTime } from '@/lib/format';
 
 type Tone = 'ok' | 'warn' | 'bad' | 'idle';
@@ -42,38 +43,189 @@ function ArcGauge({
   caption: string;
 }) {
   const fill = ratio === null ? 0 : Math.min(Math.max(ratio, 0), 1) * 100;
+  const ariaLabel = `${label}: ${valuePct !== null ? `${valuePct.toFixed(2)}%` : 'indisponible'}${
+    thresholdPct !== null ? `, seuil ${thresholdPct.toFixed(1)}%` : ''
+  }`;
   return (
-    <div className="rounded-lg border border-line bg-panel/70 p-3 flex flex-col items-center">
+    <div className="rounded-lg border border-line bg-panel/70 p-3 flex flex-col items-stretch min-w-0">
       <div className="self-start text-[10px] font-semibold uppercase tracking-wider text-dim">{label}</div>
-      <div className="relative w-[210px] max-w-full h-[138px] mt-1">
-        <svg viewBox="0 0 180 122" className="w-full h-full">
-          <path d="M 29.4 55 A 70 70 0 1 1 150.6 55" fill="none" stroke="rgba(255,255,255,0.07)" strokeWidth="11" strokeLinecap="round" pathLength={100} />
-          <path
-            d="M 29.4 55 A 70 70 0 1 1 150.6 55"
-            fill="none"
-            stroke={TONE_STROKE[tone]}
-            strokeWidth="11"
-            strokeLinecap="round"
-            pathLength={100}
-            strokeDasharray={`${fill} 100`}
-            style={{ transition: 'stroke-dasharray 300ms ease, stroke 200ms ease' }}
-          />
-        </svg>
-        <div className="absolute inset-0 flex flex-col items-center justify-end pb-2.5">
-          <div className={cn('font-mono text-[26px] font-semibold tabular-nums leading-none', TONE_TEXT[tone])}>
-            {valuePct !== null ? `${valuePct.toFixed(2)}%` : '—'}
-          </div>
-          <div className="mt-1.5 text-[10px] font-mono text-mut">
-            Seuil <span className="text-txt">{thresholdPct !== null ? `${thresholdPct.toFixed(1)}%` : '—'}</span>
-          </div>
-          {ratio !== null && (
-            <div className={cn('mt-0.5 text-[9.5px] font-mono', TONE_TEXT[tone])}>
-              {Math.min(Math.max(ratio, 0), 1) * 100 >= 99.5 ? 'Seuil atteint' : `${(ratio * 100).toFixed(0)}% du seuil`}
+      <div className="flex-1 flex items-center justify-center py-1">
+        <div className="relative w-[172px] max-w-full aspect-square">
+          <svg viewBox="0 0 180 180" className="block w-full h-full overflow-visible" role="img" aria-label={ariaLabel}>
+            <circle cx="90" cy="90" r="72" fill="none" stroke="rgba(255,255,255,0.08)" strokeWidth="12" />
+            <circle
+              cx="90"
+              cy="90"
+              r="72"
+              fill="none"
+              stroke={TONE_STROKE[tone]}
+              strokeWidth="12"
+              strokeLinecap={fill > 0 ? 'round' : 'butt'}
+              pathLength={100}
+              strokeDasharray={`${fill} 100`}
+              transform="rotate(-90 90 90)"
+              style={{ transition: 'stroke-dasharray 300ms ease, stroke 200ms ease' }}
+            />
+          </svg>
+          <div className="absolute inset-0 flex flex-col items-center justify-center px-8 text-center pointer-events-none">
+            <div className={cn('font-mono text-[22px] sm:text-[24px] font-semibold tabular-nums leading-none', TONE_TEXT[tone])}>
+              {valuePct !== null ? `${valuePct.toFixed(2)}%` : '—'}
             </div>
-          )}
+            <div className="mt-1.5 text-[10px] font-mono text-mut">
+              Seuil <span className="text-txt">{thresholdPct !== null ? `${thresholdPct.toFixed(1)}%` : '—'}</span>
+            </div>
+            {ratio !== null && (
+              <div className={cn('mt-0.5 text-[9.5px] font-mono leading-tight', TONE_TEXT[tone])}>
+                {Math.min(Math.max(ratio, 0), 1) * 100 >= 99.5 ? 'Seuil atteint' : `${(ratio * 100).toFixed(0)}% du seuil`}
+              </div>
+            )}
+          </div>
         </div>
       </div>
       <p className="mt-1 text-[10.5px] text-mut text-center leading-snug">{caption}</p>
+    </div>
+  );
+}
+
+function ResetRiskModal({ onClose }: { onClose: () => void }) {
+  const account = useTelemetryStore((s) => s.account);
+  const health = useTelemetryStore((s) => s.health);
+  const [ack, setAck] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [result, setResult] = useState<{ day_start_equity: number; peak_equity: number; date: string } | null>(null);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !busy) onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [busy, onClose]);
+
+  const submit = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      const res = await api.resetRisk(true);
+      if (!res.ok) throw new Error('Le backend a refusé la réinitialisation');
+      if (res.anchors) {
+        setResult({ day_start_equity: res.anchors.day_start_equity, peak_equity: res.anchors.peak_equity, date: res.anchors.date });
+      } else {
+        setResult({ day_start_equity: account?.equity_raw ?? 0, peak_equity: account?.equity_raw ?? 0, date: '' });
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Erreur inconnue');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const killActive = health?.bot_state === 'KILL_SWITCH_ACTIVE';
+  return (
+    <div
+      className="fixed inset-0 z-[90] flex items-center justify-center bg-black/70 backdrop-blur-sm p-4"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="reset-risk-title"
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget && !busy) onClose();
+      }}
+    >
+      <div className="w-full max-w-md rounded-xl border border-warn/40 bg-card shadow-2xl animate-view-in">
+        <div className="flex items-center justify-between px-4 h-11 border-b border-line">
+          <div className="flex items-center gap-2">
+            <RotateCcw className="w-4 h-4 text-warn" />
+            <h2 id="reset-risk-title" className="text-sm font-semibold">Réinitialiser les compteurs de risque</h2>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            disabled={busy}
+            aria-label="Fermer la fenêtre de réinitialisation"
+            className="inline-flex items-center justify-center w-7 h-7 rounded text-mut hover:text-txt hover:bg-white/[0.06] transition-colors disabled:opacity-40"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+        {result ? (
+          <div className="p-4 space-y-3 text-xs text-mut leading-relaxed">
+            <div className="flex items-start gap-2 rounded-lg border border-ok/35 bg-ok/10 p-3 text-txt" role="status" aria-live="polite">
+              <CheckCircle2 className="w-4 h-4 text-ok shrink-0 mt-0.5" />
+              <div className="space-y-1">
+                <div className="font-semibold text-ok">Compteurs remis à zéro</div>
+                <div className="font-mono text-[11px]">
+                  Ancres du {result.date || 'jour'} : départ {result.day_start_equity.toFixed(2)} · pic {result.peak_equity.toFixed(2)}
+                </div>
+                <div>
+                  Kill-switch libéré. Le bot reste en <span className="text-warn font-mono">PAUSE</span> : cliquez sur{' '}
+                  <span className="text-txt font-medium">Start</span> dans la barre du haut pour reprendre les entrées. Les positions ouvertes
+                  n'ont pas été modifiées.
+                </div>
+              </div>
+            </div>
+            <div className="flex justify-end">
+              <button type="button" onClick={onClose} className="btn-ghost">
+                Fermer
+              </button>
+            </div>
+          </div>
+        ) : (
+          <>
+            <div className="p-4 space-y-3 text-xs text-mut leading-relaxed">
+              <p>
+                Cette action remet les compteurs de risque à zéro : le point de départ de la journée et le pic d'équité sont fixés à l'équité
+                actuelle, et le kill-switch est libéré. Sans cela, le RiskGuard re-déclencherait le kill-switch dès que les seuils sont dépassés.
+              </p>
+              <div className="rounded-lg border border-line bg-panel p-2.5 font-mono text-[11px] space-y-1">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-dim">Équité actuelle</span>
+                  <span className="text-txt">
+                    {account ? `${account.equity_raw.toFixed(2)} ${account.currency}` : '—'}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-dim">Drawdown max actuel</span>
+                  <span className="text-txt">{account ? `${account.max_drawdown_pct.toFixed(2)}%` : '—'}</span>
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-dim">Kill-switch</span>
+                  <span className={killActive ? 'text-bad' : 'text-txt'}>{killActive ? 'actif' : 'inactif'}</span>
+                </div>
+              </div>
+              <p>
+                Les positions ouvertes ne sont <span className="text-txt font-medium">ni fermées ni modifiées</span> (SL/TP inchangés). Le bot
+                reste en pause après l'opération : un clic sur Start est nécessaire pour reprendre les entrées.
+              </p>
+              {error && (
+                <p className="rounded-md border border-bad/35 bg-bad/10 px-2.5 py-2 text-bad" role="alert">
+                  {error}
+                </p>
+              )}
+              <label className="flex items-start gap-2 rounded-lg border border-line bg-panel p-2.5 cursor-pointer text-txt">
+                <input type="checkbox" checked={ack} onChange={(e) => setAck(e.target.checked)} className="mt-0.5 accent-acc" />
+                <span className="text-[11px]">
+                  Je confirme vouloir remettre les compteurs de risque à zéro (ancres = équité actuelle) et libérer le kill-switch.
+                </span>
+              </label>
+            </div>
+            <div className="flex items-center justify-end gap-2 px-4 py-3 border-t border-line">
+              <button type="button" onClick={onClose} className="btn-ghost" disabled={busy}>
+                Annuler
+              </button>
+              <button
+                type="button"
+                onClick={submit}
+                disabled={!ack || busy}
+                className="inline-flex items-center gap-1.5 rounded-md px-3 h-8 text-xs font-semibold transition-colors duration-150 bg-warn text-black hover:bg-warn/90 disabled:opacity-40 disabled:pointer-events-none"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                {busy ? 'En cours…' : 'Remettre à zéro'}
+              </button>
+            </div>
+          </>
+        )}
+      </div>
     </div>
   );
 }
@@ -92,6 +244,7 @@ export function RiskView() {
   const health = useTelemetryStore((s) => s.health);
   const config = useTelemetryStore((s) => s.config);
   const logs = useTelemetryStore((s) => s.logs);
+  const [resetOpen, setResetOpen] = useState(false);
 
   const dailyDd = account?.daily_drawdown_pct ?? null;
   const maxDd = account?.max_drawdown_pct ?? null;
@@ -142,10 +295,21 @@ export function RiskView() {
             <ShieldAlert className="w-4 h-4 text-acc" />
             <h1 className="text-xs font-semibold uppercase tracking-wider">Risk Management</h1>
           </div>
-          <span className={cn('chip font-mono', killActive ? 'text-bad bg-bad/10 border-bad/30' : 'text-ok bg-ok/10 border-ok/25')}>
-            <span className={cn('w-1.5 h-1.5 rounded-full', killActive ? 'bg-bad animate-dot-pulse' : 'bg-ok')} />
-            {killActive ? 'KILL SWITCH ACTIF' : health?.bot_state ?? '—'}
-          </span>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setResetOpen(true)}
+              className="btn-ghost whitespace-nowrap"
+              title="Remettre les compteurs de risque à zéro (ancres = équité actuelle) et libérer le kill-switch, sans toucher aux positions"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">Réinitialiser les compteurs</span>
+            </button>
+            <span className={cn('chip font-mono', killActive ? 'text-bad bg-bad/10 border-bad/30' : 'text-ok bg-ok/10 border-ok/25')}>
+              <span className={cn('w-1.5 h-1.5 rounded-full', killActive ? 'bg-bad animate-dot-pulse' : 'bg-ok')} />
+              {killActive ? 'KILL SWITCH ACTIF' : health?.bot_state ?? '—'}
+            </span>
+          </div>
         </header>
 
         <div className="p-3 space-y-3">
@@ -316,6 +480,7 @@ export function RiskView() {
         Les jauges comparent chaque métrique live au seuil configuré correspondant : Daily DD → MAX_DAILY_LOSS_PCT, Max DD (peak-to-valley) → MAX_DRAWDOWN_PCT,
         Marge → max_margin_usage_pct. Une jauge rouge indique un seuil atteint ou dépassé.
       </div>
+      {resetOpen && <ResetRiskModal onClose={() => setResetOpen(false)} />}
     </div>
   );
 }

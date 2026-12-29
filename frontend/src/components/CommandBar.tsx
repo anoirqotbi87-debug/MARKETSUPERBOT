@@ -25,20 +25,54 @@ function KillConfirmModal({
   config: { max_drawdown_pct?: number; max_daily_loss_pct?: number; ml_confidence_threshold?: number } | null;
   busy: boolean;
   onCancel: () => void;
-  onConfirm: () => void;
+  onConfirm: (resetAnchors: boolean) => void;
 }) {
+  const account = useTelemetryStore((s) => s.account);
   const [ack, setAck] = useState(false);
-  useEffect(() => setAck(false), [mode]);
+  const [resetAnchors, setResetAnchors] = useState(true);
+  useEffect(() => {
+    setAck(false);
+    setResetAnchors(true);
+  }, [mode]);
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !busy) onCancel();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [busy, onCancel]);
   const activating = mode === 'activate';
+  const maxDd = account?.max_drawdown_pct ?? null;
+  const maxDdThreshold = config?.max_drawdown_pct ?? null;
+  const dailyDd = account?.daily_drawdown_pct ?? null;
+  const dailyThreshold = config?.max_daily_loss_pct ?? null;
+  const ddOver = maxDd !== null && maxDdThreshold !== null && maxDd >= maxDdThreshold;
+  const dailyOver = dailyDd !== null && dailyThreshold !== null && dailyDd >= dailyThreshold;
+  const rearmLikely = ddOver || dailyOver;
   return (
-    <div className="fixed inset-0 z-[90] flex items-center justify-center bg-black/70 backdrop-blur-sm p-4" role="dialog" aria-modal="true">
+    <div
+      className="fixed inset-0 z-[90] flex items-center justify-center bg-black/70 backdrop-blur-sm p-4"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="kill-confirm-title"
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget && !busy) onCancel();
+      }}
+    >
       <div className={cn('w-full max-w-md rounded-xl border bg-card shadow-2xl animate-view-in', activating ? 'border-bad/40' : 'border-warn/40')}>
         <div className="flex items-center justify-between px-4 h-11 border-b border-line">
           <div className="flex items-center gap-2">
             <ShieldAlert className={cn('w-4 h-4', activating ? 'text-bad' : 'text-warn')} />
-            <h2 className="text-sm font-semibold">{activating ? 'Activer le Kill Switch' : 'Réinitialiser le Kill Switch'}</h2>
+            <h2 id="kill-confirm-title" className="text-sm font-semibold">{activating ? 'Activer le Kill Switch' : 'Réinitialiser le Kill Switch'}</h2>
           </div>
-          <button type="button" onClick={onCancel} className="text-mut hover:text-txt transition-colors" title="Fermer">
+          <button
+            type="button"
+            onClick={onCancel}
+            disabled={busy}
+            aria-label="Fermer la fenêtre de confirmation"
+            className="inline-flex items-center justify-center w-7 h-7 rounded text-mut hover:text-txt hover:bg-white/[0.06] transition-colors disabled:opacity-40"
+            title="Fermer (Échap)"
+          >
             <X className="w-4 h-4" />
           </button>
         </div>
@@ -57,14 +91,55 @@ function KillConfirmModal({
           ) : (
             <>
               <p>
-                Le kill-switch est réarmé et le bot pourra reprendre les entrées si le RiskGuard le permet.
+                Le kill-switch est réarmé, mais le bot reste en <span className="text-warn font-mono">PAUSE</span> : aucune nouvelle entrée ne
+                reprendra avant un clic explicite sur <span className="text-txt font-medium">Start</span>.
               </p>
-              <p>
-                Le RiskGuard réévalue les seuils en continu : perte journalière max{' '}
-                <span className="text-txt font-mono">{config?.max_daily_loss_pct ?? '—'}%</span>, drawdown max{' '}
-                <span className="text-txt font-mono">{config?.max_drawdown_pct ?? '—'}%</span>. Si un seuil est dépassé, le kill-switch
-                se redéclenchera automatiquement.
-              </p>
+              <div className="rounded-lg border border-line bg-panel p-2.5 font-mono text-[11px] space-y-1">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-dim">Drawdown max (cumulé)</span>
+                  <span className={ddOver ? 'text-bad font-semibold' : 'text-txt'}>
+                    {maxDd !== null ? `${maxDd.toFixed(2)}%` : '—'} / seuil {maxDdThreshold !== null ? `${maxDdThreshold.toFixed(1)}%` : '—'}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-dim">Perte journalière</span>
+                  <span className={dailyOver ? 'text-bad font-semibold' : 'text-txt'}>
+                    {dailyDd !== null ? `${dailyDd.toFixed(2)}%` : '—'} / seuil {dailyThreshold !== null ? `${dailyThreshold.toFixed(1)}%` : '—'}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-dim">Équité actuelle</span>
+                  <span className="text-txt">{account ? `${account.equity_raw.toFixed(2)} ${account.currency}` : '—'}</span>
+                </div>
+              </div>
+              <label className="flex items-start gap-2 rounded-lg border border-line bg-panel p-2.5 cursor-pointer text-txt">
+                <input
+                  type="checkbox"
+                  checked={resetAnchors}
+                  onChange={(e) => setResetAnchors(e.target.checked)}
+                  className="mt-0.5 accent-acc"
+                />
+                <span className="text-[11px]">
+                  Remettre aussi les compteurs de risque à zéro (ancres journalière / pic = équité actuelle). Recommandé si un seuil est
+                  dépassé, sinon le RiskGuard re-déclenchera le kill-switch. Les positions ouvertes ne sont ni fermées ni modifiées.
+                </span>
+              </label>
+              {resetAnchors ? (
+                <p>
+                  Les ancres seront fixées à l'équité actuelle : le drawdown repart de zéro et le RiskGuard ne re-déclenchera pas
+                  immédiatement. Le bot reste en pause jusqu'à <span className="text-txt font-medium">Start</span>.
+                </p>
+              ) : (
+                <p>
+                  Le RiskGuard réévalue ces seuils en continu : si un seuil est encore dépassé, le kill-switch se redéclenchera automatiquement.
+                </p>
+              )}
+              {!resetAnchors && rearmLikely && (
+                <p className="rounded-md border border-bad/35 bg-bad/10 px-2.5 py-2 text-bad" role="alert">
+                  Seuil actuellement dépassé. Le drawdown max est un peak-to-valley cumulé : il ne se réinitialise pas au reset du kill-switch,
+                  donc un re-déclenchement est très probable tant que le compte n'a pas récupéré ou que l'ancrage n'a pas été renouvelé.
+                </p>
+              )}
               <p>Les positions existantes ne sont ni fermées ni modifiées.</p>
             </>
           )}
@@ -73,7 +148,7 @@ function KillConfirmModal({
             <span className="text-[11px]">
               {activating
                 ? "Je confirme vouloir bloquer les nouvelles entrées (kill-switch)."
-                : "Je confirme vouloir réinitialiser le kill-switch et comprendre le risque de re-déclenchement."}
+                : "Je confirme vouloir réinitialiser le kill-switch, comprendre que le bot restera en pause et qu'un re-déclenchement est possible."}
             </span>
           </label>
         </div>
@@ -83,7 +158,7 @@ function KillConfirmModal({
           </button>
           <button
             type="button"
-            onClick={onConfirm}
+            onClick={() => onConfirm(resetAnchors)}
             disabled={!ack || busy}
             className={cn(
               'inline-flex items-center gap-1.5 rounded-md px-3 h-8 text-xs font-semibold transition-colors duration-150 disabled:opacity-40 disabled:pointer-events-none',
@@ -125,11 +200,15 @@ export function CommandBar() {
 
   const wsDot = wsConnected ? 'bg-ok' : wsConnecting ? 'bg-warn' : 'bg-bad';
   const mt5Dot = !health ? 'bg-dim' : health.mt5_connected ? 'bg-ok' : 'bg-bad';
+  const lagFrozen = botState === 'KILL_SWITCH_ACTIVE' || botState === 'PAUSED';
+  const lagHigh = !lagFrozen && Boolean(health && health.tick_lag_ms > 120000);
   const statusTooltip = [
     `WebSocket: ${wsConnected ? 'connecté' : wsConnecting ? 'connexion…' : 'déconnecté'}${wsError ? ` (${wsError})` : ''}`,
     `MT5: ${!health ? 'inconnu' : health.mt5_connected ? 'connecté' : 'déconnecté'}`,
     `Ping: ${health ? `${health.ping_ms} ms` : '—'}`,
-    `Tick lag: ${health ? formatLag(health.tick_lag_ms) : '—'}`,
+    lagFrozen
+      ? `Tick lag: cycle en pause (${botState}) — ticks non rafraîchis`
+      : `Tick lag: ${health ? formatLag(health.tick_lag_ms) : '—'}`,
     `État: ${botState}`,
     `Mode: ${health?.execution_mode ?? '—'}`,
   ].join(' · ');
@@ -146,11 +225,30 @@ export function CommandBar() {
     }
   };
 
-  const handleConfirm = async () => {
+  const handleConfirm = async (resetAnchors: boolean) => {
     const mode = confirmMode;
     if (!mode) return;
-    await runAction(() => api.controlKillSwitch(mode === 'activate'), mode === 'activate' ? 'Kill Switch' : 'Réinitialisation');
-    setConfirmMode(null);
+    setBusy(true);
+    setActionError(null);
+    try {
+      if (mode === 'deactivate' && resetAnchors) {
+        const res = await api.resetRisk(true);
+        if (res && res.ok === false) {
+          throw new Error('Le backend a refusé la réinitialisation des ancres de risque');
+        }
+      } else {
+        const res = await api.controlKillSwitch(mode === 'activate');
+        if (res && res.ok === false) {
+          throw new Error('Le backend a refusé la commande kill-switch');
+        }
+      }
+      setConfirmMode(null);
+    } catch (err) {
+      setActionError(`${mode === 'activate' ? 'Kill Switch' : 'Réinitialisation'}: ${err instanceof Error ? err.message : 'erreur inconnue'}`);
+      setConfirmMode(null);
+    } finally {
+      setBusy(false);
+    }
   };
 
   const modeLabel = account?.account_mode ?? '—';
@@ -177,11 +275,13 @@ export function CommandBar() {
             {modeLabel}
             {account?.login ? <span className="hidden 2xl:inline text-mut">· {account.login}</span> : null}
           </span>
-          {actionError && (
-            <span className="chip border-bad/40 bg-bad/10 text-bad max-w-[220px] truncate" title={actionError}>
-              {actionError}
-            </span>
-          )}
+          <span role="status" aria-live="polite" className="contents">
+            {actionError && (
+              <span role="alert" className="chip border-bad/40 bg-bad/10 text-bad max-w-[220px] truncate" title={actionError}>
+                {actionError}
+              </span>
+            )}
+          </span>
         </div>
 
         <div className="flex items-center gap-1 sm:gap-2 min-w-0">
@@ -201,10 +301,16 @@ export function CommandBar() {
             <span className="hidden sm:inline text-[10px] text-mut">MT5</span>
             {health && (
               <span
-                className={cn('hidden xl:inline text-[10px] ml-1', health.tick_lag_ms > 120000 ? 'text-warn' : 'text-dim')}
-                title={health.tick_lag_ms > 120000 ? 'Ticks MT5 anciens (HealthWatchdog : seuil 120 s). Après déclenchement du kill-switch, la boucle de cycle est mise en pause et les ticks ne sont plus rafraîchis.' : undefined}
+                className={cn('hidden xl:inline text-[10px] ml-1', lagFrozen ? 'text-mut' : lagHigh ? 'text-warn' : 'text-dim')}
+                title={
+                  lagFrozen
+                    ? `Cycle en pause (${botState}) : les ticks ne sont plus rafraîchis, ce lag n'est pas une anomalie.`
+                    : lagHigh
+                      ? 'Ticks MT5 anciens (HealthWatchdog : seuil 120 s).'
+                      : undefined
+                }
               >
-                {health.ping_ms}ms · lag {formatLag(health.tick_lag_ms)}
+                {health.ping_ms}ms · {lagFrozen ? 'ticks gelés (pause)' : `lag ${formatLag(health.tick_lag_ms)}`}
               </span>
             )}
           </div>

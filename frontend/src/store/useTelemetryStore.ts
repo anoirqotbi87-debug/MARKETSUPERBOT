@@ -82,6 +82,17 @@ function isDuplicateLog(existing: LogEntry[], entry: LogEntry): boolean {
   );
 }
 
+function applyPendingLevels(
+  positions: PositionItem[],
+  pending: TelemetryState['pendingLevels']
+): PositionItem[] {
+  if (!pending || Object.keys(pending).length === 0) return positions;
+  return positions.map((p) => {
+    const pend = pending[p.ticket];
+    return pend ? { ...p, sl: pend.sl, tp: pend.tp } : p;
+  });
+}
+
 export const useTelemetryStore = create<TelemetryState>()(
   subscribeWithSelector((set) => ({
     wsConnected: false,
@@ -123,12 +134,12 @@ export const useTelemetryStore = create<TelemetryState>()(
             positions: PositionItem[];
             config: BotConfigPayload;
           };
-          set({
+          set((state) => ({
             account: data.account,
             health: data.health,
-            positions: data.positions,
+            positions: applyPendingLevels(data.positions, state.pendingLevels),
             config: data.config,
-          });
+          }));
           break;
         }
         case 'account': {
@@ -140,7 +151,7 @@ export const useTelemetryStore = create<TelemetryState>()(
           break;
         }
         case 'positions': {
-          set({ positions: payload as PositionItem[] });
+          set((state) => ({ positions: applyPendingLevels(payload as PositionItem[], state.pendingLevels) }));
           break;
         }
         case 'candle': {

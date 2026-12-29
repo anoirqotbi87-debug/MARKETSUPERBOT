@@ -16,7 +16,7 @@ except ImportError:
             return json.dumps(obj, default=str).encode()
 
     orjson = _JsonFallback()
-from fastapi import APIRouter, Depends, WebSocket, WebSocketDisconnect, HTTPException, Request
+from fastapi import APIRouter, Depends, WebSocket, WebSocketDisconnect, HTTPException, Request, Response
 
 from src.api.schemas import (
     AccountSnapshot,
@@ -176,7 +176,7 @@ def _is_loopback_host(value: str) -> bool:
 
 
 @router.get("/api/local-session")
-async def local_session(request: Request) -> dict[str, str]:
+async def local_session(request: Request, response: Response) -> dict[str, str]:
     """Fournit le jeton API au dashboard local uniquement (boucle locale), pour eviter la saisie manuelle.
 
     Refuse si le serveur n'ecoute pas en boucle locale, si le client ou l'en-tete Host n'est pas
@@ -198,6 +198,8 @@ async def local_session(request: Request) -> dict[str, str]:
     token = configured_api_token()
     if token is None:
         raise HTTPException(status_code=503, detail="API access token is not configured")
+    response.headers["Cache-Control"] = "no-store"
+    response.headers["Pragma"] = "no-cache"
     return {"token": token}
 
 
@@ -262,7 +264,9 @@ async def set_config(config: BotConfigPayload) -> BotConfigPayload:
     await _provider.set_config(config)
     config_path = Path("config/runtime_config.json")
     config_path.parent.mkdir(parents=True, exist_ok=True)
-    config_path.write_text(config.model_dump_json(indent=2), encoding="utf-8")
+    tmp_path = config_path.with_name(config_path.name + ".tmp")
+    tmp_path.write_text(config.model_dump_json(indent=2), encoding="utf-8")
+    tmp_path.replace(config_path)
     return config
 
 
@@ -291,6 +295,30 @@ async def control_kill_switch(request: Request) -> dict[str, Any]:
         raise HTTPException(status_code=422, detail="activate must be a boolean")
     ok = await _provider.control_kill_switch(activate)
     return {"ok": ok, "kill_switch": activate}
+
+
+@router.post("/api/control/reset-risk", dependencies=[Depends(require_api_token)])
+async def control_reset_risk(request: Request) -> dict[str, Any]:
+    """Remet les ancres de risque (day_start/peak) a l'equity courante et
+    libere le kill-switch. Le bot reste en pause (Start explicite requis) et
+    aucune position n'est modifiee."""
+    try:
+        raw = await request.body()
+        body = await request.json() if raw else {}
+    except (ValueError, UnicodeDecodeError) as exc:
+        raise HTTPException(status_code=400, detail="Invalid JSON body") from exc
+    if not isinstance(body, dict):
+        raise HTTPException(status_code=422, detail="JSON body must be an object")
+    clear_kill = body.get("deactivate_kill", True)
+    if not isinstance(clear_kill, bool):
+        raise HTTPException(status_code=422, detail="deactivate_kill must be a boolean")
+    try:
+        result = await _provider.control_reset_risk(clear_kill=clear_kill)
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    if not result.get("ok"):
+        raise HTTPException(status_code=503, detail="Risk anchors reset failed")
+    return result
 
 
 def _close_broker_http_error(exc: Exception) -> HTTPException:
@@ -741,9 +769,12 @@ class RealTelemetryProvider(TelemetryProvider):
         import time as _time
         ticks = snap.get("ticks", {}) or {}
         newest = max((float(t.get("_ts", 0) or 0) for t in ticks.values()), default=0.0)
-        tick_lag = int((_time.time() - newest) * 1000) if newest else 0
         ping = int(getattr(self._orchestrator.broker, "last_ping_ms", 0) or 0)
         kill = bool(snap.get("kill_switch") or getattr(self._orchestrator.risk, "kill_switch", False))
+        actively_trading = bool(snap.get("connected") and snap.get("running") and not snap.get("paused") and not kill)
+        # En pause / kill-switch le cycle de marche est volontairement gele : l'age du dernier
+        # tick n'est pas une anomalie de flux, on le neutralise pour eviter les fausses alertes.
+        tick_lag = int((_time.time() - newest) * 1000) if (newest and actively_trading) else 0
         from src.brokers.mt5_exness.bridge import ExnessMT5Bridge
         broker = self._orchestrator.broker
         is_paper = isinstance(broker, ReproduciblePaperBroker)
@@ -854,6 +885,7 @@ class RealTelemetryProvider(TelemetryProvider):
             ),
             ml_confidence_threshold=self._settings.ml_threshold,
             ml_model_path=self._settings.ml_model_path,
+            magic_number=int(getattr(self._settings, "magic_number", 20261211)),
             allow_live_trading=self._settings.allow_live_trading,
             allow_real_cent_trading=self._settings.allow_real_cent_trading,
             dry_run=self._settings.dry_run,
@@ -893,22 +925,70 @@ class RealTelemetryProvider(TelemetryProvider):
 
     async def control_start(self) -> bool:
         self._orchestrator.state.update(running=True, paused=False)
+        self._add_log(LogLevel.INFO, "Control", "Bot démarré (Start)")
         self._notify({"topic": "health", "payload": self.get_system_health().model_dump(mode="json")})
         return True
 
     async def control_pause(self) -> bool:
         self._orchestrator.state.update(paused=True)
+        self._add_log(LogLevel.INFO, "Control", "Bot mis en pause (nouvelles entrées suspendues)")
         self._notify({"topic": "health", "payload": self.get_system_health().model_dump(mode="json")})
         return True
 
     async def control_kill_switch(self, activate: bool) -> bool:
-        self._orchestrator.state.update(kill_switch=activate, running=not activate, paused=activate)
         if activate:
+            self._orchestrator.state.update(kill_switch=True, running=False, paused=True)
             self._orchestrator.risk.activate_kill()
+            self._add_log(LogLevel.RISK, "Control", "Kill-switch activé manuellement")
         else:
             self._orchestrator.risk.deactivate_kill()
+            # La reinitialisation ne relance jamais les entrees : le bot reste en pause
+            # jusqu'a un Start explicite (cf. RUNBOOK).
+            self._orchestrator.state.update(kill_switch=False, running=False, paused=True)
+            self._add_log(LogLevel.RISK, "Control", "Kill-switch réinitialisé; bot maintenu en pause (Start requis)")
         self._notify({"topic": "health", "payload": self.get_system_health().model_dump(mode="json")})
         return True
+
+    async def control_reset_risk(self, *, clear_kill: bool = True) -> dict[str, Any]:
+        """Remet day_start/peak a l'equity courante et libere le kill-switch.
+
+        Administrative uniquement : aucune position n'est fermee ni modifiee et le
+        bot reste en pause jusqu'a un Start explicite.
+        """
+        risk = self._orchestrator.risk
+        account = None
+        try:
+            account = await self._orchestrator.broker.account()
+        except Exception:  # pragma: no cover - broker indisponible : on retombe sur le dernier snapshot
+            account = None
+        if account is None or float(getattr(account, "equity", 0) or 0) <= 0:
+            account = getattr(risk, "_last_account", None)
+        try:
+            anchors = risk.reset_anchors(account, clear_kill=clear_kill)
+        except ValueError as exc:
+            self._add_log(LogLevel.ERROR, "Control", f"Réinitialisation des ancres de risque impossible: {exc}")
+            return {"ok": False, "error": str(exc), "kill_switch": bool(getattr(risk, "kill_switch", True))}
+        self._orchestrator.state.update(
+            kill_switch=bool(risk.kill_switch),
+            running=False,
+            paused=True,
+            day_start_equity=anchors["day_start_equity"],
+            peak_equity=anchors["peak_equity"],
+        )
+        self._add_log(
+            LogLevel.RISK,
+            "Control",
+            "Ancres de risque réinitialisées sur l'equity courante "
+            f"({anchors['day_start_equity']:.2f}) ; kill-switch "
+            f"{'réinitialisé' if clear_kill else 'inchangé'} ; bot maintenu en pause (Start requis)",
+        )
+        self._notify({"topic": "health", "payload": self.get_system_health().model_dump(mode="json")})
+        try:
+            snapshot = self.get_account_snapshot()
+            self._notify({"topic": "account", "payload": snapshot.model_dump(mode="json")})
+        except Exception:  # pragma: no cover
+            pass
+        return {"ok": True, "kill_switch": bool(risk.kill_switch), "anchors": anchors}
 
     async def close_position(self, ticket: int) -> bool:
         positions = await self._orchestrator.broker.positions()

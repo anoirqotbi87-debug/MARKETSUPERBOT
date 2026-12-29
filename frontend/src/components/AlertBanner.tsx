@@ -10,8 +10,15 @@ export function AlertBanner() {
   const wsError = useTelemetryStore((s) => s.wsError);
   const setActiveView = useTelemetryStore((s) => s.setActiveView);
 
+  const wsDown = !wsConnected && !wsConnecting;
+  const telemetryInterrupted = wsDown || Boolean(wsError);
+
   const killCause = logs.find(
-    (l) => l.level === 'RISK' && /kill[- ]switch/i.test(l.message) && !/health: kill_switch active/i.test(l.message)
+    (l) =>
+      (l.level === 'RISK' || l.level === 'ERROR' || l.level === 'WARN') &&
+      /kill[- ]switch/i.test(l.message) &&
+      !/health: kill_switch active/i.test(l.message) &&
+      !/r[eé]initialis|reinitialized|kill switch cleared|kill_switch cleared|deactiv/i.test(l.message)
   );
   const killActive = health?.bot_state === 'KILL_SWITCH_ACTIVE';
 
@@ -21,6 +28,14 @@ export function AlertBanner() {
         <div className="flex items-center gap-2 min-w-0">
           <ShieldAlert className="w-4 h-4 text-bad shrink-0" />
           <span className="text-xs font-semibold text-bad whitespace-nowrap">KILL SWITCH ACTIF</span>
+          {telemetryInterrupted && (
+            <span
+              className="inline-flex items-center gap-1 chip border-warn/40 bg-warn/10 text-warn whitespace-nowrap"
+              title={wsError || 'WebSocket déconnecté : données possiblement figées'}
+            >
+              <WifiOff className="w-3 h-3" /> télémétrie coupée
+            </span>
+          )}
           <span className="text-[11px] text-txt/80 truncate">
             <span className="hidden md:inline">Nouvelles entrées bloquées · positions ouvertes non modifiées · </span>
             {killCause ? (
@@ -48,7 +63,6 @@ export function AlertBanner() {
   const mt5Down = health?.execution_mode === 'LIVE_MT5' && !health.mt5_connected;
   const degraded = health?.bot_state === 'DEGRADED' || mt5Down;
   const paused = health?.bot_state === 'PAUSED';
-  const wsDown = !wsConnected && !wsConnecting;
 
   if (degraded) {
     return (

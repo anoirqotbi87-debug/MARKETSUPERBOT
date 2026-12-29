@@ -68,8 +68,16 @@ class StrategyEngine:
         rsi_valid = False
         atr_value = float("nan")
         atr_valid = False
+        eval_df = df
         if df is not None and not df.empty:
-            f = build_features(df)
+            closed_bar_only = bool(getattr(self.s, "signal_closed_bar_only", True))
+            if closed_bar_only and len(df) > 1:
+                # La derniere bougie d'un flux MT5 (copy_rates_from_pos index 0) est encore en
+                # formation : on l'exclut pour eviter les signaux qui se repeignent.
+                eval_df = df.iloc[:-1]
+            f = build_features(eval_df)
+            if f.empty:
+                return Signal(symbol=symbol, side=None, confidence=0.0, proba=0.5, reason="insufficient_bars", entry_price=None, spread_points=spread_pts)
             last = f.iloc[-1]
             ema_fast = _finite_float(last.get("ema_fast", float("nan")), float("nan"))
             ema_slow = _finite_float(last.get("ema_slow", float("nan")), float("nan"))
@@ -98,8 +106,8 @@ class StrategyEngine:
                 side = Side.SELL
                 reason += " RULES_SELL"
 
-        if side is not None and getattr(self.s, "signal_ml_overlay", False) and self.ml is not None and df is not None and not df.empty:
-            raw_proba = self.ml.predict_proba_latest(df)
+        if side is not None and getattr(self.s, "signal_ml_overlay", False) and self.ml is not None and eval_df is not None and not eval_df.empty:
+            raw_proba = self.ml.predict_proba_latest(eval_df)
             proba = min(max(_finite_float(raw_proba, 0.5), 0.0), 1.0)
             if side == Side.BUY and proba < _effective_threshold(self.s):
                 side = None
@@ -128,6 +136,14 @@ class StrategyEngine:
                     sl_points = None
                     tp_points = None
                     reason += " " + ",".join(errs)
+                else:
+                    min_rr = _finite_float(getattr(self.s, "signal_min_rr", 1.0), 1.0)
+                    if min_rr > 0 and sl_points > 0 and tp_points + 1e-9 < sl_points * min_rr:
+                        reason += f" rr_below_min {tp_points / sl_points:.2f}<{min_rr:.2f}"
+                        side = None
+                        entry = None
+                        sl_points = None
+                        tp_points = None
 
         conf = abs((rsi - 50.0) / 50.0) if rsi_valid else 0.0
         conf = min(max(conf, 0.0), 1.0)

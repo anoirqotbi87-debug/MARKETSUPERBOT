@@ -189,6 +189,7 @@ class BotConfigPayload(BaseModel):
     allow_real_cent_trading: bool = False
     dry_run: bool = True
     max_strategy_lots: float = Field(default=0.10, gt=0, le=1000.0)
+    magic_number: int = Field(default=20261211, ge=1, le=2_147_483_647)
 
     @field_validator("timeframe")
     @classmethod
@@ -242,14 +243,14 @@ class TradeResponse(BaseModel):
 
 class ModifyLevelsRequest(BaseModel):
     model_config = ConfigDict(extra="allow")
-    ticket: int = 0
-    request_id: str
-    symbol: str
-    sl: float | None = None
-    tp: float | None = None
-    source: str = "CHART_DRAG"
-    client_timestamp: str
-    expected_version: int = 0
+    ticket: int = Field(default=0, ge=0)
+    request_id: str = Field(min_length=1, max_length=128)
+    symbol: str = Field(min_length=1, max_length=32)
+    sl: float | None = Field(default=None, allow_inf_nan=False)
+    tp: float | None = Field(default=None, allow_inf_nan=False)
+    source: str = Field(default="CHART_DRAG", max_length=32)
+    client_timestamp: str = Field(max_length=64)
+    expected_version: int = Field(default=0, ge=0)
 
 
 class ImpactEstimate(BaseModel):

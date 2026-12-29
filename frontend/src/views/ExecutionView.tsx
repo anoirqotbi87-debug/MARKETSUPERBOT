@@ -4,6 +4,7 @@ import {
   Brain,
   CheckCircle2,
   Filter,
+  Lightbulb,
   ListFilter,
   Radio,
   Search,
@@ -26,8 +27,28 @@ interface PipelineNode {
   status: NodeStatus;
   metric: string;
   reason: string;
+  plain: string;
+  simple: string;
   icon: LucideIcon;
 }
+
+const REJECTION_GLOSSARY: Array<{ code: string; plain: string }> = [
+  { code: 'spread_too_high', plain: "Le coût d'entrée est trop élevé (écart achat/vente anormal) : le bot préfère attendre un meilleur moment." },
+  { code: 'kill_switch_active', plain: "Le disjoncteur de sécurité bloque les nouvelles entrées après une perte ou un drawdown excessif. Les positions ouvertes restent gérées normalement." },
+  { code: 'bot_paused', plain: "Les nouvelles entrées sont suspendues (pause manuelle ou après réinitialisation). Un clic sur Start les réautorise." },
+  { code: 'ml_confidence_low', plain: "Le signal est trop incertain : le modèle n'atteint pas le niveau de confiance minimum configuré." },
+  { code: 'engine_off', plain: "Le moteur de signaux (IA / règles) est désactivé : aucune prévision d'achat ou de vente n'est produite." },
+  { code: 'insufficient_bars', plain: "Pas encore assez de bougies dans l'historique pour calculer un signal fiable sur ce symbole." },
+  { code: 'rr_below_min', plain: "Le gain potentiel est trop faible par rapport au risque pris (ratio rendement/risque insuffisant)." },
+  { code: 'stale_tick_lag', plain: "Les prix reçus sont trop anciens ou le marché est fermé : le bot attend des données fraîches avant d'agir." },
+  { code: 'max_positions_reached', plain: "Le nombre maximum de positions ouvertes en même temps est atteint : le bot ne peut plus en ouvrir." },
+  { code: 'max_lots_reached', plain: "Le volume total maximal (lots) est atteint : le bot protège le compte contre une exposition excessive." },
+  { code: 'margin_limit', plain: "La marge utilisée approche le plafond : le bot évite de surcharger le compte et de risquer un appel de marge." },
+  { code: 'loss_cooldown', plain: "Le bot s'accorde une courte pause après une série de pertes pour éviter d'enchaîner les mauvais trades." },
+  { code: 'stops_invalid', plain: "Impossible de placer un stop loss ou take profit valide (distance minimale du courtier) : l'ordre est refusé." },
+  { code: 'algo_trading_disabled', plain: "Le terminal MT5 n'autorise pas le trading automatique (bouton Algo Trading désactivé) : aucun ordre ne peut partir." },
+  { code: 'mt5_disconnected', plain: "La connexion au courtier MT5 est coupée : le bot ne voit plus les prix et ne peut pas envoyer d'ordre." },
+];
 
 const STATUS_UI: Record<NodeStatus, { dot: string; border: string; text: string; label: string }> = {
   ok: { dot: 'bg-ok', border: 'border-ok/25', text: 'text-ok', label: 'OK' },
@@ -162,17 +183,28 @@ export function ExecutionView() {
     const lastTradeLog = logs.find((l) => l.level === 'TRADE');
     const riskGuardActive = Boolean(health?.active_agents?.some((a) => /riskguard/i.test(a)));
 
-    const tickStatus: NodeStatus = !health ? 'idle' : !health.mt5_connected ? 'bad' : health.tick_lag_ms > 5000 ? 'warn' : 'ok';
+    const cyclePaused = health?.bot_state === 'KILL_SWITCH_ACTIVE' || health?.bot_state === 'PAUSED';
+    const tickStatus: NodeStatus = !health
+      ? 'idle'
+      : !health.mt5_connected
+        ? 'bad'
+        : cyclePaused
+          ? 'idle'
+          : health.tick_lag_ms > 5000
+            ? 'warn'
+            : 'ok';
     const tickReason = !health
       ? 'Télémétrie non initialisée'
       : !health.mt5_connected
         ? 'MT5 déconnecté — aucun tick reçu'
-        : health.tick_lag_ms > 5000
-          ? `Dernier tick vieux de ${formatLag(health.tick_lag_ms)} (marché possiblement fermé ou flux figé)`
-          : 'Flux de ticks actif';
+        : cyclePaused
+          ? `Cycle en pause (${health.bot_state}) : les ticks ne sont plus rafraîchis, le lag affiché n'est pas une anomalie`
+          : health.tick_lag_ms > 5000
+            ? `Dernier tick vieux de ${formatLag(health.tick_lag_ms)} (marché possiblement fermé ou flux figé)`
+            : 'Flux de ticks actif';
 
     const exceeded = spreadRows.filter((r) => r.exceeded);
-    const lagExceeded = Boolean(health && health.tick_lag_ms > 5000);
+    const lagExceeded = Boolean(health && health.tick_lag_ms > 5000 && !cyclePaused);
     const filterStatus: NodeStatus = !health ? 'idle' : exceeded.length > 0 ? 'warn' : lagExceeded ? 'warn' : 'ok';
     const filterReason =
       exceeded.length > 0
@@ -249,14 +281,74 @@ export function ExecutionView() {
             ? `${unprotected.length} position(s) sans SL et/ou TP : ${unprotected.map((p) => `#${p.ticket} ${p.symbol}`).join(', ')}`
             : 'Toutes les positions ont SL et TP définis';
 
+    const tickPlain =
+      tickStatus === 'idle'
+        ? !health
+          ? 'En attente des premières données du bot.'
+          : 'Le bot est à l’arrêt (pause ou kill-switch) : il ne lit plus les nouveaux prix, c’est normal.'
+        : tickStatus === 'bad'
+          ? 'Le bot ne reçoit plus les prix du courtier : rien ne peut être analysé.'
+          : tickStatus === 'warn'
+            ? 'Les derniers prix reçus sont anciens : le marché est peut-être fermé ou le flux est figé.'
+            : 'Les prix arrivent régulièrement, le bot peut analyser le marché.';
+    const filterPlain =
+      filterStatus === 'idle'
+        ? 'En attente des données de marché.'
+        : exceeded.length > 0
+          ? 'Certains spreads sont trop larges : ces symboles sont écartés pour éviter de payer trop cher.'
+          : lagExceeded
+            ? 'Les prix sont trop anciens : le bot attend des données fraîches avant d’agir.'
+            : 'Les conditions de marché (spread et fraîcheur des prix) sont acceptables.';
+    const signalPlain = engineOff
+      ? 'Le moteur de signaux est éteint : aucune décision d’achat ou de vente n’est prise.'
+      : latestActionable
+        ? latestActionable.valid
+          ? 'Un signal assez sûr a été détecté récemment : il peut déclencher un ordre si tout le reste est au vert.'
+          : 'Un signal existe mais il n’est pas assez sûr (confiance sous le seuil) : le bot ne prend pas le trade.'
+        : lastSignalLog
+          ? 'Le moteur a produit une prévision récente : voir le détail technique.'
+          : 'Aucun signal d’achat ou de vente pour l’instant : le bot attend une opportunité.';
+    const riskPlain = killActive
+      ? 'Le disjoncteur de sécurité est déclenché : les nouvelles entrées sont bloquées, les positions ouvertes ne sont pas touchées.'
+      : health?.bot_state === 'PAUSED'
+        ? 'Le bot est en pause : il surveille mais n’ouvre pas de nouvelle position.'
+        : riskGuardActive
+          ? 'Le garde-fou vérifie régulièrement que les pertes restent dans les limites : tout est normal.'
+          : 'Le garde-fou n’est pas détecté dans les agents actifs.';
+    const orderPlain = !health
+      ? 'En attente des premières données du bot.'
+      : !health.mt5_connected
+        ? 'Connexion au courtier coupée : impossible d’envoyer un ordre.'
+        : killActive
+          ? 'Le kill-switch empêche toute nouvelle entrée.'
+          : !live
+            ? 'Le bot n’est pas en mode réel (LIVE_MT5) : il n’envoie pas d’ordre.'
+            : health.bot_state === 'PAUSED'
+              ? 'Le bot est en pause : aucune nouvelle entrée.'
+              : !health.algo_trading_enabled
+                ? 'Le trading automatique est désactivé dans MT5 : aucun ordre ne peut partir.'
+                : lastTradeLog
+                  ? 'Le bot a déjà envoyé des ordres : voir le dernier événement ci-dessous.'
+                  : 'Aucun ordre envoyé récemment : le bot attend un signal valide.';
+    const levelsPlain =
+      positions.length === 0
+        ? 'Aucune position ouverte à protéger pour le moment.'
+        : pendingCount > 0
+          ? 'Une modification de stop loss / take profit est en cours d’application.'
+          : unprotected.length > 0
+            ? 'Certaines positions n’ont pas de stop loss ou de take profit : à vérifier.'
+            : 'Toutes les positions ouvertes sont protégées par un stop loss et un take profit.';
+
     return [
       {
         id: 'tick',
         title: 'Tick reçu',
         subtitle: 'Flux MT5',
         status: tickStatus,
-        metric: health ? `lag ${formatLag(health.tick_lag_ms)} · ping ${health.ping_ms} ms` : '—',
+        metric: health ? (cyclePaused ? `ticks gelés (${health.bot_state === 'KILL_SWITCH_ACTIVE' ? 'kill-switch' : 'pause'}) · ping ${health.ping_ms} ms` : `lag ${formatLag(health.tick_lag_ms)} · ping ${health.ping_ms} ms`) : '—',
         reason: tickReason,
+        plain: tickPlain,
+        simple: 'Le bot reçoit-il les prix du marché en direct ?',
         icon: Radio,
       },
       {
@@ -266,6 +358,8 @@ export function ExecutionView() {
         status: filterStatus,
         metric: config ? `limite ${config.max_spread_points} pts` : 'limite —',
         reason: filterReason,
+        plain: filterPlain,
+        simple: 'Les conditions sont-elles assez bonnes pour trader sans payer trop cher ?',
         icon: Filter,
       },
       {
@@ -275,6 +369,8 @@ export function ExecutionView() {
         status: signalStatus,
         metric: `${validCount} validé(s) / ${actionable.length} actionnable(s)`,
         reason: signalReason,
+        plain: signalPlain,
+        simple: 'Le moteur d’analyse voit-il une opportunité d’achat ou de vente assez sûre ?',
         icon: Brain,
       },
       {
@@ -284,6 +380,8 @@ export function ExecutionView() {
         status: riskStatus,
         metric: account ? `DD max ${account.max_drawdown_pct.toFixed(2)}% · Daily ${account.daily_drawdown_pct.toFixed(2)}%` : '—',
         reason: riskReason,
+        plain: riskPlain,
+        simple: 'Le garde-fou autorise-t-il le bot à prendre de nouveaux risques ?',
         icon: killActive ? ShieldAlert : ShieldCheck,
       },
       {
@@ -293,6 +391,8 @@ export function ExecutionView() {
         status: orderStatus,
         metric: health ? `ping ${health.ping_ms} ms · ${positions.length} position(s)` : '—',
         reason: orderReason,
+        plain: orderPlain,
+        simple: 'Le bot peut-il envoyer un ordre réel au courtier et l’a-t-il déjà fait ?',
         icon: TrendingUp,
       },
       {
@@ -302,10 +402,191 @@ export function ExecutionView() {
         status: levelsStatus,
         metric: positions.length > 0 ? `${positions.length - unprotected.length}/${positions.length} protégée(s)` : '0 position',
         reason: levelsReason,
+        plain: levelsPlain,
+        simple: 'Les positions ouvertes sont-elles protégées automatiquement (stop loss / take profit) ?',
         icon: Activity,
       },
     ];
   }, [health, config, account, positions, spreadRows, signalRows, threshold, logs, pendingLevels, killActive, live]);
+
+  const blockers = useMemo<Array<{ key: string; title: string; detail: string }>>(() => {
+    const out: Array<{ key: string; title: string; detail: string }> = [];
+    if (!health) {
+      out.push({
+        key: 'no-telemetry',
+        title: 'Données du bot indisponibles',
+        detail: 'Le dashboard n’a pas encore reçu l’état du bot (connexion WebSocket en cours). Réessayez dans quelques secondes.',
+      });
+      return out;
+    }
+    if (!health.mt5_connected) {
+      out.push({
+        key: 'mt5',
+        title: 'MT5 déconnecté',
+        detail: 'Le bot n’est plus connecté au courtier : il ne voit pas les prix et ne peut pas envoyer d’ordre.',
+      });
+    }
+    if (killActive) {
+      out.push({
+        key: 'kill',
+        title: 'Kill-switch actif',
+        detail:
+          'Le disjoncteur de sécurité a bloqué toutes les nouvelles entrées (les positions ouvertes ne sont pas touchées). Vérifiez la cause sur la page Risk, réinitialisez les compteurs puis cliquez sur Start.',
+      });
+    } else if (health.bot_state === 'PAUSED') {
+      out.push({
+        key: 'paused',
+        title: 'Bot en pause',
+        detail: 'Les nouvelles entrées sont suspendues. Cliquez sur Start en haut du dashboard pour les réautoriser.',
+      });
+    } else if (health.bot_state === 'DEGRADED') {
+      out.push({
+        key: 'degraded',
+        title: 'Mode dégradé',
+        detail: 'La connexion ou l’état interne du bot est instable : les nouvelles entrées peuvent être bloquées jusqu’au retour à la normale.',
+      });
+    }
+    if (health.bot_state === 'RUNNING' && !health.algo_trading_enabled) {
+      out.push({
+        key: 'algo',
+        title: 'Trading automatique désactivé',
+        detail: 'MT5 n’autorise pas les ordres automatiques (bouton Algo Trading) : le bot ne peut pas envoyer d’ordre.',
+      });
+    }
+    if (health.execution_mode !== 'LIVE_MT5') {
+      out.push({
+        key: 'mode',
+        title: `Mode ${health.execution_mode}`,
+        detail: 'Le bot n’est pas en exécution réelle LIVE_MT5 : il n’envoie pas d’ordre au courtier.',
+      });
+    }
+    if (!config) {
+      out.push({
+        key: 'config',
+        title: 'Configuration non chargée',
+        detail: 'Les seuils et limites ne sont pas encore disponibles : impossible de vérifier les filtres.',
+      });
+      return out;
+    }
+    const engineMode = config.signal_engine_mode ?? '—';
+    if (engineMode === 'OFF') {
+      out.push({
+        key: 'engine',
+        title: 'Moteur de signaux éteint',
+        detail: 'Le moteur ML/Rules est désactivé (OFF) : aucune opportunité d’achat ou de vente n’est calculée.',
+      });
+    }
+    const exceeded = spreadRows.filter((r) => r.exceeded);
+    if (exceeded.length > 0) {
+      out.push({
+        key: 'spread',
+        title: `Spread trop large (${exceeded.length} symbole${exceeded.length > 1 ? 's' : ''})`,
+        detail: `Le coût d’entrée dépasse la limite sur ${exceeded
+          .map((r) => `${r.symbol} (${r.spread}/${r.limit} pts)`)
+          .join(', ')} : ces symboles sont ignorés tant que le spread reste élevé.`,
+      });
+    }
+    const cyclePaused = health.bot_state === 'PAUSED' || health.bot_state === 'KILL_SWITCH_ACTIVE';
+    if (!cyclePaused && health.tick_lag_ms > 5000) {
+      out.push({
+        key: 'lag',
+        title: 'Prix trop anciens (lag)',
+        detail: `Le dernier tick reçu date de ${formatLag(health.tick_lag_ms)} : le marché est peut-être fermé ou le flux figé.`,
+      });
+    }
+    const actionable = signalRows.filter((r) => r.signal !== 'NONE');
+    const valid = actionable.filter((r) => r.valid);
+    if (engineMode !== 'OFF') {
+      if (actionable.length > 0 && valid.length === 0) {
+        out.push({
+          key: 'conf',
+          title: 'Signaux pas assez sûrs',
+          detail: `${actionable.length} signal(aux) récent(s), mais aucun n’atteint le seuil de confiance de ${
+            threshold !== null ? `${(threshold * 100).toFixed(0)}%` : '—'
+          } : le bot préfère ne pas trader.`,
+        });
+      } else if (actionable.length === 0 && signalRows.length === 0) {
+        out.push({
+          key: 'nosignal',
+          title: 'Aucun signal pour l’instant',
+          detail: 'Le moteur n’a produit ni achat ni vente récemment : le bot attend une opportunité.',
+        });
+      } else if (actionable.length === 0 && signalRows.length > 0) {
+        out.push({
+          key: 'neutral',
+          title: 'Signaux neutres uniquement',
+          detail: 'Les derniers signaux sont neutres (NONE) : aucune direction claire, le bot ne prend pas de position.',
+        });
+      }
+    }
+    const maxPos = config.max_open_positions_auto && config.symbols?.length ? config.symbols.length * 3 : config.max_open_positions;
+    if (positions.length >= maxPos) {
+      out.push({
+        key: 'maxpos',
+        title: 'Limite de positions atteinte',
+        detail: `${positions.length}/${maxPos} positions ouvertes : le bot ne peut pas en ouvrir davantage tant que certaines ne sont pas fermées.`,
+      });
+    }
+    const lots = positions.reduce((s, p) => s + p.volume_lots, 0);
+    if (config.max_total_lots > 0 && lots >= config.max_total_lots) {
+      out.push({
+        key: 'lots',
+        title: 'Limite de lots atteinte',
+        detail: `${lots.toFixed(2)}/${config.max_total_lots} lots utilisés : l’exposition maximale est atteinte.`,
+      });
+    }
+    if (account && config.max_margin_usage_pct > 0 && account.margin_usage_pct >= config.max_margin_usage_pct) {
+      out.push({
+        key: 'margin',
+        title: 'Limite de marge atteinte',
+        detail: `${account.margin_usage_pct.toFixed(2)}% de la marge utilisée (plafond ${config.max_margin_usage_pct.toFixed(1)}%) : le bot évite d’ouvrir de nouvelles positions.`,
+      });
+    }
+    return out;
+  }, [health, config, killActive, spreadRows, signalRows, threshold, positions, account]);
+
+  const summary = useMemo<{ title: string; text: string; tone: 'ok' | 'warn' | 'bad' | 'idle' }>(() => {
+    if (!health) {
+      return {
+        title: 'Connexion au bot en cours…',
+        text: 'Le dashboard attend les premières données du bot. Patientez quelques secondes.',
+        tone: 'idle',
+      };
+    }
+    if (killActive) {
+      return {
+        title: 'Le bot est à l’arrêt d’urgence (kill-switch)',
+        text: 'Aucune nouvelle position ne sera ouverte. Les positions déjà ouvertes restent chez le courtier et ne sont ni fermées ni modifiées automatiquement. Pour reprendre : vérifiez la cause sur la page Risk, remettez les compteurs à zéro puis cliquez sur Start.',
+        tone: 'bad',
+      };
+    }
+    if (health.bot_state === 'PAUSED') {
+      return {
+        title: 'Le bot est en pause',
+        text: 'Il continue de surveiller le marché et de protéger les positions existantes, mais n’ouvre aucune nouvelle position. Cliquez sur Start pour reprendre les entrées.',
+        tone: 'warn',
+      };
+    }
+    if (health.bot_state === 'DEGRADED') {
+      return {
+        title: 'Le bot est en mode dégradé',
+        text: 'La connexion ou l’état interne est instable : les nouvelles entrées peuvent être bloquées jusqu’au retour à la normale.',
+        tone: 'bad',
+      };
+    }
+    if (blockers.length === 0) {
+      return {
+        title: 'Le bot est en marche et prêt à trader',
+        text: 'Toutes les étapes de la chaîne sont au vert : le bot ouvrira une position dès qu’un signal valide passera les filtres et le RiskGuard.',
+        tone: 'ok',
+      };
+    }
+    return {
+      title: 'Le bot est en marche, mais un point empêche une nouvelle entrée',
+      text: `${blockers.length} point(s) de blocage détecté(s) ci-dessous. Le bot continue de surveiller le marché et agira dès que ces conditions seront levées.`,
+      tone: 'warn',
+    };
+  }, [health, killActive, blockers]);
 
   const lastError = logs.find((l) => l.level === 'ERROR');
 
@@ -344,6 +625,16 @@ export function ExecutionView() {
                   </div>
                   <div className="mt-1 text-[10px] text-mut leading-snug line-clamp-3" title={node.reason}>
                     {node.reason}
+                  </div>
+                  <div className="mt-1 text-[9.5px] text-dim leading-snug line-clamp-2" title={node.simple}>
+                    {node.simple}
+                  </div>
+                  <div
+                    className="mt-1.5 rounded-md border border-line/70 bg-white/[0.025] px-1.5 py-1 text-[10px] text-txt/85 leading-snug"
+                    title={node.plain}
+                  >
+                    <span className="text-acc font-medium">En clair : </span>
+                    {node.plain}
                   </div>
                   <div className="mt-1.5 inline-flex items-center gap-1 text-[9px] font-mono">
                     {node.status === 'ok' ? (
@@ -397,6 +688,113 @@ export function ExecutionView() {
             <span className="text-warn font-medium">Limitation backend :</span> les événements structurés d'ordre (envoi, fill, rejet, trailing) ne sont pas exposés
             par l'API/WS. Les nœuds ci-dessus n'affichent que des données réelles disponibles (santé, ticks, spreads, signaux, positions, logs) ; aucune latence
             d'exécution n'est inventée. Le tableau ci-dessous reprend les lignes TRADE/RISK/ERROR issues du flux de logs.
+          </div>
+        </div>
+      </div>
+
+      <div className="panel">
+        <header className="panel-header">
+          <div className="flex items-center gap-2">
+            <Lightbulb className="w-4 h-4 text-acc" />
+            <h2 className="text-xs font-semibold uppercase tracking-wider">En clair — comprendre ce que fait le bot</h2>
+          </div>
+          <span className="text-[10px] text-dim hidden sm:inline">Explications simples, sans jargon</span>
+        </header>
+        <div className="p-3 space-y-3">
+          <div
+            className={cn(
+              'rounded-lg border p-3',
+              summary.tone === 'ok'
+                ? 'border-ok/30 bg-ok/[0.07]'
+                : summary.tone === 'bad'
+                  ? 'border-bad/35 bg-bad/[0.08]'
+                  : summary.tone === 'warn'
+                    ? 'border-warn/30 bg-warn/[0.06]'
+                    : 'border-line bg-panel/60'
+            )}
+          >
+            <div
+              className={cn(
+                'text-sm font-semibold',
+                summary.tone === 'ok'
+                  ? 'text-ok'
+                  : summary.tone === 'bad'
+                    ? 'text-bad'
+                    : summary.tone === 'warn'
+                      ? 'text-warn'
+                      : 'text-txt'
+              )}
+            >
+              {summary.title}
+            </div>
+            <p className="mt-1 text-[11.5px] text-txt/85 leading-relaxed">{summary.text}</p>
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
+            <div className="rounded-lg border border-line bg-panel/50 p-3">
+              <h3 className="text-[10px] font-semibold uppercase tracking-wider text-dim">
+                Pourquoi le bot n’ouvre-t-il pas de nouvelle position en ce moment ?
+              </h3>
+              {blockers.length === 0 ? (
+                <div className="mt-2 flex items-start gap-2 rounded-md border border-ok/30 bg-ok/[0.06] p-2.5 text-[11px] text-txt/90 leading-relaxed">
+                  <CheckCircle2 className="w-4 h-4 text-ok shrink-0 mt-0.5" />
+                  <span>
+                    Rien ne bloque actuellement : le bot est autorisé à ouvrir une position dès qu’un signal valide apparaît. S’il n’ouvre rien,
+                    c’est simplement que les conditions de marché ou le niveau de confiance ne sont pas encore réunis.
+                  </span>
+                </div>
+              ) : (
+                <ul className="mt-2 space-y-1.5">
+                  {blockers.map((b, i) => (
+                    <li key={b.key} className="rounded-md border border-warn/25 bg-warn/[0.04] p-2">
+                      <div className="flex items-center gap-1.5 text-[11px] font-semibold text-warn">
+                        <span className="font-mono text-[10px] text-dim">{i + 1}.</span>
+                        {b.title}
+                      </div>
+                      <div className="mt-0.5 text-[11px] text-txt/85 leading-snug">{b.detail}</div>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+
+            <div className="rounded-lg border border-line bg-panel/50 p-3">
+              <h3 className="text-[10px] font-semibold uppercase tracking-wider text-dim">Les 6 étapes, expliquées simplement</h3>
+              <ol className="mt-2 space-y-1.5">
+                {nodes.map((node, idx) => {
+                  const ui = STATUS_UI[node.status];
+                  return (
+                    <li key={node.id} className="flex items-start gap-2 rounded-md border border-line/70 bg-card/40 px-2 py-1.5">
+                      <span className="mt-0.5 inline-flex w-4 h-4 shrink-0 items-center justify-center rounded-full border border-line bg-panel text-[9px] font-mono text-mut">
+                        {idx + 1}
+                      </span>
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <span className="text-[11px] font-semibold text-txt">{node.title}</span>
+                          <span className={cn('text-[9px] font-mono', ui.text)}>{ui.label}</span>
+                        </div>
+                        <div className="text-[10.5px] text-mut leading-snug">{node.simple}</div>
+                        <div className="text-[10.5px] text-txt/80 leading-snug">{node.plain}</div>
+                      </div>
+                    </li>
+                  );
+                })}
+              </ol>
+            </div>
+          </div>
+
+          <div className="rounded-lg border border-line bg-panel/50 p-3">
+            <h3 className="text-[10px] font-semibold uppercase tracking-wider text-dim">
+              Raisons de rejet courantes — traduites en mots simples
+            </h3>
+            <div className="mt-2 grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-1.5">
+              {REJECTION_GLOSSARY.map((item) => (
+                <div key={item.code} className="rounded-md border border-line/70 bg-card/40 px-2 py-1.5">
+                  <div className="font-mono text-[9.5px] text-acc/90">{item.code}</div>
+                  <div className="mt-0.5 text-[10.5px] text-txt/85 leading-snug">{item.plain}</div>
+                </div>
+              ))}
+            </div>
           </div>
         </div>
       </div>

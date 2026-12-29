@@ -99,6 +99,7 @@ export interface BotConfigPayload {
   symbols?: string[];
   signal_engine_mode?: string;
   timeframe: string;
+  magic_number?: number;
   risk_per_trade_pct: number;
   max_daily_loss_pct: number;
   max_drawdown_pct: number;
@@ -218,5 +219,5 @@ export type Symbol = string;
 export const TIMEFRAMES: Timeframe[] = ['M1', 'M5', 'M15', 'H1', 'H4', 'D1'];
 
 export type LogFilter = 'ALL' | 'INFO' | 'WARN' | 'ERROR' | 'RISK' | 'TRADE';
-export type ViewId = 'cockpit' | 'execution' | 'risk' | 'logs';
+export type ViewId = 'cockpit' | 'positions' | 'execution' | 'risk' | 'logs';
 export type ChartType = 'candles' | 'equity';

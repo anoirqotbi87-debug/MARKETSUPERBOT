@@ -25,7 +25,22 @@ class RiskManager:
         self._state_path = Path(state_path) if state_path else None
         self._state_error = False
         self._restore_attempted = False
+        self._last_account: AccountState | None = None
+        self._last_saved_payload: dict | None = None
         self._saved_state = self._load_state() if self._state_path else None
+        if self._saved_state and self._saved_state.get("kill_switch"):
+            # Restauration immediate (fail-closed) : le kill-switch persiste ne doit jamais
+            # etre oublie entre deux demarrages, meme avant le premier update_day.
+            self.kill_switch = True
+            log.warning("KILL SWITCH restored from persisted risk state")
+
+    @staticmethod
+    def _symbol_key(symbol: str) -> str:
+        """Normalise un symbole (suffixe broker c/m retire) pour comparer les positions."""
+        cleaned = "".join(ch for ch in str(symbol or "").upper() if ch.isalnum())
+        if len(cleaned) >= 4 and cleaned[-1] in {"C", "M"}:
+            cleaned = cleaned[:-1]
+        return cleaned
 
     @staticmethod
     def _account_key(account: AccountState) -> str:
@@ -51,7 +66,10 @@ class RiskManager:
                 raise ValueError("invalid risk state account")
             if not all(math.isfinite(value) and value > 0 for value in (day_start, peak)) or peak < day_start:
                 raise ValueError("invalid risk state equity")
-            return {"account": account_key, "date": anchor_date, "day_start_equity": day_start, "peak_equity": peak}
+            kill_switch = data.get("kill_switch", False)
+            if not isinstance(kill_switch, bool):
+                raise ValueError("invalid risk state kill_switch")
+            return {"account": account_key, "date": anchor_date, "day_start_equity": day_start, "peak_equity": peak, "kill_switch": kill_switch}
         except (OSError, KeyError, TypeError, ValueError) as exc:
             self._state_error = True
             log.warning("Risk state invalid: %s", exc)
@@ -67,6 +85,8 @@ class RiskManager:
         self._anchor_date = self._saved_state["date"]
         self.day_start_equity = self._saved_state["day_start_equity"]
         self.peak_equity = self._saved_state["peak_equity"]
+        if self._saved_state.get("kill_switch"):
+            self.kill_switch = True
 
     def _save_state(self, account: AccountState) -> None:
         if self._state_path is None or self._state_error or self._anchor_date is None:
@@ -81,22 +101,74 @@ class RiskManager:
             "date": self._anchor_date.isoformat(),
             "day_start_equity": self.day_start_equity,
             "peak_equity": self.peak_equity,
+            "kill_switch": bool(self.kill_switch),
         }
+        if payload == self._last_saved_payload:
+            return
         temporary = self._state_path.with_name(self._state_path.name + ".tmp")
         try:
             self._state_path.parent.mkdir(parents=True, exist_ok=True)
             temporary.write_text(json.dumps(payload, sort_keys=True), encoding="utf-8")
             temporary.replace(self._state_path)
+            self._last_saved_payload = payload
         except (OSError, TypeError, ValueError) as exc:
             self._state_error = True
             log.warning("Risk state save failed: %s", exc)
 
+    def _persist_now(self) -> None:
+        if self._last_account is None or self._state_path is None or self._state_error or self._anchor_date is None:
+            return
+        self._save_state(self._last_account)
+
     def activate_kill(self) -> None:
         self.kill_switch = True
         log.warning("KILL SWITCH activated")
+        self._persist_now()
 
     def deactivate_kill(self) -> None:
         self.kill_switch = False
+        self._persist_now()
+
+    def reset_anchors(self, account: AccountState | None = None, *, clear_kill: bool = False) -> dict:
+        """Remet les ancres de risque (day_start/peak) a l'equity courante.
+
+        Operation administrative explicite : sans cela, un drawdown peak-to-valley
+        deja au-dessus du seuil re-declenche immediatement le kill-switch apres reset.
+        Retourne le dict des ancres appliquees. Ne touche a aucune position.
+        """
+        target = account or self._last_account
+        if target is None:
+            raise ValueError("no account available to reset risk anchors")
+        equity = float(getattr(target, "equity", 0) or 0)
+        if not math.isfinite(equity) or equity <= 0:
+            raise ValueError("invalid equity for risk anchors reset")
+        today = datetime.now(timezone.utc).date()
+        self.day_start_equity = equity
+        self.peak_equity = equity
+        self._anchor_date = today
+        self.external_trades_today = 0
+        self._last_account = target
+        self._restore_attempted = True
+        self._saved_state = None
+        self._last_saved_payload = None
+        if clear_kill:
+            self.kill_switch = False
+        if self._state_path is not None:
+            # Un reset explicite doit pouvoir reecrire un etat corrompu ou illisible.
+            self._state_error = False
+            self._save_state(target)
+        log.warning(
+            "Risk anchors reset: day_start=%.2f peak=%.2f kill_switch=%s",
+            self.day_start_equity,
+            self.peak_equity,
+            self.kill_switch,
+        )
+        return {
+            "date": today.isoformat(),
+            "day_start_equity": self.day_start_equity,
+            "peak_equity": self.peak_equity,
+            "kill_switch": bool(self.kill_switch),
+        }
 
     def update_day(self, account: AccountState) -> bool:
         if self._state_error:
@@ -107,7 +179,7 @@ class RiskManager:
             if self._state_error:
                 return False
         today = datetime.now(timezone.utc).date()
-        before = (self._anchor_date, self.day_start_equity, self.peak_equity)
+        self._last_account = account
         rolled = self._anchor_date is not None and today != self._anchor_date
         if rolled or self.day_start_equity is None:
             self.day_start_equity = account.equity
@@ -117,7 +189,7 @@ class RiskManager:
         if self.peak_equity is None or account.equity > self.peak_equity:
             self.peak_equity = account.equity
         self._anchor_date = today
-        if self._state_path and before != (self._anchor_date, self.day_start_equity, self.peak_equity):
+        if self._state_path:
             self._save_state(account)
         return rolled
 
@@ -238,7 +310,8 @@ class RiskManager:
             return RiskDecision(allowed=False, reasons=[f"max_drawdown {dd:.2f}% >= {self.s.max_drawdown_pct}%"])
         if len(positions) >= self.max_open_positions_limit():
             return RiskDecision(allowed=False, reasons=["max_open_positions"])
-        same_symbol = [p for p in positions if p.symbol.upper().startswith(req.symbol.upper()[:6])]
+        req_key = self._symbol_key(req.symbol)
+        same_symbol = [p for p in positions if self._symbol_key(p.symbol) == req_key]
         if len(same_symbol) >= self.s.max_positions_per_symbol:
             return RiskDecision(allowed=False, reasons=["max_positions_per_symbol"])
         max_spread = int(self.s.max_spread_for_symbol(req.symbol)) if hasattr(self.s, "max_spread_for_symbol") else int(self.s.max_spread_points)

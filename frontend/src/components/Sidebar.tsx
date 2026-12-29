@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Activity, ChevronLeft, ChevronRight, LayoutDashboard, ShieldAlert, Terminal, type LucideIcon } from 'lucide-react';
+import { Activity, Briefcase, ChevronLeft, ChevronRight, LayoutDashboard, ShieldAlert, Terminal, type LucideIcon } from 'lucide-react';
 import { useTelemetryStore } from '@/store/useTelemetryStore';
 import type { ViewId } from '@/types/telemetry';
 import { cn } from '@/lib/format';
@@ -14,9 +14,10 @@ interface NavItem {
 
 const NAV_ITEMS: NavItem[] = [
   { id: 'cockpit', label: 'Cockpit Live', hint: 'Graphique, positions et KPI temps réel', icon: LayoutDashboard, shortcut: 'Alt+1' },
-  { id: 'execution', label: 'Analyse & Exécution', hint: "Chaîne de décision et signaux", icon: Activity, shortcut: 'Alt+2' },
-  { id: 'risk', label: 'Risk Management', hint: 'Drawdown, RiskGuard et seuils', icon: ShieldAlert, shortcut: 'Alt+3' },
-  { id: 'logs', label: 'Logs & Terminal', hint: 'Console streamée et export', icon: Terminal, shortcut: 'Alt+4' },
+  { id: 'positions', label: 'Positions', hint: 'Positions ouvertes, PnL, marge et SL/TP', icon: Briefcase, shortcut: 'Alt+2' },
+  { id: 'execution', label: 'Analyse & Exécution', hint: "Chaîne de décision et signaux", icon: Activity, shortcut: 'Alt+3' },
+  { id: 'risk', label: 'Risk Management', hint: 'Drawdown, RiskGuard et seuils', icon: ShieldAlert, shortcut: 'Alt+4' },
+  { id: 'logs', label: 'Logs & Terminal', hint: 'Console streamée et export', icon: Terminal, shortcut: 'Alt+5' },
 ];
 
 const STORAGE_KEY = 'msb.sidebarExpanded';
