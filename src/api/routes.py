@@ -155,11 +155,12 @@ _provider.subscribe(_on_telemetry_event)
 @router.get("/api/health", response_model=HealthResponse)
 @router.get("/health", response_model=HealthResponse)
 async def health() -> HealthResponse:
+    snapshot = _provider.get_system_health()
     return HealthResponse(
         ok=True,
-        running=_provider.get_system_health().bot_state == BotState.RUNNING,
-        kill_switch=_provider.get_system_health().bot_state == BotState.KILL_SWITCH_ACTIVE,
-        dry_run=_provider.get_system_health().execution_mode != ExecutionMode.LIVE_MT5,
+        running=snapshot.bot_state == BotState.RUNNING,
+        kill_switch=snapshot.bot_state == BotState.KILL_SWITCH_ACTIVE,
+        dry_run=snapshot.execution_mode != ExecutionMode.LIVE_MT5,
     )
 
 
@@ -309,13 +310,18 @@ async def set_config(config: BotConfigPayload) -> BotConfigPayload:
     if changed_fields:
         raise HTTPException(status_code=403, detail="Les verrous de trading sont modifiables uniquement via .env")
     config = config.model_copy(update={name: getattr(current, name) for name in protected_fields})
-    await _provider.set_config(config)
+    applied = await _provider.set_config(config)
+    if not applied:
+        # Le provider a refuse la configuration (ex. coherence RiskGuard) : ne rien
+        # persister sur disque et ne jamais renvoyer un echo trompeur de la requete.
+        raise HTTPException(status_code=409, detail="Configuration refusée par le moteur de risque")
+    applied_config = _provider.get_config()
     config_path = Path("config/runtime_config.json")
     config_path.parent.mkdir(parents=True, exist_ok=True)
     tmp_path = config_path.with_name(config_path.name + ".tmp")
-    tmp_path.write_text(config.model_dump_json(indent=2), encoding="utf-8")
+    tmp_path.write_text(applied_config.model_dump_json(indent=2), encoding="utf-8")
     tmp_path.replace(config_path)
-    return config
+    return applied_config
 
 
 @router.post("/api/control/start", dependencies=[Depends(require_api_token)])
@@ -347,9 +353,12 @@ async def control_kill_switch(request: Request) -> dict[str, Any]:
 
 @router.post("/api/control/reset-risk", dependencies=[Depends(require_api_token)])
 async def control_reset_risk(request: Request) -> dict[str, Any]:
-    """Remet les ancres de risque (day_start/peak) a l'equity courante et
-    libere le kill-switch. Le bot reste en pause (Start explicite requis) et
-    aucune position n'est modifiee."""
+    """Remet les ancres de risque (day_start/peak) a l'equity courante.
+
+    Par defaut le kill-switch n'est **pas** leve : un effacement du kill (y compris
+    manuel) exige explicitement ``{"deactivate_kill": true}``. Le bot reste en pause
+    (Start explicite requis) et aucune position n'est modifiee.
+    """
     try:
         raw = await request.body()
         body = await request.json() if raw else {}
@@ -357,7 +366,7 @@ async def control_reset_risk(request: Request) -> dict[str, Any]:
         raise HTTPException(status_code=400, detail="Invalid JSON body") from exc
     if not isinstance(body, dict):
         raise HTTPException(status_code=422, detail="JSON body must be an object")
-    clear_kill = body.get("deactivate_kill", True)
+    clear_kill = body.get("deactivate_kill", False)
     if not isinstance(clear_kill, bool):
         raise HTTPException(status_code=422, detail="deactivate_kill must be a boolean")
     try:
