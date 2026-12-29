@@ -65,6 +65,11 @@ class Settings(BaseSettings):
     signal_ml_overlay: bool = Field(default=False)
     signal_closed_bar_only: bool = True
     signal_min_rr: float = Field(default=1.0, gt=0, le=50.0)
+    # Filtres de regime (desactives par defaut : comportement live inchange).
+    signal_adx_min: float = Field(default=0.0, ge=0.0, le=100.0)
+    signal_h1_trend_filter: bool = False
+    signal_session_start_hour: int = Field(default=0, ge=0, le=23)
+    signal_session_end_hour: int = Field(default=24, ge=0, le=24)
     one_entry_per_symbol_per_bar: bool = True
     loss_cooldown_minutes: int = Field(default=15, ge=0, le=1440)
     reconcile_block_minutes: int = Field(default=15, ge=0, le=1440)
@@ -131,6 +136,16 @@ class Settings(BaseSettings):
             raise ValueError(
                 "max_daily_loss_pct must be strictly lower than max_drawdown_pct "
                 f"(got max_daily_loss_pct={self.max_daily_loss_pct}, max_drawdown_pct={self.max_drawdown_pct})"
+            )
+        # Une fenetre horaire vide (start == end) bloquerait toutes les entrees :
+        # seules les bornes 0/24 signifient « pas de filtre ».
+        if self.signal_session_start_hour == self.signal_session_end_hour and (
+            self.signal_session_start_hour,
+            self.signal_session_end_hour,
+        ) != (0, 24):
+            raise ValueError(
+                "signal_session_start_hour must differ from signal_session_end_hour "
+                "(use 0/24 to disable the session filter)"
             )
         return self
 

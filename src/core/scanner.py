@@ -57,6 +57,12 @@ def classify_strategy_reason(reason: str | None) -> str:
         return "no_direction"
     if "ML_REJECT_" in text:
         return "ml_confidence_low"
+    if "adx_below_min" in text or "adx_unavailable" in text:
+        return "adx_below_min"
+    if "h1_trend_conflict" in text or "h1_unavailable" in text:
+        return "h1_trend_conflict"
+    if "outside_session" in text:
+        return "outside_session"
     for prefix, code in _STRATEGY_PREFIX_CODES:
         if text.startswith(prefix):
             return code

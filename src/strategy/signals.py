@@ -3,6 +3,7 @@ import math
 from src.core.models import Signal, Side
 from src.core.sl_tp import min_sl_tp_distance, validate_sl_tp_points
 from src.data.features import build_features
+from src.strategy.regime import adx_last, bar_hour, h1_trend_up, in_session
 
 
 def _finite_float(value, default: float) -> float:
@@ -48,7 +49,7 @@ class StrategyEngine:
         self.ml = ml_model
         self.risk = risk_manager
 
-    def evaluate(self, symbol: str, df, tick, spec, kill_switch: bool = False) -> Signal:
+    def evaluate(self, symbol: str, df, tick, spec, kill_switch: bool = False, h1_df=None) -> Signal:
         spread_pts = spec.spread_points if spec else 0
         if spec and tick and spec.point:
             spread_pts = int(round((tick.ask - tick.bid) / spec.point))
@@ -118,6 +119,12 @@ class StrategyEngine:
             else:
                 reason += f" ML_OK proba={proba:.3f}"
 
+        if side is not None:
+            reject = self._regime_reject(side, eval_df, h1_df)
+            if reject:
+                side = None
+                reason += f" {reject}"
+
         entry = None
         sl_points = None
         tp_points = None
@@ -156,6 +163,39 @@ class StrategyEngine:
             reason += f" conf_below_min {conf:.2f}<{min_conf:.2f}"
 
         return Signal(symbol=symbol, side=side, confidence=conf, proba=proba, reason=reason.strip(), entry_price=entry, spread_points=spread_pts, stop_loss_points=sl_points, take_profit_points=tp_points)
+
+    def _regime_reject(self, side: Side, df, h1_df) -> str | None:
+        """Retourne un motif de rejet si un filtre de regime actif s'oppose au sens.
+
+        Les trois filtres sont neutres par defaut (ADX 0, H1 desactive,
+        session 0-24) : sans configuration explicite, cette methode ne rejette
+        jamais un signal.
+        """
+        adx_min = _finite_float(getattr(self.s, "signal_adx_min", 0.0), 0.0)
+        if adx_min > 0:
+            value = adx_last(df)
+            if value is None:
+                return "adx_unavailable"
+            if value < adx_min:
+                return f"adx_below_min {value:.1f}<{adx_min:.1f}"
+
+        if bool(getattr(self.s, "signal_h1_trend_filter", False)):
+            reference = None
+            if df is not None and not df.empty and "time" in df:
+                reference = df["time"].iloc[-1]
+            trend_up = h1_trend_up(h1_df, reference_time=reference)
+            if trend_up is None:
+                return "h1_unavailable"
+            if (side == Side.BUY and not trend_up) or (side == Side.SELL and trend_up):
+                return "h1_trend_conflict"
+
+        start = int(_finite_float(getattr(self.s, "signal_session_start_hour", 0), 0.0))
+        end = int(_finite_float(getattr(self.s, "signal_session_end_hour", 24), 24.0))
+        end = 24 if end > 24 else end
+        start = 0 if start < 0 else (23 if start > 23 else start)
+        if not in_session(bar_hour(df), start, end):
+            return "outside_session"
+        return None
 
     def _stops(self, symbol: str, side: Side, entry: float, atr_value, spec) -> tuple[float | None, float | None]:
         if spec is None or not spec.point or spec.point <= 0 or entry is None:
