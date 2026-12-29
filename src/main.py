@@ -28,6 +28,9 @@ RATES_REFRESH_INTERVAL = 60.0
 # l'EMA50 H1 ne bouge quasiment pas d'une minute a l'autre.
 H1_REFRESH_INTERVAL = 300.0
 H1_BARS = 200
+# Intervalle de rafraichissement de l'historique des deals pour le P&L du jour du bot
+# (garde-fou bot scope magic_number). Le flottant des positions du bot est lu a chaque cycle.
+BOT_PNL_REFRESH_INTERVAL = 15.0
 
 
 def _use_fake(settings) -> bool:
@@ -71,6 +74,8 @@ class BotOrchestrator:
         self._entry_block_until: dict[str, float] = {}
         self._cooldown_until: dict[str, float] = {}
         self._cooldown_last_sync: float = 0.0
+        # Cache du realise bot : (epoch_debut_journee, ts_rafraichissement, pnl_realise, pertes_consecutives)
+        self._bot_pnl_cache: tuple[float, float, float, int] | None = None
         self.scanner = ScanRecorder()
 
     def _consume_kill_auto_clear(self) -> str | None:
@@ -200,6 +205,100 @@ class BotOrchestrator:
             return deal.get(name, default)
         return getattr(deal, name, default)
 
+    @staticmethod
+    def _is_closing_deal(entry) -> bool:
+        """Deal de cloture (OUT/INOUT/OUT_BY ou code MT5 1/2/3)."""
+        if isinstance(entry, str):
+            return entry.strip().upper() in {"OUT", "INOUT", "OUT_BY", "1", "2", "3"}
+        try:
+            return int(entry) in {1, 2, 3}
+        except (TypeError, ValueError):
+            return False
+
+    def _bot_realized_since(self, deals, epoch_start: float, magic: int) -> tuple[float, int]:
+        """P&L realise des clotures du bot depuis epoch_start et serie de pertes consecutives.
+
+        Scope strict magic_number : les deals manuels (magic 0) ou d'un autre EA sont ignores.
+        Le P&L net d'une cloture = profit + commission + swap.
+        """
+        realized = 0.0
+        closing: list[tuple[float, float]] = []
+        for deal in deals or []:
+            try:
+                deal_magic = int(self._deal_attr(deal, "magic", 0) or 0)
+            except (TypeError, ValueError):
+                continue
+            if magic and deal_magic != magic:
+                continue
+            if not self._is_closing_deal(self._deal_attr(deal, "entry", 0)):
+                continue
+            try:
+                deal_time = float(self._deal_attr(deal, "time", 0.0) or 0.0)
+                profit = float(self._deal_attr(deal, "profit", 0.0) or 0.0)
+                commission = float(self._deal_attr(deal, "commission", 0.0) or 0.0)
+                swap = float(self._deal_attr(deal, "swap", 0.0) or 0.0)
+            except (TypeError, ValueError):
+                continue
+            if deal_time <= 0 or deal_time < epoch_start:
+                continue
+            net = profit + commission + swap
+            if not math.isfinite(net):
+                continue
+            realized += net
+            closing.append((deal_time, net))
+        closing.sort(key=lambda item: item[0])
+        consecutive = 0
+        for _ts, net in reversed(closing):
+            if net < 0:
+                consecutive += 1
+            else:
+                break
+        return realized, consecutive
+
+    async def _refresh_bot_pnl(self, positions, now_ts: float | None = None) -> tuple[float, int] | None:
+        """P&L du jour du bot : realise depuis 00:00 UTC (historique) + flottant de ses positions.
+
+        Retourne (pnl, pertes_consecutives) ou None si l'historique n'est pas exploitable
+        (broker sans history_deals). Ne leve jamais : le cycle de trading n'est pas impacte.
+        """
+        risk = getattr(self, "risk", None)
+        if risk is None:
+            return None
+        history = getattr(self.broker, "history_deals", None)
+        if history is None:
+            return None
+        day_epoch = risk.day_epoch_start() if hasattr(risk, "day_epoch_start") else 0.0
+        if not day_epoch:
+            return None
+        now = float(now_ts) if now_ts is not None else time.time()
+        magic = int(getattr(getattr(self, "s", None), "magic_number", 0) or 0)
+        cache = getattr(self, "_bot_pnl_cache", None)
+        if cache is None or cache[0] != day_epoch or (now - cache[1]) >= BOT_PNL_REFRESH_INTERVAL:
+            try:
+                deals = await history(days=1)
+            except Exception as e:
+                log.debug("bot pnl history unavailable: %s", e)
+                if cache is not None and cache[0] == day_epoch:
+                    # Conserve le dernier realise connu ; nouvel essai au prochain intervalle.
+                    cache = (day_epoch, now, cache[2], cache[3])
+                    self._bot_pnl_cache = cache
+                else:
+                    return None
+            else:
+                realized, consecutive = self._bot_realized_since(deals, day_epoch, magic)
+                cache = (day_epoch, now, realized, consecutive)
+                self._bot_pnl_cache = cache
+        floating = 0.0
+        for p in positions or []:
+            try:
+                if int(getattr(p, "magic", 0) or 0) == magic:
+                    value = float(getattr(p, "profit", 0) or 0)
+                    if math.isfinite(value):
+                        floating += value
+            except (TypeError, ValueError):
+                continue
+        return cache[2] + floating, cache[3]
+
     async def _refresh_loss_cooldowns(self, now_ts: float, server_now: float | None = None) -> None:
         """Place un symbole en cooldown apres une cloture perdante du bot (inspire StoplossGuard)."""
         minutes = int(getattr(self.s, "loss_cooldown_minutes", 0) or 0)
@@ -227,15 +326,7 @@ class BotOrchestrator:
         window = minutes * 60.0
         reference = float(server_now) if server_now and server_now > 0 else now_ts
         for deal in deals:
-            entry = self._deal_attr(deal, "entry", 0)
-            if isinstance(entry, str):
-                closing = entry.strip().upper() in {"OUT", "INOUT", "OUT_BY", "1", "2", "3"}
-            else:
-                try:
-                    closing = int(entry) in {1, 2, 3}
-                except (TypeError, ValueError):
-                    closing = False
-            if not closing:
+            if not self._is_closing_deal(self._deal_attr(deal, "entry", 0)):
                 continue
             try:
                 deal_magic = int(self._deal_attr(deal, "magic", 0) or 0)
@@ -562,6 +653,17 @@ class BotOrchestrator:
                 except Exception:
                     pass
             await self._sync_external_trades()
+            # Garde-fou bot : P&L du jour scope magic_number (realise + flottant, hors manuel).
+            try:
+                bot_pnl = await self._refresh_bot_pnl(positions)
+            except Exception as e:  # pragma: no cover - ne doit jamais casser refresh_state
+                bot_pnl = None
+                log.debug("bot pnl refresh failed: %s", e)
+            if bot_pnl is not None:
+                try:
+                    self.risk.update_bot_day(bot_pnl[0], bot_pnl[1])
+                except Exception as e:  # pragma: no cover
+                    log.debug("bot pnl update failed: %s", e)
             self.state.update(account=d, connected=True, last_error=None, day_start_equity=self.risk.day_start_equity, peak_equity=self.risk.peak_equity, positions=[{"ticket": p.ticket, "symbol": p.symbol, "side": p.side, "volume": p.volume, "price_open": p.price_open, "sl": p.sl, "tp": p.tp, "profit": p.profit, "magic": p.magic, "time": p.time} for p in positions])
         except Exception as e:
             # On conserve le dernier compte/portefeuille connus et on marque seulement la

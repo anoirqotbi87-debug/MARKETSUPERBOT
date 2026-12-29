@@ -37,6 +37,14 @@ export interface AccountSnapshot {
   daily_pnl_standard: number;
   daily_drawdown_pct: number;
   max_drawdown_pct: number;
+  // Garde-fou bot (scope magic_number) + niveau de marge compte (lecture seule).
+  bot_guard_enabled?: boolean;
+  bot_pnl_today_raw?: number;
+  bot_pnl_today_standard?: number;
+  bot_daily_loss_pct?: number;
+  bot_drawdown_pct?: number;
+  bot_consecutive_losses?: number;
+  account_margin_level_pct?: number | null;
 }
 
 export interface SystemHealth {
@@ -131,6 +139,13 @@ export interface BotConfigPayload {
   allow_live_trading: boolean;
   allow_real_cent_trading: boolean;
   dry_run: boolean;
+  // Garde-fou a deux niveaux (pilote par le .env, lecture seule via l'API).
+  risk_bot_guard_enabled?: boolean;
+  risk_bot_max_daily_loss_pct?: number;
+  risk_bot_max_drawdown_pct?: number;
+  risk_bot_max_consecutive_losses?: number;
+  account_kill_margin_level_pct?: number;
+  account_kill_equity_drop_pct?: number;
 }
 
 export interface ImpactEstimate {

@@ -18,10 +18,33 @@ class RiskManager:
     KILL_REASON_MANUAL = "manual"
     KILL_REASON_DAILY_LOSS = "max_daily_loss"
     KILL_REASON_DRAWDOWN = "max_drawdown"
-    KILL_REASONS = {KILL_REASON_MANUAL, KILL_REASON_DAILY_LOSS, KILL_REASON_DRAWDOWN}
+    # Garde-fou bot (magic_number) : perte journaliere / drawdown / pertes consecutives.
+    KILL_REASON_BOT_DAILY_LOSS = "bot_daily_loss"
+    KILL_REASON_BOT_DRAWDOWN = "bot_drawdown"
+    KILL_REASON_BOT_CONSECUTIVE_LOSSES = "bot_consecutive_losses"
+    # Garde-fou catastrophique compte : permanent (jamais de rearmement auto).
+    KILL_REASON_ACCOUNT_MARGIN_LEVEL = "account_margin_level"
+    KILL_REASON_ACCOUNT_EQUITY_LOW = "account_equity_low"
+    KILL_REASONS = {
+        KILL_REASON_MANUAL,
+        KILL_REASON_DAILY_LOSS,
+        KILL_REASON_DRAWDOWN,
+        KILL_REASON_BOT_DAILY_LOSS,
+        KILL_REASON_BOT_DRAWDOWN,
+        KILL_REASON_BOT_CONSECUTIVE_LOSSES,
+        KILL_REASON_ACCOUNT_MARGIN_LEVEL,
+        KILL_REASON_ACCOUNT_EQUITY_LOW,
+    }
     # Raisons "auto" (RiskGuard) : le kill-switch est un arret de la journee UTC et
-    # expire au changement de jour (ancres reinitialisees). Un kill manuel reste permanent.
-    AUTO_KILL_REASONS = {KILL_REASON_DAILY_LOSS, KILL_REASON_DRAWDOWN}
+    # expire au changement de jour (ancres reinitialisees). Un kill manuel ou un
+    # garde-fou catastrophique compte reste permanent jusqu'a action explicite.
+    AUTO_KILL_REASONS = {
+        KILL_REASON_DAILY_LOSS,
+        KILL_REASON_DRAWDOWN,
+        KILL_REASON_BOT_DAILY_LOSS,
+        KILL_REASON_BOT_DRAWDOWN,
+        KILL_REASON_BOT_CONSECUTIVE_LOSSES,
+    }
 
     def __init__(self, settings, state_path: str | None = None):
         self.s = settings
@@ -31,6 +54,10 @@ class RiskManager:
         self.kill_auto_cleared_reason: str | None = None
         self.day_start_equity: float | None = None
         self.peak_equity: float | None = None
+        # Metriques du garde-fou bot (remplies par l'orchestrateur via update_bot_day).
+        self.bot_pnl_today: float | None = None
+        self.bot_peak_pnl: float = 0.0
+        self.bot_consecutive_losses: int = 0
         self._anchor_date = None
         self.external_trades_today = 0
         self._state_path = Path(state_path) if state_path else None
@@ -90,7 +117,17 @@ class RiskManager:
                     raise ValueError("invalid risk state kill_reason")
             else:
                 kill_reason = None
-            return {"account": account_key, "date": anchor_date, "day_start_equity": day_start, "peak_equity": peak, "kill_switch": kill_switch, "kill_reason": kill_reason}
+            # Cle additive optionnelle (le format reste version 1 : compatibilite ascendante).
+            bot_peak_pnl = data.get("bot_peak_pnl", 0.0)
+            if isinstance(bot_peak_pnl, bool):
+                raise ValueError("invalid risk state bot_peak_pnl")
+            try:
+                bot_peak_pnl = float(bot_peak_pnl)
+            except (TypeError, ValueError) as exc:
+                raise ValueError("invalid risk state bot_peak_pnl") from exc
+            if not math.isfinite(bot_peak_pnl):
+                raise ValueError("invalid risk state bot_peak_pnl")
+            return {"account": account_key, "date": anchor_date, "day_start_equity": day_start, "peak_equity": peak, "kill_switch": kill_switch, "kill_reason": kill_reason, "bot_peak_pnl": bot_peak_pnl}
         except (OSError, KeyError, TypeError, ValueError) as exc:
             self._state_error = True
             log.warning("Risk state invalid: %s", exc)
@@ -106,6 +143,12 @@ class RiskManager:
         self._anchor_date = self._saved_state["date"]
         self.day_start_equity = self._saved_state["day_start_equity"]
         self.peak_equity = self._saved_state["peak_equity"]
+        try:
+            restored_peak_pnl = float(self._saved_state.get("bot_peak_pnl", 0.0) or 0.0)
+        except (TypeError, ValueError):
+            restored_peak_pnl = 0.0
+        if math.isfinite(restored_peak_pnl) and restored_peak_pnl > 0:
+            self.bot_peak_pnl = restored_peak_pnl
         if self._saved_state.get("kill_switch"):
             self.kill_switch = True
             self.kill_reason = self._saved_state.get("kill_reason") or self.KILL_REASON_MANUAL
@@ -117,6 +160,12 @@ class RiskManager:
             return
         if not all(math.isfinite(value) and value > 0 for value in (self.day_start_equity, self.peak_equity)):
             return
+        try:
+            bot_peak_pnl = float(self.bot_peak_pnl or 0.0)
+        except (TypeError, ValueError):
+            bot_peak_pnl = 0.0
+        if not math.isfinite(bot_peak_pnl) or bot_peak_pnl < 0:
+            bot_peak_pnl = 0.0
         payload = {
             "version": 1,
             "account": self._account_key(account),
@@ -125,6 +174,7 @@ class RiskManager:
             "peak_equity": self.peak_equity,
             "kill_switch": bool(self.kill_switch),
             "kill_reason": self.kill_reason if self.kill_switch else None,
+            "bot_peak_pnl": bot_peak_pnl,
         }
         if payload == self._last_saved_payload:
             return
@@ -179,6 +229,9 @@ class RiskManager:
         self.peak_equity = equity
         self._anchor_date = today
         self.external_trades_today = 0
+        self.bot_pnl_today = None
+        self.bot_peak_pnl = 0.0
+        self.bot_consecutive_losses = 0
         self._last_account = target
         self._restore_attempted = True
         self._saved_state = None
@@ -221,6 +274,11 @@ class RiskManager:
         if rolled:
             self.peak_equity = account.equity
             self.external_trades_today = 0
+            # Nouvelle journee UTC : les metriques du garde-fou bot repartent de zero
+            # (elles seront recalculees par l'orchestrateur juste apres).
+            self.bot_pnl_today = None
+            self.bot_peak_pnl = 0.0
+            self.bot_consecutive_losses = 0
             if self.kill_switch and self.kill_reason in self.AUTO_KILL_REASONS:
                 # Kill-switch declenche par RiskGuard (perte journaliere / drawdown) :
                 # il expire avec la journee UTC puisque les ancres sont reinitialisees.
@@ -245,6 +303,103 @@ class RiskManager:
 
     def sync_external_trades(self, total_entry_today: int) -> None:
         self.external_trades_today = max(0, int(total_entry_today))
+
+    # ------------------------------------------------------------------
+    # Garde-fou bot (scope magic_number) + garde-fou catastrophique compte
+    # ------------------------------------------------------------------
+
+    def update_bot_day(self, pnl_today: float, consecutive_losses: int = 0) -> None:
+        """Met a jour le P&L du jour du bot (realise + flottant, hors trades manuels).
+
+        Le pic de P&L intraday est persiste (cle additive ``bot_peak_pnl``) pour que le
+        drawdown bot survive a un redemarrage. Ne leve jamais : une valeur non finie est ignoree.
+        """
+        if self._state_error:
+            return
+        try:
+            pnl = float(pnl_today)
+            consec = max(0, int(consecutive_losses or 0))
+        except (TypeError, ValueError):
+            return
+        if not math.isfinite(pnl):
+            return
+        self.bot_pnl_today = pnl
+        self.bot_consecutive_losses = consec
+        if pnl > self.bot_peak_pnl:
+            self.bot_peak_pnl = pnl
+        if self.bot_peak_pnl < 0:
+            self.bot_peak_pnl = 0.0
+        self._persist_now()
+
+    def bot_daily_loss_pct(self) -> float:
+        """Perte du jour du bot en % du capital de reference (day_start_equity)."""
+        if self.bot_pnl_today is None or not self.day_start_equity or self.day_start_equity <= 0:
+            return 0.0
+        return max(0.0, -float(self.bot_pnl_today) / float(self.day_start_equity) * 100.0)
+
+    def bot_peak_equity(self) -> float | None:
+        if not self.day_start_equity or self.day_start_equity <= 0:
+            return None
+        peak_pnl = max(float(self.bot_peak_pnl or 0.0), float(self.bot_pnl_today or 0.0), 0.0)
+        return float(self.day_start_equity) + peak_pnl
+
+    def bot_drawdown_pct(self) -> float:
+        """Drawdown du bot depuis son pic intraday (P&L cumule) en % du pic."""
+        if self.bot_pnl_today is None:
+            return 0.0
+        peak_eq = self.bot_peak_equity()
+        if not peak_eq or peak_eq <= 0:
+            return 0.0
+        equity_now = float(self.day_start_equity) + float(self.bot_pnl_today)
+        return max(0.0, (peak_eq - equity_now) / peak_eq * 100.0)
+
+    @staticmethod
+    def account_margin_level_pct(account: AccountState) -> float | None:
+        """Niveau de marge = equity / marge utilisee * 100 (None si pas de marge engagee)."""
+        try:
+            equity = float(getattr(account, "equity", 0) or 0)
+            margin = float(getattr(account, "margin", 0) or 0)
+        except (TypeError, ValueError):
+            return None
+        if margin <= 0 or equity <= 0 or not (math.isfinite(equity) and math.isfinite(margin)):
+            return None
+        return equity / margin * 100.0
+
+    def account_guard_verdict(self, account: AccountState) -> tuple[str, float] | None:
+        """Garde-fou catastrophique compte (total, positions manuelles incluses).
+
+        Retourne (raison, valeur) ou None. Seuils a 0 = desactives.
+        """
+        margin_threshold = float(getattr(self.s, "account_kill_margin_level_pct", 0.0) or 0.0)
+        if margin_threshold > 0:
+            level = self.account_margin_level_pct(account)
+            if level is not None and level < margin_threshold:
+                return self.KILL_REASON_ACCOUNT_MARGIN_LEVEL, level
+        drop_threshold = float(getattr(self.s, "account_kill_equity_drop_pct", 0.0) or 0.0)
+        if drop_threshold > 0 and self.day_start_equity and self.day_start_equity > 0:
+            drop = self.daily_loss_pct(account)
+            if drop >= drop_threshold:
+                return self.KILL_REASON_ACCOUNT_EQUITY_LOW, drop
+        return None
+
+    def bot_guard_verdict(self) -> tuple[str, float] | None:
+        """Garde-fou bot (scope magic_number). Retourne (raison, valeur) ou None."""
+        if self.bot_pnl_today is None:
+            return None
+        daily_threshold = float(getattr(self.s, "risk_bot_max_daily_loss_pct", 0.0) or 0.0)
+        if daily_threshold > 0:
+            loss = self.bot_daily_loss_pct()
+            if loss >= daily_threshold:
+                return self.KILL_REASON_BOT_DAILY_LOSS, loss
+        dd_threshold = float(getattr(self.s, "risk_bot_max_drawdown_pct", 0.0) or 0.0)
+        if dd_threshold > 0:
+            dd = self.bot_drawdown_pct()
+            if dd >= dd_threshold:
+                return self.KILL_REASON_BOT_DRAWDOWN, dd
+        max_consec = int(getattr(self.s, "risk_bot_max_consecutive_losses", 0) or 0)
+        if max_consec > 0 and int(self.bot_consecutive_losses or 0) >= max_consec:
+            return self.KILL_REASON_BOT_CONSECUTIVE_LOSSES, float(self.bot_consecutive_losses)
+        return None
 
     def conservative_execution_stress(
         self,
@@ -347,12 +502,30 @@ class RiskManager:
         self.update_day(account)
         if self._state_error:
             return RiskDecision(allowed=False, reasons=["risk_state_invalid"])
-        daily = self.daily_loss_pct(account)
-        if self.day_start_equity and self.day_start_equity > 0 and daily >= self.s.max_daily_loss_pct:
-            return RiskDecision(allowed=False, reasons=[f"max_daily_loss {daily:.2f}% >= {self.s.max_daily_loss_pct}%"])
-        dd = self.drawdown_pct(account)
-        if self.peak_equity and self.peak_equity > 0 and dd >= self.s.max_drawdown_pct:
-            return RiskDecision(allowed=False, reasons=[f"max_drawdown {dd:.2f}% >= {self.s.max_drawdown_pct}%"])
+        # Garde-fou catastrophique compte (total, positions manuelles incluses).
+        account_verdict = self.account_guard_verdict(account)
+        if account_verdict is not None:
+            reason, value = account_verdict
+            if reason == self.KILL_REASON_ACCOUNT_MARGIN_LEVEL:
+                return RiskDecision(allowed=False, reasons=[f"account_margin_level {value:.0f}% < {self.s.account_kill_margin_level_pct}%"])
+            return RiskDecision(allowed=False, reasons=[f"account_equity_low {value:.2f}% >= {self.s.account_kill_equity_drop_pct}%"])
+        if bool(getattr(self.s, "risk_bot_guard_enabled", False)):
+            # Garde-fou bot : uniquement les trades du bot (magic_number), pas le manuel.
+            bot_verdict = self.bot_guard_verdict()
+            if bot_verdict is not None:
+                reason, value = bot_verdict
+                if reason == self.KILL_REASON_BOT_DAILY_LOSS:
+                    return RiskDecision(allowed=False, reasons=[f"bot_max_daily_loss {value:.2f}% >= {self.s.risk_bot_max_daily_loss_pct}%"])
+                if reason == self.KILL_REASON_BOT_DRAWDOWN:
+                    return RiskDecision(allowed=False, reasons=[f"bot_max_drawdown {value:.2f}% >= {self.s.risk_bot_max_drawdown_pct}%"])
+                return RiskDecision(allowed=False, reasons=[f"bot_max_consecutive_losses {int(value)} >= {int(self.s.risk_bot_max_consecutive_losses)}"])
+        else:
+            daily = self.daily_loss_pct(account)
+            if self.day_start_equity and self.day_start_equity > 0 and daily >= self.s.max_daily_loss_pct:
+                return RiskDecision(allowed=False, reasons=[f"max_daily_loss {daily:.2f}% >= {self.s.max_daily_loss_pct}%"])
+            dd = self.drawdown_pct(account)
+            if self.peak_equity and self.peak_equity > 0 and dd >= self.s.max_drawdown_pct:
+                return RiskDecision(allowed=False, reasons=[f"max_drawdown {dd:.2f}% >= {self.s.max_drawdown_pct}%"])
         if len(positions) >= self.max_open_positions_limit():
             return RiskDecision(allowed=False, reasons=["max_open_positions"])
         req_key = self._symbol_key(req.symbol)

@@ -1,6 +1,7 @@
 import asyncio
 import json
 import logging
+import math
 import re
 from collections import deque
 from datetime import datetime, timezone
@@ -894,12 +895,37 @@ class RealTelemetryProvider(TelemetryProvider):
         max_dd = max(0.0, (peak - equity) / peak * 100) if peak > 0 else 0.0
         return daily_raw, daily_dd, max_dd, day_start, peak
 
+    def _risk_float(self, name: str, default: float = 0.0) -> float:
+        risk = getattr(self._orchestrator, "risk", None)
+        fn = getattr(risk, name, None)
+        if not callable(fn):
+            return default
+        try:
+            value = float(fn())
+        except Exception:
+            return default
+        return value if math.isfinite(value) else default
+
     def get_account_snapshot(self) -> AccountSnapshot:
         snap = self._orchestrator.state.snapshot()
         acc = snap.get("account", {})
         dual = acc.get("dual", {})
         scale = 100.0 if acc.get("is_cent") else 1.0
         daily_raw, daily_dd, max_dd, day_start, peak = self._risk_pcts(acc)
+        risk = getattr(self._orchestrator, "risk", None)
+        equity = float(acc.get("equity", 0) or 0)
+        raw_bot_pnl = getattr(risk, "bot_pnl_today", None)
+        if isinstance(raw_bot_pnl, bool) or not isinstance(raw_bot_pnl, (int, float)) or not math.isfinite(float(raw_bot_pnl)):
+            bot_pnl_raw = 0.0
+        else:
+            bot_pnl_raw = float(raw_bot_pnl)
+        try:
+            bot_consecutive = max(0, int(getattr(risk, "bot_consecutive_losses", 0) or 0)) if risk is not None else 0
+        except (TypeError, ValueError):
+            bot_consecutive = 0
+        margin_used = float(acc.get("margin", 0) or 0)
+        margin_level = equity / margin_used * 100.0 if margin_used > 0 and equity > 0 else None
+        bot_guard_enabled = bool(getattr(getattr(self, "_settings", None), "risk_bot_guard_enabled", False))
         return AccountSnapshot(
             login=acc.get("login", 0),
             server=acc.get("server", ""),
@@ -921,6 +947,13 @@ class RealTelemetryProvider(TelemetryProvider):
             daily_pnl_standard=daily_raw / scale,
             daily_drawdown_pct=daily_dd,
             max_drawdown_pct=max_dd,
+            bot_guard_enabled=bot_guard_enabled,
+            bot_pnl_today_raw=bot_pnl_raw,
+            bot_pnl_today_standard=bot_pnl_raw / scale,
+            bot_daily_loss_pct=self._risk_float("bot_daily_loss_pct"),
+            bot_drawdown_pct=self._risk_float("bot_drawdown_pct"),
+            bot_consecutive_losses=bot_consecutive,
+            account_margin_level_pct=margin_level,
         )
 
     def get_system_health(self) -> SystemHealth:
@@ -1055,6 +1088,12 @@ class RealTelemetryProvider(TelemetryProvider):
             allow_real_cent_trading=self._settings.allow_real_cent_trading,
             dry_run=self._settings.dry_run,
             max_strategy_lots=self._settings.max_strategy_lots,
+            risk_bot_guard_enabled=bool(getattr(self._settings, "risk_bot_guard_enabled", False)),
+            risk_bot_max_daily_loss_pct=float(getattr(self._settings, "risk_bot_max_daily_loss_pct", 10.0)),
+            risk_bot_max_drawdown_pct=float(getattr(self._settings, "risk_bot_max_drawdown_pct", 20.0)),
+            risk_bot_max_consecutive_losses=int(getattr(self._settings, "risk_bot_max_consecutive_losses", 4)),
+            account_kill_margin_level_pct=float(getattr(self._settings, "account_kill_margin_level_pct", 0.0)),
+            account_kill_equity_drop_pct=float(getattr(self._settings, "account_kill_equity_drop_pct", 0.0)),
         )
 
     async def set_config(self, config: BotConfigPayload) -> bool:
