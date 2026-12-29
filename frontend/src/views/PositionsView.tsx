@@ -263,7 +263,6 @@ export function PositionsView() {
         break;
     }
     return arr;
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [positions, filter, sort, magic]);
 
   const marginUsage = account?.margin_usage_pct ?? null;
