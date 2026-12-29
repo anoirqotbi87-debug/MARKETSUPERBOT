@@ -5,7 +5,7 @@ import os
 import time
 
 from src.agents.agents import HealthWatchdogAgent, LogRetentionAgent, RiskGuardAgent
-from src.brokers.mt5_exness.bridge import ExnessMT5Bridge
+from src.brokers.mt5_exness.bridge import BrokerOutcomeUnknownError, ExnessMT5Bridge
 from src.brokers.mt5_exness.fake import FakeBroker
 from src.brokers.paper import ReproduciblePaperBroker
 from src.core.cent import CentConverter
@@ -52,7 +52,7 @@ class BotOrchestrator:
             self.broker = ExnessMT5Bridge(settings)
         self.ml = MLModel(settings.ml_threshold)
         self.ml.load(settings.ml_model_path, expected_sha256=settings.ml_model_sha256)
-        self.strategy = StrategyEngine(settings, self.ml)
+        self.strategy = StrategyEngine(settings, self.ml, self.risk)
         log_dir = settings.log_file.rsplit("/", 1)[0] if "/" in settings.log_file else "logs"
         if "\\" in log_dir:
             log_dir = log_dir.rsplit("\\", 1)[0]
@@ -60,13 +60,133 @@ class BotOrchestrator:
         self._tasks: list[asyncio.Task] = []
         self._stop = False
         self._rates_cache: dict[str, tuple[float, object | None]] = {}
+        self._last_entry_bar: dict[str, str] = {}
+        self._entry_block_until: dict[str, float] = {}
+        self._cooldown_until: dict[str, float] = {}
+        self._cooldown_last_sync: float = 0.0
 
     def sync_kill_from_state(self) -> None:
         snap = self.state.snapshot()
         if snap.get("kill_switch") and not self.risk.kill_switch:
             self.risk.activate_kill()
-        elif not snap.get("kill_switch") and self.risk.kill_switch:
-            self.risk.deactivate_kill()
+        # Ne jamais desactiver automatiquement le kill-switch depuis l'etat :
+        # seule une action explicite (dialogue de reinitialisation / API) peut le lever.
+
+    @staticmethod
+    def _timeframe_seconds(timeframe: str) -> int:
+        tf = str(timeframe or "M5").strip().upper()
+        if tf.startswith("M") and tf[1:].isdigit():
+            return max(60, int(tf[1:]) * 60)
+        if tf.startswith("H") and tf[1:].isdigit():
+            return max(60, int(tf[1:]) * 3600)
+        if tf.startswith("D") and tf[1:].isdigit():
+            return max(60, int(tf[1:]) * 86400)
+        return 300
+
+    @staticmethod
+    def _epoch_of(value) -> int | None:
+        try:
+            return int(float(value))
+        except (TypeError, ValueError):
+            pass
+        try:
+            return int(value.timestamp())
+        except Exception:
+            return None
+
+    def _bar_key(self, symbol: str, df, now_ts: float) -> str:
+        """Identifie la bougie evaluee (derniere bougie cloturee si evaluation en cloture)."""
+        try:
+            if df is not None and not df.empty and "time" in df.columns:
+                times = df["time"]
+                closed_only = bool(getattr(self.s, "signal_closed_bar_only", True))
+                index = -2 if (closed_only and len(df) > 1) else -1
+                epoch = self._epoch_of(times.iloc[index])
+                if epoch is not None:
+                    return f"{symbol}:{epoch}"
+        except Exception:
+            pass
+        step = self._timeframe_seconds(getattr(self.s, "timeframe", "M5"))
+        return f"{symbol}:{int(now_ts // step)}"
+
+    @staticmethod
+    def _deal_attr(deal, name: str, default=None):
+        if isinstance(deal, dict):
+            return deal.get(name, default)
+        return getattr(deal, name, default)
+
+    async def _refresh_loss_cooldowns(self, now_ts: float, server_now: float | None = None) -> None:
+        """Place un symbole en cooldown apres une cloture perdante du bot (inspire StoplossGuard)."""
+        minutes = int(getattr(self.s, "loss_cooldown_minutes", 0) or 0)
+        if minutes <= 0:
+            return
+        last_sync = float(getattr(self, "_cooldown_last_sync", 0.0) or 0.0)
+        if last_sync and (now_ts - last_sync) < 60.0:
+            return
+        self._cooldown_last_sync = now_ts
+        history = getattr(self.broker, "history_deals", None)
+        if history is None:
+            return
+        try:
+            deals = await history(days=1)
+        except Exception as e:
+            log.debug("loss cooldown history unavailable: %s", e)
+            return
+        if not deals:
+            return
+        cooldown = getattr(self, "_cooldown_until", None)
+        if cooldown is None:
+            cooldown = {}
+            self._cooldown_until = cooldown
+        magic = int(getattr(self.s, "magic_number", 0) or 0)
+        window = minutes * 60.0
+        reference = float(server_now) if server_now and server_now > 0 else now_ts
+        for deal in deals:
+            entry = self._deal_attr(deal, "entry", 0)
+            if isinstance(entry, str):
+                closing = entry.strip().upper() in {"OUT", "INOUT", "OUT_BY", "1", "2", "3"}
+            else:
+                try:
+                    closing = int(entry) in {1, 2, 3}
+                except (TypeError, ValueError):
+                    closing = False
+            if not closing:
+                continue
+            try:
+                deal_magic = int(self._deal_attr(deal, "magic", 0) or 0)
+                profit = float(self._deal_attr(deal, "profit", 0.0) or 0.0)
+                deal_time = float(self._deal_attr(deal, "time", 0.0) or 0.0)
+            except (TypeError, ValueError):
+                continue
+            if magic and deal_magic != magic:
+                continue
+            if profit >= 0 or deal_time <= 0:
+                continue
+            until_ref = deal_time + window
+            if until_ref <= reference:
+                continue
+            deal_symbol = str(self._deal_attr(deal, "symbol", "") or "")
+            key = RiskManager._symbol_key(deal_symbol)
+            if not key:
+                continue
+            until_local = now_ts + (until_ref - reference)
+            if until_local > cooldown.get(key, 0.0):
+                cooldown[key] = until_local
+                log.info("loss cooldown %s: entree bloquee encore %.1f min (deal perdant %.2f)", key, max(0.0, (until_local - now_ts) / 60.0), profit)
+        expired = [k for k, v in cooldown.items() if v <= now_ts]
+        for k in expired:
+            cooldown.pop(k, None)
+
+    def _block_entries(self, symbol: str, now_ts: float, reason: str) -> None:
+        minutes = int(getattr(self.s, "reconcile_block_minutes", 0) or 0)
+        if minutes <= 0:
+            return
+        blocks = getattr(self, "_entry_block_until", None)
+        if blocks is None:
+            blocks = {}
+            self._entry_block_until = blocks
+        blocks[RiskManager._symbol_key(symbol)] = now_ts + minutes * 60.0
+        log.warning("entree %s suspendue %d min (%s)", symbol, minutes, reason)
 
     async def _sync_external_trades(self) -> None:
         counter = getattr(self.broker, "deals_count_since", None)
@@ -151,10 +271,39 @@ class BotOrchestrator:
         await self.bus.publish("signal", {"symbol": signal.symbol, "side": signal.side.value if signal.side else None, "proba": signal.proba, "reason": signal.reason})
         snap = self.state.snapshot()
         if signal.side and snap.get("running") and not snap.get("paused") and not snap.get("kill_switch") and not self.risk.kill_switch:
+            tick_server_time = float(getattr(tick, "time", 0) or 0)
+            await self._refresh_loss_cooldowns(now_ts, tick_server_time if tick_server_time > 0 else None)
+            sym_key = RiskManager._symbol_key(symbol)
+            cooldown_until = float((getattr(self, "_cooldown_until", None) or {}).get(sym_key, 0.0) or 0.0)
+            if cooldown_until > now_ts:
+                log.info("entree %s bloquee: cooldown apres perte (%.0fs restants)", symbol, cooldown_until - now_ts)
+                return
+            block_until = float((getattr(self, "_entry_block_until", None) or {}).get(sym_key, 0.0) or 0.0)
+            if block_until > now_ts:
+                log.info("entree %s bloquee: reconciliation en attente (%.0fs restants)", symbol, block_until - now_ts)
+                return
+            bar_key = self._bar_key(symbol, df, now_ts)
+            last_entry = getattr(self, "_last_entry_bar", None) or {}
+            if bool(getattr(self.s, "one_entry_per_symbol_per_bar", True)) and last_entry.get(symbol) == bar_key:
+                return
             sl_pts = signal.stop_loss_points if signal.stop_loss_points is not None else self.s.points_for_symbol(symbol)[0]
             tp_pts = signal.take_profit_points if signal.take_profit_points is not None else self.s.points_for_symbol(symbol)[1]
             req = OrderRequest(symbol=symbol, side=signal.side, volume=spec.volume_min, stop_loss_points=sl_pts, take_profit_points=tp_pts, comment=f"ML{signal.proba:.2f} MSB", magic=self.s.magic_number, entry_price=tick.ask if signal.side.value == "BUY" else tick.bid)
-            await self.execute(req)
+            try:
+                result = await self.execute(req)
+            except BrokerOutcomeUnknownError as e:
+                self._block_entries(symbol, now_ts, "issue broker inconnue")
+                await self.bus.publish("error", {"symbol": symbol, "error": str(e)})
+                return
+            if result is not None:
+                if getattr(result, "reconciliation_required", False):
+                    self._block_entries(symbol, now_ts, "reconciliation requise")
+                if getattr(result, "filled_volume", 0) > 0 or getattr(result, "ticket", None):
+                    entries = getattr(self, "_last_entry_bar", None)
+                    if entries is None:
+                        entries = {}
+                        self._last_entry_bar = entries
+                    entries[symbol] = bar_key
 
     async def refresh_state(self):
         try:
@@ -169,7 +318,7 @@ class BotOrchestrator:
             if rolled_day:
                 self.state.update(trades_today=0)
             await self._sync_external_trades()
-            self.state.update(account=d, connected=True, day_start_equity=self.risk.day_start_equity, peak_equity=self.risk.peak_equity, positions=[{"ticket": p.ticket, "symbol": p.symbol, "side": p.side, "volume": p.volume, "price_open": p.price_open, "sl": p.sl, "tp": p.tp, "profit": p.profit, "magic": p.magic, "time": p.time} for p in positions])
+            self.state.update(account=d, connected=True, last_error=None, day_start_equity=self.risk.day_start_equity, peak_equity=self.risk.peak_equity, positions=[{"ticket": p.ticket, "symbol": p.symbol, "side": p.side, "volume": p.volume, "price_open": p.price_open, "sl": p.sl, "tp": p.tp, "profit": p.profit, "magic": p.magic, "time": p.time} for p in positions])
         except Exception as e:
             self.state.update(last_error=str(e), connected=False, account={}, positions=[])
             log.warning("refresh_state: %s", e)
@@ -202,15 +351,23 @@ class BotOrchestrator:
             else:
                 connected = True
             if connected:
-                self.state.update(running=True, last_error=None if isinstance(self.broker, ExnessMT5Bridge) else self.state.snapshot().get("last_error"))
+                if getattr(self.risk, "kill_switch", False):
+                    # Kill-switch restaure depuis l'etat persiste : le bot reste en pause
+                    # jusqu'a un Start explicite (positions ouvertes intactes).
+                    self.state.update(kill_switch=True, running=False, paused=True, last_error=None)
+                    log.warning("Kill-switch actif au demarrage: bot maintenu en pause (aucune entree, positions intactes)")
+                else:
+                    self.state.update(running=True, last_error=None if isinstance(self.broker, ExnessMT5Bridge) else self.state.snapshot().get("last_error"))
             while not self._stop:
                 await self.refresh_state()
+                if getattr(self.risk, "kill_switch", False) and not self.state.snapshot().get("kill_switch"):
+                    self.state.update(kill_switch=True, running=False, paused=True)
                 try:
                     await self.broker.ping()
                 except Exception:
                     pass
                 snap = self.state.snapshot()
-                if snap.get("running") and not snap.get("paused"):
+                if snap.get("running") and not snap.get("paused") and not getattr(self.risk, "kill_switch", False):
                     for sym in self.s.symbol_list:
                         try:
                             await self.cycle_symbol(sym)

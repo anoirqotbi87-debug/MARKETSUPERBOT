@@ -47,9 +47,11 @@ export function PositionsPanel() {
     setError(null);
     try {
       if (confirm.kind === 'one') {
-        await api.closePosition(confirm.pos.ticket);
+        const res = await api.closePosition(confirm.pos.ticket);
+        if (res && res.ok === false) throw new Error('Clôture refusée par le backend');
       } else {
-        await api.closeAllPositions();
+        const res = await api.closeAllPositions();
+        if (res && res.ok === false) throw new Error('Clôture globale partiellement ou totalement refusée');
       }
       setConfirm(null);
     } catch (err) {
@@ -60,7 +62,7 @@ export function PositionsPanel() {
   };
 
   return (
-    <section className="panel flex flex-col min-h-0">
+    <section className="panel flex flex-col shrink-0">
       <header className="panel-header">
         <div className="flex items-center gap-1.5">
           <Briefcase className="w-3.5 h-3.5 text-acc" />
@@ -88,7 +90,7 @@ export function PositionsPanel() {
 
       {error && <div className="px-2.5 py-1 text-[10.5px] font-mono text-bad bg-bad/10 border-b border-bad/25 truncate">{error}</div>}
 
-      <div className="flex-1 min-h-0 overflow-y-auto scrollbar-thin p-2 space-y-2">
+      <div className="max-h-[380px] xl:max-h-[420px] overflow-y-auto scrollbar-thin p-2 space-y-2">
         {positions.length === 0 && (
           <div className="py-6 text-center text-[11px] text-dim">
             Aucune position ouverte.

@@ -41,20 +41,65 @@ export function clearApiAccessToken(): void {
   sessionStorage.removeItem('apiAccessToken');
 }
 
+function describeErrorPayload(payload: unknown, status: number): string {
+  if (typeof payload === 'string' && payload.trim()) return payload;
+  if (Array.isArray(payload)) {
+    const parts = payload
+      .map((item) => (item && typeof item === 'object' ? (item as { msg?: string; message?: string }).msg ?? (item as { message?: string }).message : String(item)))
+      .filter((v): v is string => Boolean(v && String(v).trim()));
+    if (parts.length) return parts.join(' · ');
+  }
+  if (payload && typeof payload === 'object') {
+    const obj = payload as { message?: unknown; detail?: unknown; error_code?: unknown; error?: unknown };
+    if (typeof obj.message === 'string' && obj.message.trim()) return obj.message;
+    if (obj.detail !== undefined && typeof obj.detail !== 'string') {
+      const nested = describeErrorPayload(obj.detail, status);
+      if (nested) return nested;
+    }
+    if (typeof obj.detail === 'string' && obj.detail.trim()) return obj.detail;
+    if (typeof obj.error_code === 'string' && obj.error_code.trim()) return obj.error_code;
+    if (typeof obj.error === 'string' && obj.error.trim()) return obj.error;
+    try {
+      const serialized = JSON.stringify(payload);
+      if (serialized && serialized !== '{}') return serialized;
+    } catch {
+      // ignore
+    }
+  }
+  return `HTTP ${status}`;
+}
+
 async function request<T>(endpoint: string, options?: RequestInit): Promise<T> {
-  const token = getApiAccessToken();
+  const send = async (token: string): Promise<Response> => {
+    const headers = new Headers(options?.headers);
+    headers.set('Content-Type', 'application/json');
+    headers.set('Authorization', `Bearer ${token}`);
+    return fetch(`${API_BASE}${endpoint}`, {
+      ...options,
+      headers,
+    });
+  };
+
+  let token = getApiAccessToken();
   if (!token) throw new Error('API access token is required');
-  const headers = new Headers(options?.headers);
-  headers.set('Content-Type', 'application/json');
-  headers.set('Authorization', `Bearer ${token}`);
-  const res = await fetch(`${API_BASE}${endpoint}`, {
-    ...options,
-    headers,
-  });
+  let res = await send(token);
+
+  if (res.status === 401) {
+    // Le jeton de session a peut-etre expire (redemarrage backend) : on tente
+    // une reprise locale silencieuse avant d'afficher l'erreur.
+    clearApiAccessToken();
+    await bootstrapApiAccessToken();
+    const refreshed = sessionStorage.getItem('apiAccessToken');
+    if (refreshed && refreshed.trim().length >= 32 && refreshed !== token) {
+      token = refreshed;
+      res = await send(token);
+    }
+  }
+
   if (!res.ok) {
-    const err = await res.json().catch(() => ({ message: res.statusText }));
-    if (res.status === 401) sessionStorage.removeItem('apiAccessToken');
-    throw new Error(err.message || (err as { detail?: string }).detail || `HTTP ${res.status}`);
+    const payload = await res.json().catch(() => null);
+    if (res.status === 401) clearApiAccessToken();
+    throw new Error(describeErrorPayload(payload, res.status));
   }
   return res.json() as Promise<T>;
 }
@@ -83,6 +128,15 @@ export const api = {
     request<{ ok: boolean; kill_switch: boolean }>('/control/kill-switch', {
       method: 'POST',
       body: JSON.stringify({ activate }),
+    }),
+  resetRisk: (deactivateKill = true) =>
+    request<{
+      ok: boolean;
+      kill_switch: boolean;
+      anchors?: { date: string; day_start_equity: number; peak_equity: number; kill_switch: boolean };
+    }>('/control/reset-risk', {
+      method: 'POST',
+      body: JSON.stringify({ deactivate_kill: deactivateKill }),
     }),
   closePosition: (ticket: number) =>
     request<{ ok: boolean }>(`/positions/${ticket}/close`, { method: 'POST' }),

@@ -13,18 +13,25 @@ class HealthWatchdogAgent:
         self.interval = interval
         self._stop = False
         self.last_tick: dict[str, float] = {}
+        self._kill_logged = False
 
     async def run(self):
         while not self._stop:
             try:
                 snap = self.state.snapshot()
                 now = time.time()
-                stale = [s for s, t in snap.get("ticks", {}).items() if now - (t.get("_ts", now)) > 120]
+                trading = bool(snap.get("running") and not snap.get("paused") and not snap.get("kill_switch"))
+                stale = [s for s, t in snap.get("ticks", {}).items() if now - (t.get("_ts", now)) > 120] if trading else []
                 if stale:
                     await self.bus.publish("health.stale", {"symbols": stale})
                     log.warning("stale ticks %s", stale)
                 if snap.get("kill_switch"):
-                    log.warning("health: kill_switch active")
+                    if not self._kill_logged:
+                        log.warning("health: kill_switch active")
+                        self._kill_logged = True
+                elif self._kill_logged:
+                    log.info("health: kill_switch cleared")
+                    self._kill_logged = False
                 await self.bus.publish("health.ok", {"ts": now})
             except Exception as e:
                 log.exception("watchdog %s", e)
