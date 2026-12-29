@@ -93,3 +93,27 @@ cd frontend; npm run lint; npm run build
 ```
 
 La CI GitHub (`.github/workflows/ci.yml`) rejoue exactement ces etapes sur un checkout propre a chaque push sur `main` (backend compile + pytest, frontend lint + build).
+
+## Application Windows « double-clic » (utilisateur final, sans code)
+
+Pour un utilisateur final, le depot sert uniquement a produire un installateur Windows : l'utilisateur ne voit ni Python, ni Node, ni le code source.
+
+- `desktop/launcher.py` : lanceur embarque (assistant Simulation / Compte reel MT5, generation de `.env` dans `%LOCALAPPDATA%\\MarketSuperBot` sans aucun secret personnel, demarrage du serveur sur `127.0.0.1` et ouverture du dashboard). Options : `--check [--check-json fichier]`, `--mode simulation|real`, `--data-dir`, `--port`, `--no-gui`, `--no-browser`, `--setup`.
+- `desktop/marketsuperbot.spec` : bundle PyInstaller « one-folder » (`dist/MarketSuperBot/MarketSuperBot.exe`) avec le dashboard compile embarque sous `frontend_dist/` (resolu par `MSB_FRONTEND_DIR` dans `src/api/app.py`).
+- `desktop/installer.iss` : installeur Inno Setup 6 par utilisateur (sans droits admin), raccourcis Bureau + menu Demarrer, sortie `release/MarketSuperBot-Setup.exe`.
+- `desktop/release-windows.workflow.yml` : workflow GitHub Actions de release. Sur tag `v*` (ou lancement manuel), il construit le dashboard, le bundle, teste le binaire (bundle `--check` puis demarrage headless simulation + `/health` + page `/`), compile l'installateur, publie `MarketSuperBot-Setup.exe`, `MarketSuperBot-Portable.zip` et `SHA256SUMS.txt` dans une GitHub Release. Il est stocke ici car le jeton git local (OAuth sans scope `workflow`) ne peut pas pousser de fichier sous `.github/workflows/` : a creer une fois dans GitHub via **Add file > Create new file**, chemin `.github/workflows/release-windows.yml`, en collant le contenu de `desktop/release-windows.workflow.yml`.
+
+```powershell
+# Pre-requis local : frontend/dist compile, .venv avec les dependances + pyinstaller
+.\.venv\Scripts\python.exe -m pip install pyinstaller
+.\.venv\Scripts\python.exe -m PyInstaller desktop\marketsuperbot.spec --noconfirm --clean
+# Smoke test du bundle (jamais le port 8000 du bot live)
+.\dist\MarketSuperBot\MarketSuperBot.exe --check --data-dir "$env:TEMP\msb-check" --check-json "$env:TEMP\msb-check\check.json"
+.\dist\MarketSuperBot\MarketSuperBot.exe --no-gui --no-browser --mode simulation --data-dir "$env:TEMP\msb-smoke" --port 8765
+# Installateur (si Inno Setup 6 est installe ; installation par utilisateur : %LOCALAPPDATA%\Programs\Inno Setup 6\ISCC.exe) :
+& "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" desktop\installer.iss
+# ou, sans droits admin : & "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe" desktop\installer.iss
+# Sortie : release\MarketSuperBot-Setup.exe (ignoré par git)
+```
+
+Pour publier une version : `git tag v1.0.0 && git push origin v1.0.0` — la Release apparait avec l'installateur a partager. Le depot peut rester **prive** : seul l'installateur est distribue. Guide utilisateur : `docs/GUIDE_UTILISATEUR.md`. Limite : le bot ne peut pas etre heberge sur Vercel ou un cloud web (MetaTrader 5 est un terminal Windows local) ; le dashboard est servi localement sur `127.0.0.1`, sans compte en ligne.

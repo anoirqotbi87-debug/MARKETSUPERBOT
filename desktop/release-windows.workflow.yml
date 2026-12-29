@@ -1,0 +1,156 @@
+name: Release Windows
+
+# SOURCE DU WORKFLOW : copier ce fichier vers .github/workflows/release-windows.yml
+# via l'editeur web GitHub (Add file > Create new file), car le jeton git local
+# (OAuth sans scope "workflow") ne peut pas pousser de fichier sous .github/workflows/.
+#
+# Construit installateur Windows (MarketSuperBot-Setup.exe) + ZIP portable.
+# Declenchement : push d'un tag vX.Y.Z (ex: v1.0.0) ou lancement manuel (onglet Actions).
+# Le code du depot peut rester prive : seuls les fichiers de release/ sont distribues.
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version affichee de l'installateur (ex: 1.0.0)"
+        required: false
+        default: "1.0.0"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  windows-installer:
+    name: Installateur Windows
+    runs-on: windows-latest
+    timeout-minutes: 45
+    env:
+      PYTHONUTF8: "1"
+      PYTHONIOENCODING: "utf-8"
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Build frontend dashboard
+        run: |
+          npm --prefix frontend ci --no-audit --no-fund
+          npm --prefix frontend run build
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install backend dependencies + PyInstaller
+        run: python -m pip install --no-input -e ".[dev,ml]" pyinstaller
+
+      - name: Build application bundle (PyInstaller)
+        run: pyinstaller desktop/marketsuperbot.spec --noconfirm --clean
+
+      - name: Smoke test bundle
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $exe = Join-Path (Get-Location) "dist\MarketSuperBot\MarketSuperBot.exe"
+          if (-not (Test-Path $exe)) { throw "Bundle introuvable: $exe" }
+          $data = Join-Path $env:RUNNER_TEMP "msb-smoke"
+          New-Item -ItemType Directory -Force -Path $data | Out-Null
+
+          # 1) Verification bundle (dashboard embarque + imports)
+          $checkFile = Join-Path $data "check.json"
+          $p = Start-Process -FilePath $exe -ArgumentList @("--check", "--data-dir", $data, "--check-json", $checkFile) -PassThru -Wait
+          if (Test-Path $checkFile) { Get-Content $checkFile }
+          if ($p.ExitCode -ne 0) { throw "MarketSuperBot.exe --check a echoue (code $($p.ExitCode))" }
+
+          # 2) Demarrage headless en simulation sur un port dedie
+          $proc = Start-Process -FilePath $exe -ArgumentList @("--no-gui", "--no-browser", "--mode", "simulation", "--data-dir", $data, "--port", "8765") -PassThru
+          try {
+            $ready = $false
+            for ($i = 0; $i -lt 90; $i++) {
+              Start-Sleep -Seconds 1
+              try {
+                $health = Invoke-RestMethod -Uri "http://127.0.0.1:8765/health" -TimeoutSec 2
+                if ($health.ok) { $ready = $true; break }
+              } catch { }
+            }
+            if (-not $ready) { throw "Le serveur embarque n'a pas repondu sur /health" }
+            $html = (Invoke-WebRequest -Uri "http://127.0.0.1:8765/" -UseBasicParsing -TimeoutSec 10).Content
+            if ($html -notmatch 'assets/index-') { throw "Le dashboard compile n'est pas servi par le bundle" }
+            Write-Host "Smoke test OK: /health ok, dashboard servi."
+          } finally {
+            if ($proc -and -not $proc.HasExited) { Stop-Process -Id $proc.Id -Force }
+          }
+
+      - name: Build installer (Inno Setup)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          if ($env:GITHUB_REF -like "refs/tags/v*") {
+            $version = $env:GITHUB_REF.Substring("refs/tags/v".Length)
+          } elseif ("${{ inputs.version }}" -ne "") {
+            $version = "${{ inputs.version }}"
+          } else {
+            $version = "1.0.0"
+          }
+          $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) {
+            $iscc = Join-Path $env:LOCALAPPDATA "Programs\Inno Setup 6\ISCC.exe"
+          }
+          if (-not (Test-Path $iscc)) {
+            choco install innosetup --no-progress -y
+            $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          }
+          if (-not (Test-Path $iscc)) { throw "ISCC.exe introuvable apres installation d'Inno Setup" }
+          & $iscc "/DMyAppVersion=$version" "desktop\installer.iss"
+          if ($LASTEXITCODE -ne 0) { throw "ISCC a echoue (code $LASTEXITCODE)" }
+          $setup = "release\MarketSuperBot-Setup.exe"
+          if (-not (Test-Path $setup)) { throw "Installateur introuvable: $setup" }
+          $hash = (Get-FileHash -Algorithm SHA256 $setup).Hash
+          "$hash  MarketSuperBot-Setup.exe" | Set-Content -Encoding ascii "release\SHA256SUMS.txt"
+          Get-Content "release\SHA256SUMS.txt"
+
+      - name: Build portable ZIP
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          Compress-Archive -Path "dist\MarketSuperBot" -DestinationPath "release\MarketSuperBot-Portable.zip" -Force
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: MarketSuperBot-Windows
+          path: |
+            release/MarketSuperBot-Setup.exe
+            release/MarketSuperBot-Portable.zip
+            release/SHA256SUMS.txt
+          retention-days: 30
+
+      - name: Publish GitHub Release (tag v*)
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $tag = $env:GITHUB_REF.Substring("refs/tags/".Length)
+          $notes = @"
+          ## MarketSuperBot $tag (Windows 10/11)
+
+          1. Telechargez MarketSuperBot-Setup.exe et lancez-le (avertissement SmartScreen possible : executable non signe -> Informations complementaires > Executer quand meme).
+          2. Ouvrez MetaTrader 5 et connectez-vous a votre compte.
+          3. Choisissez Simulation ou Compte reel MT5 dans l'assistant : le dashboard s'ouvre dans le navigateur.
+
+          Aucun secret n'est embarque dans l'installateur : le jeton d'acces local est genere sur votre PC.
+          SHA256 : voir SHA256SUMS.txt.
+          "@
+          gh release create $tag "release\MarketSuperBot-Setup.exe" "release\MarketSuperBot-Portable.zip" "release\SHA256SUMS.txt" --title "MarketSuperBot $tag" --notes $notes

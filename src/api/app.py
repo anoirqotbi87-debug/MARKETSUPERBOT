@@ -1,6 +1,7 @@
 import json
 import logging
 import os
+import sys
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -92,7 +93,28 @@ async def lifespan(app: FastAPI):
 app = FastAPI(title="MARKETSUPERBOT Dashboard API", lifespan=lifespan)
 app.include_router(api_router)
 
-frontend_dir = Path("frontend/dist")
+def _resolve_frontend_dir() -> Path:
+    """Dossier du dashboard compile.
+
+    Ordre : variable MSB_FRONTEND_DIR (lanceur Windows/installeur), puis frontend/dist
+    relatif au repertoire courant (depot ou serveur), puis ressources PyInstaller.
+    """
+    candidates: list[Path] = []
+    override = os.environ.get("MSB_FRONTEND_DIR", "").strip()
+    if override:
+        candidates.append(Path(override))
+    candidates.append(Path("frontend/dist"))
+    bundle = getattr(sys, "_MEIPASS", None)
+    if bundle:
+        candidates.append(Path(bundle) / "frontend_dist")
+        candidates.append(Path(bundle) / "frontend" / "dist")
+    for candidate in candidates:
+        if (candidate / "index.html").exists():
+            return candidate
+    return candidates[0]
+
+
+frontend_dir = _resolve_frontend_dir()
 
 
 @app.get("/")
