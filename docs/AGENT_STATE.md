@@ -724,3 +724,21 @@ Retirer au minimum `EURGBPc` de `SYMBOLS`. Conserver le lot minimal (`REAL_CENT_
 - SL prioritaire quand SL et TP sont touches dans la meme bougie M5 (hypothese conservatrice coherente avec le "SL d'abord" observe).
 - Pas de swap/commission explicites, une seule position par symbole, horizon 90 jours sans validation walk-forward out-of-sample.
 - +0.018R sur 60 jours reste dans le bruit : a lire comme « cout neutralise », pas comme « strategie rentable ».
+
+## Activation des filtres de regime sur le bot live — 2026-12-29 (soir)
+
+- **Demande** : « CORRIGE » — appliquer la configuration corrective issue de la Phase 2 au bot de production.
+- **Modifications `.env` (non versionne, aucune valeur sensible imprimee)** :
+  - `SYMBOLS` : 15 -> 9 symboles (retrait de EURGBP, USDJPY, USDCAD, USDCHF, NZDUSD, GBPAUD).
+  - Ajout : `SIGNAL_H1_TREND_FILTER=true`, `SIGNAL_ADX_MIN=20`, `SIGNAL_SESSION_START_HOUR=7`, `SIGNAL_SESSION_END_HOUR=17`, `SIGNAL_ATR_SL_MULT=2.5`, `SIGNAL_ATR_TP_MULT=3.0`.
+  - Inchange : `SIGNAL_ENGINE_MODE=ATR_HYBRID`, `REAL_CENT_MAX_LOT=0.01`, `MAX_DRAWDOWN_PCT=20`, `MAX_DAILY_LOSS_PCT=10`.
+- **Verification** : `Settings()` relu depuis `.env` -> adx_min=20.0, h1=True, session 7-17, sl=2.5, tp=3.0, 9 symboles (suffixe `c` applique par le broker). Suite de tests : 341 passed.
+- **Redemarrage propre** : ancien PID 9676 arrete, `START_SUPERBOT.bat` relance avec `MSB_NO_BROWSER=1` (nouveau PID 9040) ; `/api/config` expose bien les 9 symboles.
+
+### Incident kill-switch du 18:40 UTC (constat, aucune position touchee)
+
+- Le RiskGuard a declenche `max_drawdown 20.41%` a 18:40:40 UTC : equity ~953 USC contre un pic de jour a 1197.96 USC (ancre posee a 17:20:40 UTC, `day_start_equity=858.68`).
+- Origine : **positions manuelles** (magic 0) — XAUUSDc BUY 0.5 #283711817 (ouvert 17:39 UTC, SL 3538.604) et BTCUSDc BUY 0.5 #283163375 (ouvert 15:00 UTC, sans SL/TP). A 19:14 UTC : flottant manuel -720.56 USC contre +1.29 USC pour les 7 positions du bot (0.01 lot chacune) ; equity 527.08 USC, balance 1246.35, marge libre 424.02.
+- **Aucune position n'a ete modifiee ni fermee**, kill-switch **non** reinitialise pendant la baisse : le bot reste en pause jusqu'a la remise a zero automatique du jour UTC (00:00 UTC), qui re-ancre `day_start_equity`/`peak_equity` sur l'equity du moment et remet `running=true`.
+- Avec la session 07-17 UTC, aucune entree n'est possible avant le 2026-12-30 07:00 UTC ; les motifs `outside_session`, `adx_below_min`, `h1_trend_conflict` apparaitront dans le scanner.
+- Point d'attention produit (non modifie, hors perimetre) : `peak_equity`/`day_start_equity` sont mesures sur l'equity totale du compte, positions manuelles magic 0 incluses ; un trade manuel 0.5 lot declenche donc le kill-switch du bot meme quand celui-ci est plat.
