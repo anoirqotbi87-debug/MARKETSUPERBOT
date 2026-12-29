@@ -24,6 +24,10 @@ log = logging.getLogger(__name__)
 # MetaTrader 5 (copy_rates_from_pos count=300 x symboles x cycle de 5s) tout en
 # conservant la fraicheur des ticks/cours et des garde-fous risque/marge/deals.
 RATES_REFRESH_INTERVAL = 60.0
+# Le filtre de tendance H1 (optionnel) n'a pas besoin d'un rafraichissement rapide :
+# l'EMA50 H1 ne bouge quasiment pas d'une minute a l'autre.
+H1_REFRESH_INTERVAL = 300.0
+H1_BARS = 200
 
 
 def _use_fake(settings) -> bool:
@@ -62,6 +66,7 @@ class BotOrchestrator:
         self._tasks: list[asyncio.Task] = []
         self._stop = False
         self._rates_cache: dict[str, tuple[float, object | None]] = {}
+        self._h1_cache: dict[str, tuple[float, object | None]] = {}
         self._last_entry_bar: dict[str, str] = {}
         self._entry_block_until: dict[str, float] = {}
         self._cooldown_until: dict[str, float] = {}
@@ -326,6 +331,23 @@ class BotOrchestrator:
             self.state.incr_trades(1)
         return result
 
+    async def _h1_rates(self, symbol: str):
+        """Bougies H1 pour le filtre de tendance optionnel (cache 5 min, fail-closed)."""
+        now = time.time()
+        cached = self._h1_cache.get(symbol)
+        if cached is not None and (now - cached[0]) <= H1_REFRESH_INTERVAL:
+            return cached[1]
+        try:
+            h1 = await self.broker.rates(symbol, timeframe="H1", count=H1_BARS)
+        except Exception as e:
+            # Flux H1 indisponible : on garde le dernier echantillon connu ; sans
+            # echantillon, le moteur rejette explicitement (h1_unavailable) plutot
+            # que de trader sans le filtre demande par la configuration.
+            log.warning("rates H1 %s: %s", symbol, e)
+            return cached[1] if cached is not None else None
+        self._h1_cache[symbol] = (now, h1)
+        return h1
+
     async def cycle_symbol(self, symbol: str):
         spec = await self.broker.spec(symbol)
         tick = await self.broker.tick(symbol)
@@ -346,7 +368,12 @@ class BotOrchestrator:
             cached = self._rates_cache.get(symbol)
             if cached is not None:
                 df = cached[1]
-        signal = self.strategy.evaluate(symbol, df, tick, spec)
+        if getattr(self.s, "signal_h1_trend_filter", False):
+            # Le filtre H1 est optionnel : on ne charge les bougies H1 que s'il est actif,
+            # et l'appel garde sa signature d'origine dans le cas par defaut.
+            signal = self.strategy.evaluate(symbol, df, tick, spec, h1_df=await self._h1_rates(symbol))
+        else:
+            signal = self.strategy.evaluate(symbol, df, tick, spec)
         self.state.update(last_signal={"symbol": signal.symbol, "side": signal.side.value if signal.side else None, "proba": signal.proba, "confidence": signal.confidence, "reason": signal.reason, "spread_points": signal.spread_points, "sl_points": signal.stop_loss_points, "tp_points": signal.take_profit_points})
         await self.bus.publish("signal", {"symbol": signal.symbol, "side": signal.side.value if signal.side else None, "proba": signal.proba, "reason": signal.reason})
         snap = self.state.snapshot()

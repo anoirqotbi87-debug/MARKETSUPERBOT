@@ -56,6 +56,9 @@ const REJECTION_GLOSSARY: Array<{ code: string; plain: string }> = [
   { code: 'mt5_disconnected', plain: "La connexion au courtier MT5 est coupée : le bot ne voit plus les prix et ne peut pas envoyer d'ordre." },
   { code: 'no_direction', plain: "Le marché n'a pas de direction claire (les règles achat/vente et le RSI ne s'accordent pas) : le bot préfère rester à l'écart." },
   { code: 'conf_below_min', plain: "La force du signal est sous le seuil minimal configuré : le bot attend une configuration plus nette." },
+  { code: 'adx_below_min', plain: "Le marché est sans tendance nette (ADX sous le seuil) : le bot évite les zones de va-et-vient où le stop part avant le mouvement." },
+  { code: 'h1_trend_conflict', plain: "Le signal horaire (H1) contredit l'unité de temps courte : le bot ne prend que les trades alignés avec la tendance supérieure." },
+  { code: 'outside_session', plain: "Hors de la plage horaire de trading configurée : le bot ne travaille que pendant les heures de liquidité choisies." },
   { code: 'bot_not_running', plain: "Le bot n'est pas en marche : aucune nouvelle entrée n'est déclenchée." },
   { code: 'reconciliation_pending', plain: "Le bot vérifie qu'une opération précédente n'a pas été perdue chez le courtier avant d'ouvrir une nouvelle position sur ce symbole." },
   { code: 'one_entry_per_bar', plain: "Une position a déjà été ouverte sur ce symbole pendant cette bougie : le bot n'en ouvre pas une deuxième (une entrée par bougie)." },
@@ -82,6 +85,9 @@ const REASON_TITLES: Record<string, string> = {
   ml_confidence_low: 'Signaux pas assez sûrs',
   no_direction: 'Aucune direction claire',
   conf_below_min: 'Confiance sous le seuil minimal',
+  adx_below_min: 'Marché sans tendance (ADX)',
+  h1_trend_conflict: 'Tendance H1 opposée',
+  outside_session: 'Hors plage horaire',
   spread_too_high: 'Spread trop large',
   rr_below_min: 'Gain potentiel insuffisant (RR)',
   stops_invalid: 'Stop loss / take profit invalides',
@@ -1234,16 +1240,20 @@ export function ExecutionView() {
           <MonitorTile
             label="Daily DD"
             value={dailyDd !== null ? `${dailyDd.toFixed(2)}%` : '—'}
-            sub={`Seuil ${dailyThreshold !== null ? `${dailyThreshold.toFixed(1)}%` : '—'}`}
+            sub={
+              dailyDd === 0 && account && account.daily_pnl_raw > 0
+                ? `Seuil ${dailyThreshold !== null ? `${dailyThreshold.toFixed(1)}%` : '—'} · équité > départ`
+                : `Seuil ${dailyThreshold !== null ? `${dailyThreshold.toFixed(1)}%` : '—'}`
+            }
             tone={ddTone(dailyDd, dailyThreshold)}
-            title="Perte journalière vs MAX_DAILY_LOSS_PCT"
+            title="Daily DD = perte depuis l'équité de début de journée (UTC) vs MAX_DAILY_LOSS_PCT. Reste à 0 % tant que l'équité est au-dessus du départ ; le Max DD, lui, se mesure depuis le pic intrajournalier."
           />
           <MonitorTile
             label="Drawdown max"
             value={maxDd !== null ? `${maxDd.toFixed(2)}%` : '—'}
             sub={`Seuil ${maxThreshold !== null ? `${maxThreshold.toFixed(1)}%` : '—'}`}
             tone={ddTone(maxDd, maxThreshold)}
-            title="Drawdown peak-to-valley vs MAX_DRAWDOWN_PCT"
+            title="Max DD = drawdown peak-to-valley depuis le pic d'équité intrajournalier vs MAX_DRAWDOWN_PCT"
           />
           <MonitorTile
             label="Marge utilisée"
