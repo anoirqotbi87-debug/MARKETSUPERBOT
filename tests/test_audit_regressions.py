@@ -91,7 +91,9 @@ async def test_kill_switch_route_preserves_boolean_alias(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_refresh_state_clears_stale_account_and_positions():
+async def test_refresh_state_keeps_last_snapshot_when_broker_unavailable():
+    """Une erreur broker transitoire marque la connexion perdue sans remettre le compte a zero."""
+
     class DisconnectedBroker:
         async def account(self):
             return AccountState(currency="USD", trade_mode=TradeMode.DEMO, connected=False)
@@ -110,8 +112,9 @@ async def test_refresh_state_clears_stale_account_and_positions():
 
     snapshot = orchestrator.state.snapshot()
     assert snapshot["connected"] is False
-    assert snapshot["account"] == {}
-    assert snapshot["positions"] == []
+    assert "account data unavailable" in snapshot["last_error"]
+    assert snapshot["account"] == {"equity": 9000.0}
+    assert snapshot["positions"] == [{"ticket": 1}]
 
 
 def test_health_does_not_trust_stale_account_when_disconnected():

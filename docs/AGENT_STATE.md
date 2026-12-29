@@ -638,3 +638,20 @@ Voir `docs/ARCHITECTURE.md` et `docs/EXNESS_MT5_SETUP.md`.
 - **Impact live** : les correctifs backend prennent effet au prochain redémarrage propre (`START_SUPERBOT.bat`, `MSB_NO_BROWSER=1`) ; **aucun redémarrage effectué** pendant la supervision, aucune position, aucun kill-switch, aucun ordre touché. Frontend inchangé (aucun rebuild).
 - **État live en fin de passe (~17:5x local)** : bot `running:true`, `kill_switch:false`, `dry_run:false`, ancres `day_start=858.68`, `peak=966.96`, 9 positions dont la position manuelle BTCUSDc 0.5 #283163375 intacte.
 - **Git** : branche `feat/code-review-20261229`, commit + push + merge `--no-ff` sur `main` + sync.
+## Corrections Phase 1 validees par l'utilisateur — 2026-12-29 (nuit)
+
+- **Demande** : « oui procede a toute corrections et ameliorations utile » (suite de la passe de revue), avant le chantier performance/stratégie.
+- **Corrections appliquées (aucune modification des verrous, du kill-switch, de MT5 ni du `.env`)** :
+  - `POST /api/control/close-all` : ne ferme plus que les positions du bot (`magic == settings.magic_number`) ; les positions manuelles (magic 0) sont ignorées et journalisées. La position BTCUSDc 0.5 #283163375 reste hors de portée de ce bouton.
+  - `POST /api/config` : refus 403 de tout **élargissement** des plafonds de risque au-delà des valeurs `.env` (`_risk_envelope()` relit `Settings()`), en plus du refus 409 déjà en place quand le moteur de risque rejette la config.
+  - `GET /api/local-session` : refus si en-têtes de proxy (`X-Forwarded-For`, `Forwarded`, `X-Real-IP`, `X-Forwarded-Host`) présents, en plus des contrôles loopback + `X-MSB-Client`.
+  - `RiskManager._save_state` : une erreur d'écriture **transitoire** (`OSError`) n'arme plus `_state_error` de façon définitive (retry à la prochaine écriture) ; seules les erreurs de payload (`TypeError`/`ValueError`) restent fail-closed.
+  - `ExnessMT5Bridge.deals_count_since` : seuls les deals `BUY/SELL` comptent comme entrées (les opérations de balance gonflaient `external_trades_today` et faussaient le plafond `REAL_CENT_MAX_TRADES`).
+  - `BotOrchestrator.refresh_state` : une erreur broker transitoire conserve le dernier compte/portefeuille connus (`connected=false` + `last_error`) au lieu d'afficher un solde à zéro.
+  - `SL_TP_PROFILE` : enfin appliqué (`resolve_sl_tp_points` force la table de calibrage FOREX/METALS/CRYPTO) ; `AUTO` garde le calibrage par classe, comportement live inchangé.
+  - `BotConfigPayload` : timeframe limité aux valeurs servies par le bridge (`M1/M5/M15/H1/H4/D1`) et validation `TP > SL` (R:R > 1).
+- **Tests** : `tests/test_review_fixes_2026_12_29_core.py` (nouveau, 6 tests) + `tests/test_review_fixes_2026_12_29.py` enrichi (12 tests au total sur ces fichiers) ; suite complète **332 passed**, `logs/bot.log` non pollué par les tests (isolation `tests/conftest.py` conservée).
+- **Non retenu** : refactor des chemins relatifs au CWD → `START_SUPERBOT.bat` fait `cd /d "%~dp0"`, impact réel nul et risque de régression supérieur au bénéfice.
+- **Impact live** : correctifs backend effectifs au prochain redémarrage propre ; aucun redémarrage, aucune position, aucun ordre touché pendant la supervision.
+- **Suite** : analyse de performance (pourquoi la majorité des trades touchent le SL avant d'aller dans le sens de l'ordre) sur l'historique MT5 réel, décision de stratégie basée sur les données.
+

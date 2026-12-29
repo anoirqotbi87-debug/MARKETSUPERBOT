@@ -105,12 +105,12 @@ async def test_config_route_preserves_omitted_locks(monkeypatch, tmp_path):
     monkeypatch.setattr(routes, "_provider", provider)
     monkeypatch.chdir(tmp_path)
 
-    result = await routes.set_config(BotConfigPayload(risk_per_trade_pct=1.0))
+    result = await routes.set_config(BotConfigPayload(risk_per_trade_pct=0.25))
 
     assert result.allow_live_trading is True
     assert result.allow_real_cent_trading is True
     assert result.dry_run is False
-    assert provider.config.risk_per_trade_pct == 1.0
+    assert provider.config.risk_per_trade_pct == 0.25
     assert (tmp_path / "config/runtime_config.json").exists()
 
 

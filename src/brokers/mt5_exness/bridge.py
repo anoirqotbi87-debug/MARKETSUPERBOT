@@ -375,6 +375,10 @@ class ExnessMT5Bridge:
                 total = 0
                 bot = 0
                 for deal in deals:
+                    # Ne compter que les deals de marche (BUY/SELL) : les operations de
+                    # balance (depot/retrait/credit) ont aussi entry=IN et gonflaient le compteur.
+                    if int(deal.type) not in DEAL_TRADE_TYPES:
+                        continue
                     if int(deal.entry) != DEAL_ENTRY_IN or int(deal.time) < int(epoch_from):
                         continue
                     total += 1
@@ -386,6 +390,7 @@ class ExnessMT5Bridge:
                 return None
 
         DEAL_ENTRY_IN = 0
+        DEAL_TRADE_TYPES = (0, 1)  # mt5.DEAL_TYPE_BUY, mt5.DEAL_TYPE_SELL
         return await asyncio.to_thread(_count)
 
     async def close_position(self, pos: Position) -> OrderResult:

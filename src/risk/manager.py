@@ -134,9 +134,14 @@ class RiskManager:
             temporary.write_text(json.dumps(payload, sort_keys=True), encoding="utf-8")
             temporary.replace(self._state_path)
             self._last_saved_payload = payload
-        except (OSError, TypeError, ValueError) as exc:
+        except OSError as exc:
+            # Erreur transitoire (fichier verrouille, disque plein, antivirus...) : on ne
+            # verrouille pas le moteur de risque, la prochaine ecriture retentera.
+            log.warning("Risk state save failed (transient, will retry): %s", exc)
+        except (TypeError, ValueError) as exc:
+            # Payload non serialisable : anomalie logique, on bloque (fail-closed).
             self._state_error = True
-            log.warning("Risk state save failed: %s", exc)
+            log.warning("Risk state save failed (invalid payload): %s", exc)
 
     def _persist_now(self) -> None:
         if self._last_account is None or self._state_path is None or self._state_error or self._anchor_date is None:

@@ -11,6 +11,7 @@ from src.brokers.paper import ReproduciblePaperBroker
 from src.core.cent import CentConverter
 from src.core.models import OrderRequest, OrderResult, OrderStatus
 from src.core.scanner import ScanRecorder, classify_risk_reason, classify_strategy_reason, infer_signal_side
+from src.core.sl_tp import resolve_sl_tp_points
 from src.ml.model import MLModel
 from src.risk.manager import RiskManager
 from src.strategy.signals import StrategyEngine
@@ -429,8 +430,13 @@ class BotOrchestrator:
                     ts=now_ts,
                 )
                 return
-            sl_pts = signal.stop_loss_points if signal.stop_loss_points is not None else self.s.points_for_symbol(symbol)[0]
-            tp_pts = signal.take_profit_points if signal.take_profit_points is not None else self.s.points_for_symbol(symbol)[1]
+            sl_pts, tp_pts = resolve_sl_tp_points(
+                symbol,
+                signal.stop_loss_points,
+                signal.take_profit_points,
+                getattr(self.s, "sl_tp_profile", None),
+                settings=self.s,
+            )
             req = OrderRequest(symbol=symbol, side=signal.side, volume=spec.volume_min, stop_loss_points=sl_pts, take_profit_points=tp_pts, comment=f"ML{signal.proba:.2f} MSB", magic=self.s.magic_number, entry_price=tick.ask if signal.side.value == "BUY" else tick.bid)
             try:
                 result = await self.execute(req)
@@ -531,7 +537,10 @@ class BotOrchestrator:
             await self._sync_external_trades()
             self.state.update(account=d, connected=True, last_error=None, day_start_equity=self.risk.day_start_equity, peak_equity=self.risk.peak_equity, positions=[{"ticket": p.ticket, "symbol": p.symbol, "side": p.side, "volume": p.volume, "price_open": p.price_open, "sl": p.sl, "tp": p.tp, "profit": p.profit, "magic": p.magic, "time": p.time} for p in positions])
         except Exception as e:
-            self.state.update(last_error=str(e), connected=False, account={}, positions=[])
+            # On conserve le dernier compte/portefeuille connus et on marque seulement la
+            # connexion comme perdue : ecraser par des zeros affichait un solde a 0 et un
+            # portefeuille vide lors d'une erreur broker transitoire.
+            self.state.update(last_error=str(e), connected=False)
             log.warning("refresh_state: %s", e)
 
     async def _connect_broker(self) -> bool:
