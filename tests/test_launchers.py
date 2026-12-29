@@ -30,10 +30,25 @@ def test_launchers_use_project_python_and_keep_errors_visible():
 def test_demo_forces_simulation_and_disables_real_trading():
     text = (ROOT / "start_demo.bat").read_text(encoding="utf-8")
     for setting in (
-        "set USE_FAKE_BROKER=true",
-        "set DRY_RUN=true",
-        "set USE_PAPER_BROKER=false",
-        "set ALLOW_LIVE_TRADING=false",
-        "set ALLOW_REAL_CENT_TRADING=false",
+        "USE_FAKE_BROKER=true",
+        "DRY_RUN=true",
+        "USE_PAPER_BROKER=false",
+        "ALLOW_LIVE_TRADING=false",
+        "ALLOW_REAL_CENT_TRADING=false",
     ):
-        assert setting in text
+        assert f'set "{setting}"' in text or f"set {setting}" in text, setting
+    # La simulation reste isolee des ancres de risque et du journal du bot reel.
+    assert 'set "RISK_STATE_PATH=runtime/risk_anchors_demo.json"' in text
+    assert 'set "LOG_FILE=logs/demo_bot.log"' in text
+
+
+def test_launchers_open_dashboard_automatically():
+    for launcher in LAUNCHERS:
+        text = launcher.read_text(encoding="utf-8")
+        assert "scripts\\wait_and_open_dashboard.ps1" in text, launcher.name
+        assert "MSB_NO_BROWSER" in text, launcher.name
+        assert "/health" in text, launcher.name
+    ps1 = (ROOT / "scripts" / "wait_and_open_dashboard.ps1").read_text(encoding="utf-8")
+    assert "chrome.exe" in ps1
+    assert "--new-window" in ps1
+    assert "/health" in ps1

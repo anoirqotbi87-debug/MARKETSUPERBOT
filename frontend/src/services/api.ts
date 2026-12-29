@@ -13,6 +13,30 @@ export function getApiAccessToken(): string | null {
   return token;
 }
 
+/**
+ * Session locale automatique : le backend (boucle locale uniquement) fournit le jeton API
+ * au dashboard servi sur 127.0.0.1/localhost. Evite toute saisie manuelle de cle API.
+ * En cas d'echec (acces distant, jeton absent), getApiAccessToken() garde le prompt en secours.
+ */
+export async function bootstrapApiAccessToken(): Promise<void> {
+  const stored = sessionStorage.getItem('apiAccessToken');
+  if (stored && stored.trim().length >= 32) return;
+  try {
+    const res = await fetch('/api/local-session', {
+      cache: 'no-store',
+      credentials: 'same-origin',
+      headers: { 'X-MSB-Client': 'dashboard' },
+    });
+    if (!res.ok) return;
+    const data = (await res.json()) as { token?: unknown };
+    const token = typeof data?.token === 'string' ? data.token.trim() : '';
+    if (token.length < 32) return;
+    sessionStorage.setItem('apiAccessToken', token);
+  } catch {
+    // Le prompt manuel reste disponible si le bootstrap local echoue.
+  }
+}
+
 export function clearApiAccessToken(): void {
   sessionStorage.removeItem('apiAccessToken');
 }
