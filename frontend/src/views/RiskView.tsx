@@ -2,7 +2,8 @@ import { useEffect, useMemo, useState } from 'react';
 import { CheckCircle2, Gauge, History, Lock, RotateCcw, ShieldAlert, ShieldCheck, X } from 'lucide-react';
 import { useTelemetryStore } from '@/store/useTelemetryStore';
 import { api } from '@/services/api';
-import { LEVEL_STYLES, cn, formatUtcDateTime, formatUtcTime } from '@/lib/format';
+import { LEVEL_STYLES, cn, formatSigned, formatUtcDateTime, formatUtcTime } from '@/lib/format';
+import { computeRiskBases } from '@/lib/risk';
 import { CollapsibleSection, SectionControls } from '@/components/CollapsibleSection';
 
 const RISK_SECTION_IDS = ['risk-main', 'risk-thresholds', 'risk-history'];
@@ -37,6 +38,7 @@ function ArcGauge({
   ratio,
   tone,
   caption,
+  basis,
 }: {
   label: string;
   valuePct: number | null;
@@ -44,6 +46,7 @@ function ArcGauge({
   ratio: number | null;
   tone: Tone;
   caption: string;
+  basis?: string;
 }) {
   const fill = ratio === null ? 0 : Math.min(Math.max(ratio, 0), 1) * 100;
   const ariaLabel = `${label}: ${valuePct !== null ? `${valuePct.toFixed(2)}%` : 'indisponible'}${
@@ -85,6 +88,7 @@ function ArcGauge({
           </div>
         </div>
       </div>
+      {basis && <div className="text-[9.5px] font-mono text-mut text-center leading-tight mb-1">{basis}</div>}
       <p className="mt-1 text-[10.5px] text-mut text-center leading-snug">{caption}</p>
     </div>
   );
@@ -256,9 +260,13 @@ export function RiskView() {
   const marginUsage = account?.margin_usage_pct ?? null;
   const marginThreshold = config?.max_margin_usage_pct ?? null;
 
-  const dailyRatio = dailyDd !== null && dailyThreshold && dailyThreshold > 0 ? dailyDd / dailyThreshold : null;
-  const maxRatio = maxDd !== null && maxThreshold && maxThreshold > 0 ? maxDd / maxThreshold : null;
-  const marginRatio = marginUsage !== null && marginThreshold && marginThreshold > 0 ? marginUsage / marginThreshold : null;
+  const dailyRatio = dailyDd !== null && dailyThreshold !== null && dailyThreshold > 0 ? dailyDd / dailyThreshold : null;
+  const maxRatio = maxDd !== null && maxThreshold !== null && maxThreshold > 0 ? maxDd / maxThreshold : null;
+  const marginRatio = marginUsage !== null && marginThreshold !== null && marginThreshold > 0 ? marginUsage / marginThreshold : null;
+  const bases = useMemo(() => computeRiskBases(account, config), [account, config]);
+  const currency = account?.currency ?? '';
+  const fmtEq = (value: number | null | undefined) =>
+    value === null || value === undefined ? '—' : `${value.toFixed(2)}${currency ? ` ${currency}` : ''}`;
 
   const killActive = health?.bot_state === 'KILL_SWITCH_ACTIVE';
 
@@ -276,19 +284,56 @@ export function RiskView() {
   const lastRiskLog = triggers[0] ?? null;
   const riskGuardActive = Boolean(health?.active_agents?.some((a) => /riskguard/i.test(a)));
 
-  const dailyCaption =
-    dailyThreshold && dailyDd !== null
-      ? dailyDd >= dailyThreshold
-        ? 'Seuil de perte journalière dépassé — RiskGuard déclenche le kill-switch.'
-        : `Marge restante : ${(dailyThreshold - dailyDd).toFixed(2)} pts de % avant déclenchement.`
-      : 'Seuil ou métrique indisponible.';
+  const dailyCaption = (() => {
+    if (dailyDd === null) return 'Métrique indisponible.';
+    if (dailyThreshold === null) return 'Seuil indisponible (config non chargée).';
+    if (dailyDd >= dailyThreshold) return 'Seuil de perte journalière dépassé — RiskGuard déclenche le kill-switch.';
+    if (bases.aboveDayStart && bases.dayStartEquity !== null) {
+      const delta = bases.dailyPnlRaw;
+      if (delta !== null && delta > 0) {
+        return `Équité au-dessus du départ (${fmtEq(bases.dayStartEquity)}, ${formatSigned(delta)} ${currency}) : aucune perte journalière, jauge à 0.`;
+      }
+      return `Équité au niveau du départ (${fmtEq(bases.dayStartEquity)}) : aucune perte journalière.`;
+    }
+    const trigger = bases.dailyTriggerEquity !== null ? ` · seuil à ${fmtEq(bases.dailyTriggerEquity)}` : '';
+    return `Marge restante : ${(dailyThreshold - dailyDd).toFixed(2)} pts de %${trigger}.`;
+  })();
 
-  const maxCaption =
-    maxThreshold && maxDd !== null
-      ? maxDd >= maxThreshold
-        ? 'Drawdown max (peak-to-valley) au-dessus du seuil — RiskGuard déclenche le kill-switch.'
-        : `Marge restante : ${(maxThreshold - maxDd).toFixed(2)} pts de % avant déclenchement.`
-      : 'Seuil ou métrique indisponible.';
+  const maxCaption = (() => {
+    if (maxDd === null) return 'Métrique indisponible.';
+    if (maxThreshold === null) return 'Seuil indisponible (config non chargée).';
+    if (maxDd >= maxThreshold) return 'Drawdown max (peak-to-valley) au-dessus du seuil — RiskGuard déclenche le kill-switch.';
+    const trigger = bases.maxTriggerEquity !== null ? ` · seuil à ${fmtEq(bases.maxTriggerEquity)}` : '';
+    return `Marge restante : ${(maxThreshold - maxDd).toFixed(2)} pts de %${trigger}.`;
+  })();
+
+  const dailyBasis =
+    bases.dayStartEquity !== null
+      ? `Départ journée ${fmtEq(bases.dayStartEquity)} · PnL jour ${
+          bases.dailyPnlRaw !== null ? `${formatSigned(bases.dailyPnlRaw)} ${currency}` : '—'
+        }`
+      : undefined;
+  const maxBasis =
+    bases.peakEquity !== null
+      ? `Pic ${fmtEq(bases.peakEquity)} · Équité ${fmtEq(bases.equity)}`
+      : undefined;
+
+  const triggerOrderNote =
+    bases.triggerOrder === null
+      ? null
+      : bases.triggerOrder === 'max'
+        ? `Avec ces ancrages (pic ${fmtEq(bases.peakEquity)} vs départ ${fmtEq(bases.dayStartEquity)}), le seuil Max DD (${maxThreshold?.toFixed(1)} %) serait atteint à ${fmtEq(
+            bases.maxTriggerEquity
+          )} avant le seuil Daily Loss (${dailyThreshold?.toFixed(1)} %) à ${fmtEq(
+            bases.dailyTriggerEquity
+          )} : il est donc normal que la jauge Max DD bouge en premier tant que l'équité reste au-dessus du départ.`
+        : bases.triggerOrder === 'daily'
+          ? `Avec ces ancrages, le seuil Daily Loss (${dailyThreshold?.toFixed(1)} %) serait atteint à ${fmtEq(
+              bases.dailyTriggerEquity
+            )} avant le seuil Max DD (${maxThreshold?.toFixed(1)} %) à ${fmtEq(bases.maxTriggerEquity)}.`
+          : `Avec ces ancrages, les seuils Daily Loss (${dailyThreshold?.toFixed(1)} %) et Max DD (${maxThreshold?.toFixed(
+              1
+            )} %) seraient atteints au même niveau d'équité (${fmtEq(bases.dailyTriggerEquity)}).`;
 
   return (
     <div className="h-full overflow-y-auto scrollbar-thin p-3 space-y-3">
@@ -328,11 +373,12 @@ export function RiskView() {
       >
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-3">
             <ArcGauge
-              label="Daily Drawdown"
+              label="Daily Drawdown (début de journée)"
               valuePct={dailyDd}
               thresholdPct={dailyThreshold}
               ratio={dailyRatio}
               tone={riskTone(dailyRatio)}
+              basis={dailyBasis}
               caption={dailyCaption}
             />
             <ArcGauge
@@ -341,6 +387,7 @@ export function RiskView() {
               thresholdPct={maxThreshold}
               ratio={maxRatio}
               tone={riskTone(maxRatio)}
+              basis={maxBasis}
               caption={maxCaption}
             />
             <ArcGauge
@@ -349,6 +396,7 @@ export function RiskView() {
               thresholdPct={marginThreshold}
               ratio={marginRatio}
               tone={riskTone(marginRatio)}
+              basis={account ? `Utilisée ${fmtEq(account.margin_used_raw)} · libre ${fmtEq(account.margin_free_raw)}` : undefined}
               caption={
                 marginThreshold && marginUsage !== null
                   ? marginUsage >= marginThreshold
@@ -357,6 +405,57 @@ export function RiskView() {
                   : 'Seuil ou métrique indisponible.'
               }
             />
+          </div>
+
+          <div className="rounded-lg border border-line bg-panel/60 p-3 space-y-2.5" data-testid="risk-bases">
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <div className="text-[10px] font-semibold uppercase tracking-wider text-dim">Bases de calcul & ordre de déclenchement</div>
+              <span className="text-[9.5px] font-mono text-dim">RiskGuard évalue les deux seuils à chaque boucle (~15 s)</span>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+              <div className="rounded-md border border-line bg-panel/50 px-2.5 py-2 min-w-0" title="Ancre du Daily DD : la baisse est calculée depuis l'équité de début de journée (UTC)">
+                <div className="text-[9.5px] uppercase tracking-wider text-dim">Départ de journée (UTC)</div>
+                <div className="mt-0.5 font-mono text-sm font-semibold tabular-nums text-txt truncate">{fmtEq(bases.dayStartEquity)}</div>
+                <div className="text-[9.5px] text-mut">Base du Daily DD</div>
+              </div>
+              <div className="rounded-md border border-line bg-panel/50 px-2.5 py-2 min-w-0" title="Ancre du Max DD : la baisse est calculée depuis le pic d'équité atteint dans la journée">
+                <div className="text-[9.5px] uppercase tracking-wider text-dim">Pic d'équité intrajour</div>
+                <div className="mt-0.5 font-mono text-sm font-semibold tabular-nums text-txt truncate">{fmtEq(bases.peakEquity)}</div>
+                <div className="text-[9.5px] text-mut">Base du Max DD (peak-to-valley)</div>
+              </div>
+              <div className="rounded-md border border-line bg-panel/50 px-2.5 py-2 min-w-0" title="Équité réelle du compte et PnL depuis le départ de journée">
+                <div className="text-[9.5px] uppercase tracking-wider text-dim">Équité actuelle</div>
+                <div className="mt-0.5 font-mono text-sm font-semibold tabular-nums text-txt truncate">{fmtEq(bases.equity)}</div>
+                <div className={cn('text-[9.5px] font-mono', bases.dailyPnlRaw !== null && bases.dailyPnlRaw > 0 ? 'text-ok' : bases.dailyPnlRaw !== null && bases.dailyPnlRaw < 0 ? 'text-bad' : 'text-mut')}>
+                  PnL jour {bases.dailyPnlRaw !== null ? `${formatSigned(bases.dailyPnlRaw)} ${currency}` : '—'}
+                </div>
+              </div>
+            </div>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-2 text-[10px] font-mono">
+              <div className="rounded-md border border-line/70 px-2.5 py-1.5 text-mut">
+                <span className="text-txt font-semibold">Daily DD</span> : déclenche à {fmtEq(bases.dailyTriggerEquity)}
+                {bases.dailyEquityCushion !== null ? ` · coussin ${bases.dailyEquityCushion.toFixed(2)} ${currency}` : ''}
+              </div>
+              <div className="rounded-md border border-line/70 px-2.5 py-1.5 text-mut">
+                <span className="text-txt font-semibold">Max DD</span> : déclenche à {fmtEq(bases.maxTriggerEquity)}
+                {bases.maxEquityCushion !== null ? ` · coussin ${bases.maxEquityCushion.toFixed(2)} ${currency}` : ''}
+              </div>
+            </div>
+            <p className="text-[10.5px] text-mut leading-relaxed">
+              Les deux jauges n'ont pas la même base : <span className="text-txt">Daily DD = baisse depuis l'équité de début de journée</span> ;{' '}
+              <span className="text-txt">Max DD = baisse depuis le pic d'équité intrajournalier</span>. Tant que l'équité reste au-dessus du départ de
+              journée, Daily DD reste à 0,00 % même si Max DD monte lors d'une correction depuis le pic.
+            </p>
+            {triggerOrderNote && (
+              <p
+                className={cn(
+                  'rounded-md border px-2.5 py-2 text-[10.5px] leading-relaxed',
+                  bases.triggerOrder === 'max' ? 'border-warn/30 bg-warn/[0.07] text-warn' : 'border-acc/25 bg-acc/[0.05] text-mut'
+                )}
+              >
+                {triggerOrderNote}
+              </p>
+            )}
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-2">
@@ -398,6 +497,9 @@ export function RiskView() {
                 Equity {account ? `${account.equity_raw.toFixed(2)} ${account.currency}` : '—'}
               </div>
               <div className="mt-0.5 text-[10px] font-mono text-mut">
+                Départ {fmtEq(bases.dayStartEquity)} · Pic {fmtEq(bases.peakEquity)}
+              </div>
+              <div className="mt-0.5 text-[10px] font-mono text-mut">
                 PnL jour {account ? `${account.daily_pnl_raw >= 0 ? '+' : ''}${account.daily_pnl_raw.toFixed(2)} ${account.currency}` : '—'}
               </div>
             </div>
@@ -419,8 +521,8 @@ export function RiskView() {
           bodyClassName="p-3 space-y-2"
         >
             <div className="rounded-lg border border-line bg-panel/50 overflow-hidden">
-              <ThresholdRow label="Max Drawdown (MAX_DRAWDOWN_PCT)" value={config ? `${config.max_drawdown_pct.toFixed(1)} %` : '—'} hint="Seuil peak-to-valley surveillé par RiskGuard (kill-switch dur, libération manuelle)" />
-              <ThresholdRow label="Max Daily Loss (MAX_DAILY_LOSS_PCT)" value={config ? `${config.max_daily_loss_pct.toFixed(1)} %` : '—'} hint="Perte journalière max (doit rester < drawdown max) ; arrêt des entrées jusqu'au prochain jour UTC" />
+              <ThresholdRow label="Max Drawdown (MAX_DRAWDOWN_PCT)" value={config ? `${config.max_drawdown_pct.toFixed(1)} %` : '—'} hint="Seuil peak-to-valley surveillé par RiskGuard : baisse depuis le pic d'équité intrajournalier (voir Bases de calcul)" />
+              <ThresholdRow label="Max Daily Loss (MAX_DAILY_LOSS_PCT)" value={config ? `${config.max_daily_loss_pct.toFixed(1)} %` : '—'} hint="Perte journalière max mesurée depuis l'équité de début de journée UTC (doit rester < drawdown max) ; arrêt des entrées jusqu'au prochain jour UTC" />
               <ThresholdRow
                 label="Max Spread (MAX_SPREAD_POINTS)"
                 value={
@@ -488,9 +590,13 @@ export function RiskView() {
       </div>
 
       <div className="flex items-center gap-2 text-[10px] text-dim px-1">
-        <Gauge className="w-3.5 h-3.5" />
-        Les jauges comparent chaque métrique live au seuil configuré correspondant : Daily DD → MAX_DAILY_LOSS_PCT, Max DD (peak-to-valley) → MAX_DRAWDOWN_PCT,
-        Marge → max_margin_usage_pct. Une jauge rouge indique un seuil atteint ou dépassé.
+        <Gauge className="w-3.5 h-3.5 shrink-0" />
+        <span>
+          Daily DD = perte depuis l'équité de début de journée (ancrage <span className="font-mono text-mut">day_start_equity</span>) →{' '}
+          <span className="font-mono text-mut">MAX_DAILY_LOSS_PCT</span> ; Max DD = peak-to-valley depuis le pic intrajournalier →{' '}
+          <span className="font-mono text-mut">MAX_DRAWDOWN_PCT</span> ; Marge → <span className="font-mono text-mut">max_margin_usage_pct</span>. Un seuil
+          atteint ou dépassé passe la jauge en rouge et déclenche le kill-switch via RiskGuard.
+        </span>
       </div>
       {resetOpen && <ResetRiskModal onClose={() => setResetOpen(false)} />}
     </div>

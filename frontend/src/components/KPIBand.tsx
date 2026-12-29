@@ -2,6 +2,7 @@ import type { ReactNode } from 'react';
 import { useTelemetryStore } from '@/store/useTelemetryStore';
 import { useValueFlash } from '@/hooks/useValueFlash';
 import { cn, formatNumber, formatSigned } from '@/lib/format';
+import { computeRiskBases } from '@/lib/risk';
 
 function ratioTone(ratio: number | null): { text: string; bar: string } {
   if (ratio === null) return { text: 'text-mut', bar: 'bg-dim' };
@@ -76,6 +77,8 @@ export function KPIBand() {
   const dailyThreshold = config?.max_daily_loss_pct ?? null;
   const dailyRatio = dailyThreshold && dailyThreshold > 0 ? dailyDd / dailyThreshold : null;
   const dailyTone = ratioTone(dailyRatio);
+  const bases = computeRiskBases(account, config);
+  const dailyAboveStart = Boolean(account && dailyDd === 0 && daily > 0);
 
   const marginUsage = account?.margin_usage_pct ?? 0;
   const maxMargin = config?.max_margin_usage_pct ?? null;
@@ -149,7 +152,7 @@ export function KPIBand() {
 
       <Cell
         label="Drawdown Max"
-        title={`Peak-to-valley ${maxDd.toFixed(2)}% · seuil MAX_DRAWDOWN_PCT ${maxDdThreshold !== null ? `${maxDdThreshold.toFixed(1)}%` : 'non chargé'}`}
+        title={`Peak-to-valley ${maxDd.toFixed(2)}% depuis le pic d'équité${bases.peakEquity !== null ? ` (${formatNumber(bases.peakEquity)} ${rawCur})` : ''} · seuil MAX_DRAWDOWN_PCT ${maxDdThreshold !== null ? `${maxDdThreshold.toFixed(1)}%` : 'non chargé'}${bases.maxTriggerEquity !== null ? ` · déclenche à ${formatNumber(bases.maxTriggerEquity)} ${rawCur}` : ''}`}
       >
         <span className={cn('inline-block -mx-1 px-1 font-mono text-[15px] font-semibold tabular-nums', maxDdTone.text)}>
           {account ? `${maxDd.toFixed(2)}%` : '—'}
@@ -162,13 +165,17 @@ export function KPIBand() {
 
       <Cell
         label="Daily DD"
-        title={`Perte depuis day_start ${dailyDd.toFixed(2)}% · seuil MAX_DAILY_LOSS_PCT ${dailyThreshold !== null ? `${dailyThreshold.toFixed(1)}%` : 'non chargé'}`}
+        title={`Perte depuis l'équité de début de journée${bases.dayStartEquity !== null ? ` (${formatNumber(bases.dayStartEquity)} ${rawCur})` : ''} : ${dailyDd.toFixed(2)}%${
+          dailyAboveStart ? ` — équité au-dessus du départ (${formatSigned(daily)} ${rawCur}), jauge à 0` : ''
+        } · seuil MAX_DAILY_LOSS_PCT ${dailyThreshold !== null ? `${dailyThreshold.toFixed(1)}%` : 'non chargé'}${
+          bases.dailyTriggerEquity !== null ? ` · déclenche à ${formatNumber(bases.dailyTriggerEquity)} ${rawCur}` : ''
+        }`}
       >
         <span className={cn('inline-block -mx-1 px-1 font-mono text-[15px] font-semibold tabular-nums', dailyTone.text)}>
           {account ? `${dailyDd.toFixed(2)}%` : '—'}
         </span>
-        <div className={cn('mt-1 text-[10px] font-mono leading-none truncate whitespace-nowrap', dailyTone.text)}>
-          Seuil {dailyThreshold !== null ? `${dailyThreshold.toFixed(1)}%` : '—'}
+        <div className={cn('mt-1 text-[10px] font-mono leading-none truncate whitespace-nowrap', dailyAboveStart ? 'text-mut' : dailyTone.text)}>
+          {dailyAboveStart ? `> départ · seuil ${dailyThreshold !== null ? `${dailyThreshold.toFixed(1)}%` : '—'}` : `Seuil ${dailyThreshold !== null ? `${dailyThreshold.toFixed(1)}%` : '—'}`}
         </div>
         <MicroBar ratio={dailyRatio} barClass={dailyTone.bar} />
       </Cell>
