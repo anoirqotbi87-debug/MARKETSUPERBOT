@@ -24,6 +24,7 @@ from src.api.schemas import (
     ModifyLevelsResponse,
     ImpactEstimate,
 )
+from src.core.scanner import empty_scanner_snapshot
 
 
 @dataclass
@@ -66,6 +67,10 @@ class TelemetryProvider(ABC):
 
     def get_symbols(self) -> list[str]:
         return []
+
+    def get_scanner_snapshot(self, limit: int = 200) -> dict:
+        """Journal des decisions de scan (vide par defaut sur les providers sans orchestrateur)."""
+        return empty_scanner_snapshot()
 
     @abstractmethod
     def get_logs(self, count: int) -> list[LogEntry]:

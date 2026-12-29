@@ -15,7 +15,7 @@ import {
   type LucideIcon,
 } from 'lucide-react';
 import { useTelemetryStore } from '@/store/useTelemetryStore';
-import type { BotConfigPayload, LogEntry, SignalType } from '@/types/telemetry';
+import type { BotConfigPayload, LogEntry, ScanStatus } from '@/types/telemetry';
 import { LEVEL_STYLES, cn, formatLag, formatUtcDateTime, formatUtcTime } from '@/lib/format';
 
 type NodeStatus = 'ok' | 'warn' | 'bad' | 'idle';
@@ -48,7 +48,85 @@ const REJECTION_GLOSSARY: Array<{ code: string; plain: string }> = [
   { code: 'stops_invalid', plain: "Impossible de placer un stop loss ou take profit valide (distance minimale du courtier) : l'ordre est refusé." },
   { code: 'algo_trading_disabled', plain: "Le terminal MT5 n'autorise pas le trading automatique (bouton Algo Trading désactivé) : aucun ordre ne peut partir." },
   { code: 'mt5_disconnected', plain: "La connexion au courtier MT5 est coupée : le bot ne voit plus les prix et ne peut pas envoyer d'ordre." },
+  { code: 'no_direction', plain: "Le marché n'a pas de direction claire (les règles achat/vente et le RSI ne s'accordent pas) : le bot préfère rester à l'écart." },
+  { code: 'conf_below_min', plain: "La force du signal est sous le seuil minimal configuré : le bot attend une configuration plus nette." },
+  { code: 'bot_not_running', plain: "Le bot n'est pas en marche : aucune nouvelle entrée n'est déclenchée." },
+  { code: 'reconciliation_pending', plain: "Le bot vérifie qu'une opération précédente n'a pas été perdue chez le courtier avant d'ouvrir une nouvelle position sur ce symbole." },
+  { code: 'one_entry_per_bar', plain: "Une position a déjà été ouverte sur ce symbole pendant cette bougie : le bot n'en ouvre pas une deuxième (une entrée par bougie)." },
+  { code: 'max_daily_loss', plain: "La perte journalière maximale autorisée est atteinte : le bot arrête les nouvelles entrées." },
+  { code: 'max_drawdown', plain: "Le drawdown maximal autorisé est atteint : le bot protège le compte et bloque les nouvelles entrées." },
+  { code: 'max_total_lots', plain: "Le volume total maximal (lots) est atteint : le bot protège le compte contre une exposition excessive." },
+  { code: 'max_trades_per_day', plain: "Le nombre maximal de trades par jour est atteint : le bot attend le lendemain pour trader à nouveau." },
+  { code: 'risk_budget', plain: "Le risque calculé pour ce trade dépasse le budget autorisé (taille minimale trop grande pour le capital) : le bot refuse l'entrée." },
+  { code: 'live_trading_not_allowed', plain: "Le trading réel n'est pas autorisé dans la configuration (.env) : aucun ordre réel n'est envoyé." },
+  { code: 'account_unavailable', plain: "Les données du compte courtier ne sont pas disponibles : le bot ne peut pas évaluer le risque." },
+  { code: 'risk_state_invalid', plain: "L'état de risque sauvegardé est illisible : le bot bloque les entrées par sécurité." },
+  { code: 'spec_missing', plain: "Les spécifications du symbole ne sont pas disponibles auprès du courtier." },
+  { code: 'execution_error', plain: "Une erreur technique est survenue pendant la tentative d'ordre : le bot réessaiera au prochain cycle." },
+  { code: 'broker_outcome_unknown', plain: "Le courtier n'a pas confirmé l'issue de l'ordre : le bot suspend ce symbole le temps de vérifier les positions réelles." },
+  { code: 'reconciliation_required', plain: "L'issue de l'ordre est incertaine : le bot suspend ce symbole et vérifie les positions chez le courtier avant de réessayer." },
+  { code: 'no_result', plain: "Aucun résultat d'exécution n'a été retourné : le bot réessaiera au prochain cycle." },
+  { code: 'order_filled', plain: "Ordre accepté et exécuté par le courtier : une position réelle a été ouverte (ticket indiqué)." },
+  { code: 'unknown', plain: "Motif non répertorié par l'interface : consultez le code et le détail technique." },
 ];
+
+const REASON_PLAIN: Record<string, string> = Object.fromEntries(REJECTION_GLOSSARY.map((i) => [i.code, i.plain]));
+
+const REASON_TITLES: Record<string, string> = {
+  ml_confidence_low: 'Signaux pas assez sûrs',
+  no_direction: 'Aucune direction claire',
+  conf_below_min: 'Confiance sous le seuil minimal',
+  spread_too_high: 'Spread trop large',
+  rr_below_min: 'Gain potentiel insuffisant (RR)',
+  stops_invalid: 'Stop loss / take profit invalides',
+  insufficient_bars: 'Pas assez de bougies',
+  engine_off: 'Moteur de signaux éteint',
+  loss_cooldown: 'Pause après une perte (cooldown)',
+  reconciliation_pending: 'Vérification courtier en cours',
+  one_entry_per_bar: 'Une seule entrée par bougie',
+  bot_paused: 'Bot en pause',
+  bot_not_running: 'Bot arrêté',
+  kill_switch_active: 'Kill-switch actif',
+  max_positions_reached: 'Limite de positions atteinte',
+  max_total_lots: 'Limite de lots atteinte',
+  max_lots_reached: 'Limite de lots atteinte',
+  margin_limit: 'Marge insuffisante',
+  risk_budget: 'Budget de risque insuffisant',
+  max_drawdown: 'Drawdown maximal atteint',
+  max_daily_loss: 'Perte journalière maximale atteinte',
+  max_trades_per_day: 'Limite de trades par jour atteinte',
+  live_trading_not_allowed: 'Trading réel non autorisé',
+  account_unavailable: 'Compte courtier indisponible',
+  risk_state_invalid: 'État de risque invalide',
+  spec_missing: 'Spécifications symbole manquantes',
+  broker_outcome_unknown: 'Issue courtier inconnue',
+  reconciliation_required: 'Réconciliation requise',
+  execution_error: 'Erreur technique d’exécution',
+  order_filled: 'Ordre exécuté',
+};
+
+const SCAN_STATUS_UI: Record<ScanStatus, { label: string; badge: string; icon: LucideIcon }> = {
+  executed: { label: 'Exécuté', badge: 'border-ok/35 bg-ok/15 text-ok', icon: CheckCircle2 },
+  rejected: { label: 'Rejeté', badge: 'border-warn/30 bg-warn/10 text-warn', icon: XCircle },
+  blocked: { label: 'Bloqué', badge: 'border-orange-400/30 bg-orange-400/10 text-orange-400', icon: ShieldAlert },
+  failed: { label: 'Échoué', badge: 'border-bad/35 bg-bad/15 text-bad', icon: ShieldAlert },
+};
+
+function reasonTitle(code: string): string {
+  return REASON_TITLES[code] ?? code;
+}
+
+function reasonPlain(code: string): string {
+  return REASON_PLAIN[code] ?? REASON_PLAIN.unknown;
+}
+
+function agoLabel(tsSec: number): string {
+  const diff = Math.max(0, Date.now() / 1000 - tsSec);
+  if (diff < 60) return `il y a ${Math.round(diff)} s`;
+  if (diff < 3600) return `il y a ${Math.round(diff / 60)} min`;
+  if (diff < 86400) return `il y a ${(diff / 3600).toFixed(1)} h`;
+  return `il y a ${Math.round(diff / 86400)} j`;
+}
 
 const STATUS_UI: Record<NodeStatus, { dot: string; border: string; text: string; label: string }> = {
   ok: { dot: 'bg-ok', border: 'border-ok/25', text: 'text-ok', label: 'OK' },
@@ -65,28 +143,19 @@ function spreadLimitFor(symbol: string, config: BotConfigPayload | null): number
   return config.max_spread_points;
 }
 
-interface SignalRow {
-  symbol: string;
-  time: number;
-  signal: SignalType;
-  confidence: number;
-  regime: string;
-  valid: boolean;
-  statusLabel: 'Validé' | 'Sous seuil' | 'Neutre';
-}
-
 export function ExecutionView() {
   const health = useTelemetryStore((s) => s.health);
   const config = useTelemetryStore((s) => s.config);
   const account = useTelemetryStore((s) => s.account);
   const positions = useTelemetryStore((s) => s.positions);
   const ticks = useTelemetryStore((s) => s.ticks);
-  const signalsMap = useTelemetryStore((s) => s.signals);
   const logs = useTelemetryStore((s) => s.logs);
   const pendingLevels = useTelemetryStore((s) => s.pendingLevels);
+  const scanRecords = useTelemetryStore((s) => s.scanRecords);
+  const scanStats = useTelemetryStore((s) => s.scanStats);
 
-  const [signalSymbol, setSignalSymbol] = useState('ALL');
-  const [signalStatus, setSignalStatus] = useState<'ALL' | 'VALID' | 'BELOW' | 'NONE'>('ALL');
+  const [scanStatus, setScanStatus] = useState<'ALL' | ScanStatus>('ALL');
+  const [scanSymbol, setScanSymbol] = useState('ALL');
   const [eventType, setEventType] = useState<'ALL' | 'TRADE' | 'RISK' | 'ERROR'>('ALL');
   const [eventSymbol, setEventSymbol] = useState('');
   const [eventSearch, setEventSearch] = useState('');
@@ -116,41 +185,55 @@ export function ExecutionView() {
     return rows.sort((a, b) => a.symbol.localeCompare(b.symbol));
   }, [ticks, config]);
 
-  const signalRows = useMemo<SignalRow[]>(() => {
-    const rows: SignalRow[] = [];
-    signalsMap.forEach((arr, symbol) => {
-      (arr || []).forEach((s) => {
-        const valid = s.signal !== 'NONE' && threshold !== null && s.confidence >= threshold;
-        rows.push({
-          symbol,
-          time: s.time,
-          signal: s.signal,
-          confidence: s.confidence,
-          regime: s.regime || '—',
-          valid,
-          statusLabel: s.signal === 'NONE' ? 'Neutre' : valid ? 'Validé' : 'Sous seuil',
-        });
-      });
-    });
-    return rows.sort((a, b) => b.time - a.time);
-  }, [signalsMap, threshold]);
+  const scanWindow = useMemo(() => scanRecords.slice(0, 60), [scanRecords]);
 
-  const filteredSignals = useMemo(() => {
-    return signalRows.filter((r) => {
-      if (signalSymbol !== 'ALL' && r.symbol !== signalSymbol) return false;
-      if (signalStatus === 'VALID' && !r.valid) return false;
-      if (signalStatus === 'BELOW' && !(r.signal !== 'NONE' && !r.valid)) return false;
-      if (signalStatus === 'NONE' && r.signal !== 'NONE') return false;
-      return true;
-    });
-  }, [signalRows, signalSymbol, signalStatus]);
-
-  const signalSymbols = useMemo(() => {
+  const scanSymbols = useMemo(() => {
     const set = new Set<string>();
-    signalRows.forEach((r) => set.add(r.symbol));
+    scanRecords.forEach((r) => set.add(r.symbol));
+    Object.keys(scanStats?.by_symbol ?? {}).forEach((s) => set.add(s));
     (config?.symbols ?? []).forEach((s) => set.add(s));
+    set.delete('');
     return Array.from(set).sort();
-  }, [signalRows, config?.symbols]);
+  }, [scanRecords, scanStats, config?.symbols]);
+
+  const filteredScans = useMemo(
+    () =>
+      scanRecords.filter(
+        (r) => (scanStatus === 'ALL' || r.status === scanStatus) && (scanSymbol === 'ALL' || r.symbol === scanSymbol)
+      ),
+    [scanRecords, scanStatus, scanSymbol]
+  );
+
+  const scanTotals = useMemo(() => {
+    if (scanStats) {
+      return {
+        scanned: scanStats.scanned,
+        signals: scanStats.signals,
+        executed: scanStats.executed,
+        rejected: scanStats.rejected,
+        blocked: scanStats.blocked,
+        failed: scanStats.failed,
+      };
+    }
+    const acc = { scanned: 0, signals: 0, executed: 0, rejected: 0, blocked: 0, failed: 0 };
+    scanRecords.forEach((r) => {
+      acc.scanned += 1;
+      acc[r.status] += 1;
+      if (r.side) acc.signals += 1;
+    });
+    return acc;
+  }, [scanStats, scanRecords]);
+
+  const topScanReasons = useMemo(() => {
+    const nonExecuted = scanWindow.filter((r) => r.status !== 'executed');
+    const byReason = new Map<string, number>();
+    nonExecuted.forEach((r) => byReason.set(r.reason_code, (byReason.get(r.reason_code) ?? 0) + 1));
+    const total = nonExecuted.length || 1;
+    return Array.from(byReason.entries())
+      .map(([code, count]) => ({ code, count, pct: Math.round((count / total) * 100) }))
+      .sort((a, b) => b.count - a.count)
+      .slice(0, 6);
+  }, [scanWindow]);
 
   const eventRows = useMemo(() => {
     const levels: LogEntry['level'][] = ['TRADE', 'RISK', 'ERROR'];
@@ -215,19 +298,25 @@ export function ExecutionView() {
             ? `Lag ${formatLag(health?.tick_lag_ms)} > 5 s (seuil de filtre lag non exposé par le backend)`
             : 'Spreads sous les limites configurées';
 
-    const actionable = signalRows.filter((r) => r.signal !== 'NONE');
-    const validCount = actionable.filter((r) => r.valid).length;
-    const latestActionable = actionable[0] ?? null;
+    const scannedTotal = scanStats?.scanned ?? 0;
+    const executedTotal = scanStats?.executed ?? 0;
+    const latestDirectional = scanRecords.find((r) => r.side) ?? null;
     const engineMode = config?.signal_engine_mode ?? '—';
     const engineOff = !config || engineMode === 'OFF';
-    const signalStatus: NodeStatus = engineOff ? 'warn' : 'ok';
+    const signalStatus: NodeStatus = engineOff ? 'warn' : executedTotal > 0 ? 'ok' : 'idle';
     const signalReason = engineOff
       ? `Moteur de signaux ${engineMode} — aucun signal exploitable`
-      : latestActionable
-        ? `Dernier ${latestActionable.signal} ${latestActionable.symbol} ${(latestActionable.confidence * 100).toFixed(1)}% (seuil ${threshold !== null ? `${(threshold * 100).toFixed(0)}%` : '—'}) · ${latestActionable.valid ? 'validé' : 'sous seuil'}`
-        : lastSignalLog
-          ? `${formatUtcTime(lastSignalLog.timestamp)} UTC · ${lastSignalLog.message}`
-          : 'Aucun signal BUY/SELL dans le flux courant';
+      : latestDirectional
+        ? `Dernier ${latestDirectional.side} ${latestDirectional.symbol} ${
+            latestDirectional.direction_proba !== null
+              ? `${(latestDirectional.direction_proba * 100).toFixed(1)}% (seuil ${(latestDirectional.threshold * 100).toFixed(0)}%)`
+              : `confiance ${(latestDirectional.confidence * 100).toFixed(1)}%`
+          } · ${SCAN_STATUS_UI[latestDirectional.status].label} (${latestDirectional.reason_code})`
+        : scannedTotal > 0
+          ? `${scannedTotal} évaluation(s) scannée(s), aucune direction retenue pour l’instant`
+          : lastSignalLog
+            ? `${formatUtcTime(lastSignalLog.timestamp)} UTC · ${lastSignalLog.message}`
+            : 'Aucun scan enregistré pour l’instant';
 
     const riskStatus: NodeStatus = killActive ? 'bad' : health?.bot_state === 'PAUSED' ? 'warn' : riskGuardActive ? 'ok' : 'idle';
     const riskReason = killActive
@@ -301,13 +390,13 @@ export function ExecutionView() {
             : 'Les conditions de marché (spread et fraîcheur des prix) sont acceptables.';
     const signalPlain = engineOff
       ? 'Le moteur de signaux est éteint : aucune décision d’achat ou de vente n’est prise.'
-      : latestActionable
-        ? latestActionable.valid
-          ? 'Un signal assez sûr a été détecté récemment : il peut déclencher un ordre si tout le reste est au vert.'
-          : 'Un signal existe mais il n’est pas assez sûr (confiance sous le seuil) : le bot ne prend pas le trade.'
-        : lastSignalLog
-          ? 'Le moteur a produit une prévision récente : voir le détail technique.'
-          : 'Aucun signal d’achat ou de vente pour l’instant : le bot attend une opportunité.';
+      : latestDirectional
+        ? latestDirectional.status === 'executed'
+          ? 'Un signal validé a été converti en ordre réel exécuté chez le courtier : le ticket et le prix sont visibles dans le scanner ci-dessous.'
+          : 'Un signal directionnel a été évalué mais n’a pas donné d’ordre : le motif exact (et sa traduction) est visible dans le scanner ci-dessous.'
+        : scannedTotal > 0
+          ? 'Le bot scanne le marché à chaque cycle, mais aucune direction d’achat ou de vente n’a été retenue pour l’instant (marché sans direction claire ou confiance insuffisante).'
+          : 'Aucune évaluation scannée pour l’instant : le bot remplit ce journal à chaque cycle d’analyse.';
     const riskPlain = killActive
       ? 'Le disjoncteur de sécurité est déclenché : les nouvelles entrées sont bloquées, les positions ouvertes ne sont pas touchées.'
       : health?.bot_state === 'PAUSED'
@@ -367,7 +456,7 @@ export function ExecutionView() {
         title: 'Signaux ML / Rules',
         subtitle: `Moteur ${engineMode}`,
         status: signalStatus,
-        metric: `${validCount} validé(s) / ${actionable.length} actionnable(s)`,
+        metric: scannedTotal > 0 ? `${executedTotal} exécuté(s) / ${scannedTotal} scanné(s)` : '0 scan',
         reason: signalReason,
         plain: signalPlain,
         simple: 'Le moteur d’analyse voit-il une opportunité d’achat ou de vente assez sûre ?',
@@ -407,7 +496,7 @@ export function ExecutionView() {
         icon: Activity,
       },
     ];
-  }, [health, config, account, positions, spreadRows, signalRows, threshold, logs, pendingLevels, killActive, live]);
+  }, [health, config, account, positions, spreadRows, scanStats, scanRecords, threshold, logs, pendingLevels, killActive, live]);
 
   const blockers = useMemo<Array<{ key: string; title: string; detail: string }>>(() => {
     const out: Array<{ key: string; title: string; detail: string }> = [];
@@ -494,29 +583,35 @@ export function ExecutionView() {
         detail: `Le dernier tick reçu date de ${formatLag(health.tick_lag_ms)} : le marché est peut-être fermé ou le flux figé.`,
       });
     }
-    const actionable = signalRows.filter((r) => r.signal !== 'NONE');
-    const valid = actionable.filter((r) => r.valid);
     if (engineMode !== 'OFF') {
-      if (actionable.length > 0 && valid.length === 0) {
+      if (scanRecords.length === 0) {
         out.push({
-          key: 'conf',
-          title: 'Signaux pas assez sûrs',
-          detail: `${actionable.length} signal(aux) récent(s), mais aucun n’atteint le seuil de confiance de ${
-            threshold !== null ? `${(threshold * 100).toFixed(0)}%` : '—'
-          } : le bot préfère ne pas trader.`,
+          key: 'scan-empty',
+          title: 'Aucune évaluation scannée pour l’instant',
+          detail: 'Le scanner n’a encore reçu aucune décision du bot (premier cycle en cours ou bot arrêté). Le journal des décisions se remplit à chaque cycle d’analyse.',
         });
-      } else if (actionable.length === 0 && signalRows.length === 0) {
-        out.push({
-          key: 'nosignal',
-          title: 'Aucun signal pour l’instant',
-          detail: 'Le moteur n’a produit ni achat ni vente récemment : le bot attend une opportunité.',
-        });
-      } else if (actionable.length === 0 && signalRows.length > 0) {
-        out.push({
-          key: 'neutral',
-          title: 'Signaux neutres uniquement',
-          detail: 'Les derniers signaux sont neutres (NONE) : aucune direction claire, le bot ne prend pas de position.',
-        });
+      } else {
+        const nonExecuted = scanWindow.filter((r) => r.status !== 'executed');
+        if (nonExecuted.length > 0 && !scanWindow.some((r) => r.status === 'executed')) {
+          const counts = new Map<string, number>();
+          nonExecuted.forEach((r) => counts.set(r.reason_code, (counts.get(r.reason_code) ?? 0) + 1));
+          const [topCode, topCount] = Array.from(counts.entries()).sort((a, b) => b[1] - a[1])[0];
+          const lastExec = scanStats?.last_execution ?? null;
+          const scanThreshold = scanRecords.find((r) => r.side)?.threshold ?? threshold;
+          const thresholdText =
+            topCode === 'ml_confidence_low' && scanThreshold !== null
+              ? ` Seuil de confiance configuré : ${(scanThreshold * 100).toFixed(0)}% (probabilité directionnelle du modèle ML).`
+              : '';
+          out.push({
+            key: 'scan',
+            title: `${reasonTitle(topCode)} (${topCount}/${scanWindow.length} derniers scans)`,
+            detail: `${reasonPlain(topCode)}${thresholdText} Motif technique : ${topCode}. ${
+              lastExec
+                ? `Dernier ordre réellement exécuté : ticket #${lastExec.ticket} ${lastExec.side} ${lastExec.symbol} ${lastExec.volume ?? '—'} lot(s), ${agoLabel(lastExec.ts)}.`
+                : 'Aucun ordre exécuté depuis le démarrage du suivi : chaque tentative et son motif réel sont visibles dans le Scanner ci-dessous.'
+            }`,
+          });
+        }
       }
     }
     const maxPos = config.max_open_positions_auto && config.symbols?.length ? config.symbols.length * 3 : config.max_open_positions;
@@ -543,7 +638,7 @@ export function ExecutionView() {
       });
     }
     return out;
-  }, [health, config, killActive, spreadRows, signalRows, threshold, positions, account]);
+  }, [health, config, killActive, spreadRows, scanRecords, scanStats, scanWindow, threshold, positions, account]);
 
   const summary = useMemo<{ title: string; text: string; tone: 'ok' | 'warn' | 'bad' | 'idle' }>(() => {
     if (!health) {
@@ -684,10 +779,13 @@ export function ExecutionView() {
             </div>
           </div>
 
-          <div className="mt-3 rounded-lg border border-warn/25 bg-warn/[0.05] px-2.5 py-1.5 text-[10.5px] text-mut leading-relaxed">
-            <span className="text-warn font-medium">Limitation backend :</span> les événements structurés d'ordre (envoi, fill, rejet, trailing) ne sont pas exposés
-            par l'API/WS. Les nœuds ci-dessus n'affichent que des données réelles disponibles (santé, ticks, spreads, signaux, positions, logs) ; aucune latence
-            d'exécution n'est inventée. Le tableau ci-dessous reprend les lignes TRADE/RISK/ERROR issues du flux de logs.
+          <div className="mt-3 rounded-lg border border-acc/25 bg-acc/[0.05] px-2.5 py-1.5 text-[10.5px] text-mut leading-relaxed">
+            <span className="text-acc font-medium">Traçabilité des décisions :</span> chaque évaluation de symbole est enregistrée par le backend avec son issue
+            réelle — <span className="text-ok">exécuté</span> (ticket, volume et prix du courtier), <span className="text-warn">rejeté</span> (signal ou règle de
+            risque), <span className="text-orange-400">bloqué</span> (cooldown, réconciliation, une entrée par bougie, pause) ou <span className="text-bad">échoué</span>{' '}
+            (erreur/issue incertaine). Elle est exposée par <span className="font-mono">GET /api/scanner</span> et les topics WebSocket{' '}
+            <span className="font-mono">scanner</span> / <span className="font-mono">scan</span>, puis affichée dans le Scanner ci-dessous. La latence de bout en bout
+            de l’envoi d’ordre (aller-retour réseau au tick près) et l’état du trailing restent, eux, non exposés par l’API.
           </div>
         </div>
       </div>
@@ -800,77 +898,206 @@ export function ExecutionView() {
       </div>
 
       <div className="panel">
-        <header className="panel-header">
-          <div className="flex items-center gap-2">
-            <ListFilter className="w-4 h-4 text-acc" />
-            <h2 className="text-xs font-semibold uppercase tracking-wider">Signaux (ML / Rules)</h2>
-            <span className="text-[10px] font-mono text-mut">{filteredSignals.length} / {signalRows.length}</span>
+        <header className="panel-header h-auto min-h-9 flex-wrap gap-x-3 gap-y-1.5 py-1.5">
+          <div className="flex items-center gap-2 flex-wrap min-w-0">
+            <ListFilter className="w-4 h-4 text-acc shrink-0" />
+            <h2 className="text-xs font-semibold uppercase tracking-wider leading-snug">Scanner — décisions réelles : exécuté / rejeté / bloqué / échoué</h2>
+            <span className="text-[10px] font-mono text-mut">{filteredScans.length} / {scanRecords.length}</span>
           </div>
-          <div className="flex items-center gap-1.5">
-            <select value={signalSymbol} onChange={(e) => setSignalSymbol(e.target.value)} className="select-dark h-6 text-[10.5px] font-mono" title="Filtrer par symbole">
+          <div className="flex items-center gap-1.5 flex-wrap justify-start sm:justify-end w-full sm:w-auto">
+            <select value={scanSymbol} onChange={(e) => setScanSymbol(e.target.value)} className="select-dark h-6 text-[10.5px] font-mono" title="Filtrer par symbole">
               <option value="ALL">Tous symboles</option>
-              {signalSymbols.map((s) => (
+              {scanSymbols.map((s) => (
                 <option key={s} value={s}>
                   {s}
                 </option>
               ))}
             </select>
-            <select
-              value={signalStatus}
-              onChange={(e) => setSignalStatus(e.target.value as 'ALL' | 'VALID' | 'BELOW' | 'NONE')}
-              className="select-dark h-6 text-[10.5px] font-mono"
-              title="Filtrer par statut vs seuil"
-            >
-              <option value="ALL">Tous statuts</option>
-              <option value="VALID">Validé (≥ seuil)</option>
-              <option value="BELOW">Sous seuil</option>
-              <option value="NONE">Neutre</option>
-            </select>
+            <div className="flex items-center gap-1 flex-wrap">
+              {([
+                ['ALL', 'Tous'],
+                ['executed', 'Exécutés'],
+                ['rejected', 'Rejetés'],
+                ['blocked', 'Bloqués'],
+                ['failed', 'Échoués'],
+              ] as Array<['ALL' | ScanStatus, string]>).map(([val, label]) => (
+                <button
+                  key={val}
+                  type="button"
+                  onClick={() => setScanStatus(val)}
+                  className={cn(
+                    'h-6 rounded-md border px-2 text-[10px] font-mono transition-colors cursor-pointer',
+                    scanStatus === val ? 'border-acc/50 bg-acc/15 text-acc' : 'border-line bg-panel text-mut hover:text-txt'
+                  )}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
           </div>
         </header>
-        <div className="overflow-x-auto">
-          <table className="w-full text-[11px]">
-            <thead>
-              <tr className="text-[9.5px] uppercase tracking-wider text-dim border-b border-line">
-                <th className="text-left font-medium px-3 py-1.5">Heure UTC</th>
-                <th className="text-left font-medium px-2 py-1.5">Symbole</th>
-                <th className="text-left font-medium px-2 py-1.5">Signal</th>
-                <th className="text-right font-medium px-2 py-1.5">Confiance</th>
-                <th className="text-right font-medium px-2 py-1.5">Seuil</th>
-                <th className="text-left font-medium px-2 py-1.5">Régime</th>
-                <th className="text-left font-medium px-2 py-1.5">Statut</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-line/60 font-mono">
-              {filteredSignals.length === 0 && (
-                <tr>
-                  <td colSpan={7} className="px-3 py-4 text-center text-dim font-sans">
-                    Aucun signal à afficher (le flux peut contenir uniquement des signaux neutres ou aucun signal).
-                  </td>
-                </tr>
-              )}
-              {filteredSignals.slice(0, 120).map((r, i) => (
-                <tr key={`${r.symbol}-${r.time}-${i}`} className="hover:bg-white/[0.02]">
-                  <td className="px-3 py-1.5 text-mut whitespace-nowrap">{formatUtcDateTime(r.time * 1000).replace(' UTC', '')}</td>
-                  <td className="px-2 py-1.5 text-txt">{r.symbol}</td>
-                  <td className="px-2 py-1.5">
-                    <span
-                      className={cn(
-                        'text-[9.5px] font-bold px-1.5 py-0.5 rounded',
-                        r.signal === 'BUY' ? 'bg-ok/15 text-ok' : r.signal === 'SELL' ? 'bg-bad/15 text-bad' : 'bg-white/[0.05] text-dim'
-                      )}
-                    >
-                      {r.signal}
+        <div className="p-3 space-y-3">
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2">
+            {[
+              { key: 'scanned', label: 'Évaluations scannées', value: scanTotals.scanned, cls: 'text-txt' },
+              { key: 'signals', label: 'Signaux directionnels', value: scanTotals.signals, cls: 'text-acc' },
+              { key: 'executed', label: 'Exécutés (ordres réels)', value: scanTotals.executed, cls: 'text-ok' },
+              { key: 'rejected', label: 'Rejetés', value: scanTotals.rejected, cls: 'text-warn' },
+              { key: 'blocked', label: 'Bloqués', value: scanTotals.blocked, cls: 'text-orange-400' },
+              { key: 'failed', label: 'Échoués', value: scanTotals.failed, cls: 'text-bad' },
+            ].map((k) => (
+              <div key={k.key} className="rounded-lg border border-line bg-panel/60 px-2.5 py-2">
+                <div className="text-[9.5px] uppercase tracking-wider text-dim leading-tight">{k.label}</div>
+                <div className={cn('mt-1 text-lg font-semibold tabular-nums font-mono', k.cls)}>{k.value}</div>
+              </div>
+            ))}
+          </div>
+
+          <div
+            className={cn(
+              'rounded-lg border px-3 py-2 text-[11px] leading-relaxed',
+              scanStats?.last_execution ? 'border-ok/30 bg-ok/[0.06] text-txt/90' : 'border-line bg-panel/50 text-mut'
+            )}
+          >
+            {scanStats?.last_execution ? (
+              <span>
+                <span className="text-ok font-semibold">Dernier ordre réellement exécuté :</span> ticket{' '}
+                <span className="font-mono text-ok">#{scanStats.last_execution.ticket}</span> · {scanStats.last_execution.side} {scanStats.last_execution.symbol} ·
+                volume <span className="font-mono">{scanStats.last_execution.volume ?? '—'}</span> · prix{' '}
+                <span className="font-mono">{scanStats.last_execution.price ?? '—'}</span> · {formatUtcDateTime(scanStats.last_execution.ts * 1000)} (
+                {agoLabel(scanStats.last_execution.ts)}) — position ouverte chez le courtier.
+              </span>
+            ) : (
+              <span>
+                Aucun ordre exécuté depuis le démarrage du suivi : chaque cycle est journalisé ci-dessous avec son motif réel (rejeté / bloqué / échoué), et
+                chaque exécution éventuelle fera apparaître son ticket, son volume et son prix.
+              </span>
+            )}
+          </div>
+
+          {topScanReasons.length > 0 && (
+            <div className="rounded-lg border border-line bg-panel/50 p-2.5">
+              <div className="text-[10px] font-semibold uppercase tracking-wider text-dim mb-1.5">
+                Principaux motifs sur les {scanWindow.length} derniers scans (hors exécutés)
+              </div>
+              <div className="space-y-1.5">
+                {topScanReasons.map((r) => (
+                  <div key={r.code} className="flex items-center gap-2">
+                    <span className="w-[150px] shrink-0 font-mono text-[10px] text-acc/90 truncate" title={r.code}>
+                      {r.code}
                     </span>
-                  </td>
-                  <td className="px-2 py-1.5 text-right tabular-nums text-txt">{(r.confidence * 100).toFixed(1)}%</td>
-                  <td className="px-2 py-1.5 text-right tabular-nums text-mut">{threshold !== null ? `${(threshold * 100).toFixed(0)}%` : '—'}</td>
-                  <td className="px-2 py-1.5 text-mut">{r.regime}</td>
-                  <td className={cn('px-2 py-1.5', r.statusLabel === 'Validé' ? 'text-ok' : r.statusLabel === 'Sous seuil' ? 'text-warn' : 'text-dim')}>{r.statusLabel}</td>
+                    <div className="flex-1 h-2 rounded bg-white/[0.05] overflow-hidden">
+                      <div className="h-full rounded bg-warn/70" style={{ width: `${Math.max(2, r.pct)}%` }} />
+                    </div>
+                    <span className="w-[86px] shrink-0 text-right font-mono text-[10px] text-mut tabular-nums">
+                      {r.count} · {r.pct}%
+                    </span>
+                    <span className="hidden xl:block w-[300px] shrink-0 text-[10px] text-mut truncate" title={reasonPlain(r.code)}>
+                      {reasonPlain(r.code)}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          <div className="overflow-x-auto rounded-lg border border-line">
+            <table className="w-full min-w-[980px] text-[11px]">
+              <thead>
+                <tr className="text-[9.5px] uppercase tracking-wider text-dim border-b border-line bg-card/60">
+                  <th className="text-left font-medium px-3 py-1.5">Heure UTC</th>
+                  <th className="text-left font-medium px-2 py-1.5">Symbole</th>
+                  <th className="text-left font-medium px-2 py-1.5">Sens</th>
+                  <th className="text-right font-medium px-2 py-1.5" title="Probabilité directionnelle du modèle ML face au seuil configuré">
+                    Proba ML / seuil
+                  </th>
+                  <th className="text-left font-medium px-2 py-1.5">Statut</th>
+                  <th className="text-left font-medium px-2 py-1.5">Motif (code + traduction)</th>
+                  <th className="text-left font-medium px-2 py-1.5">Détail technique</th>
+                  <th className="text-left font-medium px-2 py-1.5">Ticket / volume / prix</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody className="divide-y divide-line/60">
+                {filteredScans.length === 0 && (
+                  <tr>
+                    <td colSpan={8} className="px-3 py-4 text-center text-dim font-sans">
+                      {scanRecords.length === 0
+                        ? 'Aucune évaluation enregistrée par le scanner pour l’instant : le bot remplit ce journal à chaque cycle d’analyse (toutes les 5 s environ).'
+                        : 'Aucune décision ne correspond aux filtres sélectionnés.'}
+                    </td>
+                  </tr>
+                )}
+                {filteredScans.slice(0, 150).map((r) => {
+                  const st = SCAN_STATUS_UI[r.status] ?? SCAN_STATUS_UI.rejected;
+                  const StIcon = st.icon;
+                  const probaText =
+                    r.direction_proba !== null ? `${(r.direction_proba * 100).toFixed(1)}% / ${(r.threshold * 100).toFixed(0)}%` : '—';
+                  const probaOk = r.direction_proba !== null && r.direction_proba >= r.threshold;
+                  return (
+                    <tr key={r.id} className="hover:bg-white/[0.02] align-top">
+                      <td className="px-3 py-1.5 text-mut whitespace-nowrap font-mono">{formatUtcDateTime(r.ts * 1000).replace(' UTC', '')}</td>
+                      <td className="px-2 py-1.5 text-txt font-mono whitespace-nowrap">{r.symbol}</td>
+                      <td className="px-2 py-1.5">
+                        {r.side ? (
+                          <span
+                            className={cn(
+                              'text-[9.5px] font-bold px-1.5 py-0.5 rounded font-mono',
+                              r.side === 'BUY' ? 'bg-ok/15 text-ok' : 'bg-bad/15 text-bad'
+                            )}
+                          >
+                            {r.side}
+                          </span>
+                        ) : (
+                          <span className="text-dim">—</span>
+                        )}
+                      </td>
+                      <td
+                        className={cn(
+                          'px-2 py-1.5 text-right tabular-nums font-mono whitespace-nowrap',
+                          r.direction_proba === null ? 'text-dim' : probaOk ? 'text-ok' : 'text-warn'
+                        )}
+                      >
+                        {probaText}
+                      </td>
+                      <td className="px-2 py-1.5 whitespace-nowrap">
+                        <span className={cn('inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[9.5px] font-semibold', st.badge)}>
+                          <StIcon className="w-3 h-3" />
+                          {st.label}
+                        </span>
+                      </td>
+                      <td className="px-2 py-1.5 min-w-[220px]">
+                        <div className="font-mono text-[10px] text-acc/90">{r.reason_code}</div>
+                        <div className="text-[10.5px] text-txt/85 leading-snug">{reasonPlain(r.reason_code)}</div>
+                      </td>
+                      <td className="px-2 py-1.5 min-w-[170px] max-w-[280px]">
+                        <div className="font-mono text-[9.5px] text-mut break-words leading-snug" title={r.detail}>
+                          {r.detail || '—'}
+                        </div>
+                      </td>
+                      <td className="px-2 py-1.5 font-mono text-[10px] whitespace-nowrap">
+                        {r.ticket ? (
+                          <div>
+                            <div className="text-ok">#{r.ticket}</div>
+                            <div className="text-mut">
+                              {r.volume ?? '—'} lot · {r.price ?? '—'}
+                            </div>
+                          </div>
+                        ) : (
+                          <span className="text-dim">—</span>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+
+          <div className="text-[9.5px] text-dim leading-relaxed">
+            Source temps réel : journal structuré du backend (GET /api/scanner + topic WebSocket « scan »), mis à jour à chaque cycle d’analyse. « Exécuté » = ordre
+            accepté et rempli chez le courtier (ticket/volume/prix réels) ; « Rejeté » = signal ou règle de risque refusé avant envoi ; « Bloqué » = règle d’attente
+            (cooldown, réconciliation, une entrée par bougie, pause) ; « Échoué » = tentative d’ordre en erreur ou issue incertaine.
+          </div>
         </div>
       </div>
 
@@ -916,8 +1143,8 @@ export function ExecutionView() {
               {eventRows.length === 0 && (
                 <tr>
                   <td colSpan={4} className="px-3 py-4 text-center text-dim font-sans">
-                    Aucun événement TRADE/RISK/ERROR dans les logs chargés. Les lignes TRADE proviennent des messages contenant « order/position/ticket »
-                    journalisés par le bot ; aucun historique structuré n'est fourni par le backend.
+                    Aucun événement TRADE/RISK/ERROR dans les logs chargés. Le journal structuré des décisions (exécuté / rejeté / bloqué / échoué, avec ticket
+                    et prix) est disponible dans le Scanner ci-dessus.
                   </td>
                 </tr>
               )}

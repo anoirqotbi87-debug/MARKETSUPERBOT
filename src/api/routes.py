@@ -37,6 +37,7 @@ from src.api.schemas import (
 )
 from src.api.provider import TelemetryProvider, MockExnessCentStream
 from src.core.asset_class import calibration_table
+from src.core.scanner import empty_scanner_snapshot
 from src.api.auth import configured_api_token, require_api_token, token_matches
 from src.brokers.paper import ReproduciblePaperBroker
 from src.brokers.mt5_exness.bridge import BrokerOutcomeUnknownError
@@ -241,6 +242,53 @@ async def get_state() -> dict[str, Any]:
         "candles": candles,
         "signals": signals,
         "equity_curve": list(_provider._equity_curve) if hasattr(_provider, "_equity_curve") else [],
+        "scanner": _safe_scanner_snapshot(_provider, limit=300),
+    }
+
+
+def _safe_scanner_snapshot(provider, limit: int = 200) -> dict[str, Any]:
+    try:
+        snapshot = provider.get_scanner_snapshot(limit=limit)
+        if isinstance(snapshot, dict):
+            return snapshot
+    except Exception as exc:  # pragma: no cover - degrade sans casser /api/state
+        log.warning("scanner snapshot unavailable: %s", exc)
+    return empty_scanner_snapshot()
+
+
+@router.get("/api/scanner", dependencies=[Depends(require_api_token)])
+async def get_scanner(
+    limit: int = 200,
+    status: str | None = None,
+    symbol: str | None = None,
+) -> dict[str, Any]:
+    """Journal réel des décisions du scanner (exécuté / rejeté / bloqué / échoué).
+
+    `stats` reste global à la session du bot ; `records` est filtré/paginé
+    (du plus récent au plus ancien)."""
+    try:
+        limit = max(1, min(int(limit or 200), 600))
+    except (TypeError, ValueError):
+        limit = 200
+    snapshot = _safe_scanner_snapshot(_provider, limit=600)
+    records = list(snapshot.get("records", []) or [])
+    status_filter = (status or "").strip().lower()
+    if status_filter in ("executed", "rejected", "blocked", "failed"):
+        records = [r for r in records if str(r.get("status")) == status_filter]
+    else:
+        status_filter = ""
+    sym_filter = (symbol or "").strip().upper()
+    if sym_filter:
+        records = [r for r in records if str(r.get("symbol", "")).upper().startswith(sym_filter)]
+    return {
+        "records": records[:limit],
+        "stats": snapshot.get("stats") or empty_scanner_snapshot()["stats"],
+        "max_seq": int(snapshot.get("max_seq", 0) or 0),
+        "filters": {
+            "limit": limit,
+            "status": status_filter or None,
+            "symbol": sym_filter or None,
+        },
     }
 
 
@@ -424,6 +472,14 @@ async def ws_telemetry(ws: WebSocket) -> None:
                 }).decode())
         except Exception as e:
             log.warning(f"WS bulk logs: {e}")
+        try:
+            await ws.send_text(orjson.dumps({
+                "topic": "scanner",
+                "payload": _safe_scanner_snapshot(_provider, limit=300),
+                "timestamp": datetime.now(timezone.utc).isoformat(),
+            }).decode())
+        except Exception as e:
+            log.warning(f"WS scanner init: {e}")
         while True:
             await ws.receive_text()
     except WebSocketDisconnect:
@@ -451,6 +507,7 @@ class RealTelemetryProvider(TelemetryProvider):
         self._log_file: str | None = getattr(settings, "log_file", None) or None
         self._log_offset: int = 0
         self._log_seeded: bool = False
+        self._scan_last_seq: int = 0
 
     def _symbol_with_suffix(self, symbol: str) -> str:
         s = (symbol or "").upper().strip()
@@ -543,14 +600,30 @@ class RealTelemetryProvider(TelemetryProvider):
             return "MT5 observation" if bool(getattr(broker, "dry_run", False)) else "MT5 réel"
         return "simulation"
 
+    def _scanner_recorder(self):
+        return getattr(self._orchestrator, "scanner", None)
+
+    def get_scanner_snapshot(self, limit: int = 200) -> dict:
+        recorder = self._scanner_recorder()
+        if recorder is None:
+            return empty_scanner_snapshot()
+        try:
+            return recorder.snapshot(limit=limit)
+        except Exception as exc:  # pragma: no cover
+            log.warning("scanner snapshot error: %s", exc)
+            return empty_scanner_snapshot()
+
     async def start(self) -> None:
         self._running = True
+        recorder = self._scanner_recorder()
+        self._scan_last_seq = int(getattr(recorder, "max_seq", 0) or 0) if recorder is not None else 0
         self._add_log(LogLevel.INFO, "System", f"RealTelemetryProvider démarré ({self._execution_mode_label()})")
         self._tasks = [
             asyncio.create_task(self._tick_loop()),
             asyncio.create_task(self._candle_loop()),
             asyncio.create_task(self._position_loop()),
             asyncio.create_task(self._log_loop()),
+            asyncio.create_task(self._scan_loop()),
         ]
         log.info("RealTelemetryProvider started")
 
@@ -677,6 +750,27 @@ class RealTelemetryProvider(TelemetryProvider):
                 self._notify({"topic": "account", "payload": account.model_dump(mode="json")})
                 # Diffuse l'état de santé (kill-switch, lag, ping) pour que l'UI ne reste pas figée
                 self._notify({"topic": "health", "payload": self.get_system_health().model_dump(mode="json")})
+            except asyncio.CancelledError:
+                break
+            except Exception:
+                await asyncio.sleep(1)
+
+    async def _scan_loop(self) -> None:
+        """Diffuse en temps réel les nouvelles décisions du scanner (topic WS 'scan')."""
+        while self._running:
+            try:
+                await asyncio.sleep(1.0)
+                recorder = self._scanner_recorder()
+                if recorder is None:
+                    continue
+                records = recorder.changes_since(self._scan_last_seq)
+                if not records:
+                    continue
+                self._scan_last_seq = int(records[-1]["id"])
+                self._notify({
+                    "topic": "scan",
+                    "payload": {"records": records[-60:], "stats": recorder.stats()},
+                })
             except asyncio.CancelledError:
                 break
             except Exception:
