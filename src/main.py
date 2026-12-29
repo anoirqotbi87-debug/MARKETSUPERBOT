@@ -67,12 +67,34 @@ class BotOrchestrator:
         self._cooldown_last_sync: float = 0.0
         self.scanner = ScanRecorder()
 
+    def _consume_kill_auto_clear(self) -> str | None:
+        """Consomme l'expiration auto du kill-switch (rollover UTC) et resynchronise l'etat.
+
+        Retourne la raison liberee (max_daily_loss / max_drawdown) ou None si rien a faire.
+        """
+        if not getattr(self.risk, "kill_auto_cleared", False):
+            return None
+        cleared_reason = getattr(self.risk, "kill_auto_cleared_reason", None) or "auto"
+        self.risk.kill_auto_cleared = False
+        self.risk.kill_auto_cleared_reason = None
+        # Kill-switch auto (perte journaliere / drawdown) expire avec la journee UTC :
+        # les ancres viennent d'etre reinitialisees, on relance les entrees.
+        self.state.update(kill_switch=False, paused=False, running=True)
+        log.warning(
+            "Kill-switch auto-cleared au changement de jour UTC (raison=%s): reprise des entrees (ancres reinitialisees a l'equity courante)",
+            cleared_reason,
+        )
+        return cleared_reason
+
     def sync_kill_from_state(self) -> None:
+        if self._consume_kill_auto_clear() is not None:
+            return
         snap = self.state.snapshot()
         if snap.get("kill_switch") and not self.risk.kill_switch:
             self.risk.activate_kill()
         # Ne jamais desactiver automatiquement le kill-switch depuis l'etat :
-        # seule une action explicite (dialogue de reinitialisation / API) peut le lever.
+        # seule une action explicite (dialogue de reinitialisation / API) ou
+        # l'expiration auto au changement de jour UTC peut le lever.
 
     def _scan_recorder(self) -> ScanRecorder:
         """Recorder attache paresseusement (tests/orchestrateurs construits via __new__)."""
@@ -500,6 +522,12 @@ class BotOrchestrator:
             rolled_day = self.risk.update_day(account)
             if rolled_day:
                 self.state.update(trades_today=0)
+            cleared_reason = self._consume_kill_auto_clear()
+            if cleared_reason is not None:
+                try:
+                    await self.bus.publish("risk.kill_cleared", {"reason": cleared_reason, "auto": True})
+                except Exception:
+                    pass
             await self._sync_external_trades()
             self.state.update(account=d, connected=True, last_error=None, day_start_equity=self.risk.day_start_equity, peak_equity=self.risk.peak_equity, positions=[{"ticket": p.ticket, "symbol": p.symbol, "side": p.side, "volume": p.volume, "price_open": p.price_open, "sl": p.sl, "tp": p.tp, "profit": p.profit, "magic": p.magic, "time": p.time} for p in positions])
         except Exception as e:

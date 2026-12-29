@@ -1,7 +1,7 @@
 from datetime import datetime, timezone
 from enum import Enum
 from typing import Any
-from pydantic import BaseModel, computed_field, field_validator, Field, ConfigDict
+from pydantic import BaseModel, computed_field, field_validator, Field, ConfigDict, model_validator
 
 
 class AccountMode(str, Enum):
@@ -203,6 +203,15 @@ class BotConfigPayload(BaseModel):
         if normalized not in {"AUTO", "FOREX", "METALS", "CRYPTO"}:
             raise ValueError("sl_tp_profile must be one of AUTO, FOREX, METALS, CRYPTO")
         return normalized
+
+    @model_validator(mode="after")
+    def _validate_risk_thresholds_coherent(self):
+        if self.max_daily_loss_pct >= self.max_drawdown_pct:
+            raise ValueError(
+                "max_daily_loss_pct must be strictly lower than max_drawdown_pct "
+                f"(got max_daily_loss_pct={self.max_daily_loss_pct}, max_drawdown_pct={self.max_drawdown_pct})"
+            )
+        return self
 
 
 class ControlAction(BaseModel):

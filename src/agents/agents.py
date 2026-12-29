@@ -68,7 +68,7 @@ class RiskGuardAgent:
                         triggered = ("max_drawdown", dd_pct)
                 if triggered and not self.risk.kill_switch:
                     self.state.update(kill_switch=True, running=False, paused=True)
-                    self.risk.activate_kill()
+                    self.risk.activate_kill(triggered[0])
                     await self.bus.publish("risk.kill", {"reason": triggered[0], "pct": triggered[1]})
                     log.warning("RiskGuard kill-switch: %s %.2f%%", triggered[0], triggered[1])
             except Exception as e:

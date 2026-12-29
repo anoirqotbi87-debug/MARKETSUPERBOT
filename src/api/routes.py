@@ -987,6 +987,15 @@ class RealTelemetryProvider(TelemetryProvider):
         )
 
     async def set_config(self, config: BotConfigPayload) -> bool:
+        if config.max_daily_loss_pct >= config.max_drawdown_pct:
+            # Coherence RiskGuard : le journalier doit rester strictement sous le drawdown max.
+            self._add_log(
+                LogLevel.RISK,
+                "Config",
+                "Configuration refusée : max_daily_loss_pct doit être strictement inférieur à max_drawdown_pct",
+                {"max_daily_loss_pct": config.max_daily_loss_pct, "max_drawdown_pct": config.max_drawdown_pct},
+            )
+            return False
         s = self._settings
         s.risk_per_trade_pct = config.risk_per_trade_pct
         s.max_daily_loss_pct = config.max_daily_loss_pct
@@ -1032,7 +1041,7 @@ class RealTelemetryProvider(TelemetryProvider):
     async def control_kill_switch(self, activate: bool) -> bool:
         if activate:
             self._orchestrator.state.update(kill_switch=True, running=False, paused=True)
-            self._orchestrator.risk.activate_kill()
+            self._orchestrator.risk.activate_kill("manual")
             self._add_log(LogLevel.RISK, "Control", "Kill-switch activé manuellement")
         else:
             self._orchestrator.risk.deactivate_kill()

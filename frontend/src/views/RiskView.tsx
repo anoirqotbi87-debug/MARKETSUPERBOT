@@ -405,8 +405,8 @@ export function RiskView() {
           </header>
           <div className="p-3 space-y-2">
             <div className="rounded-lg border border-line bg-panel/50 overflow-hidden">
-              <ThresholdRow label="Max Drawdown (MAX_DRAWDOWN_PCT)" value={config ? `${config.max_drawdown_pct.toFixed(1)} %` : '—'} hint="Seuil peak-to-valley surveillé par RiskGuard" />
-              <ThresholdRow label="Max Daily Loss (MAX_DAILY_LOSS_PCT)" value={config ? `${config.max_daily_loss_pct.toFixed(1)} %` : '—'} hint="Perte journalière maximale surveillée par RiskGuard" />
+              <ThresholdRow label="Max Drawdown (MAX_DRAWDOWN_PCT)" value={config ? `${config.max_drawdown_pct.toFixed(1)} %` : '—'} hint="Seuil peak-to-valley surveillé par RiskGuard (kill-switch dur, libération manuelle)" />
+              <ThresholdRow label="Max Daily Loss (MAX_DAILY_LOSS_PCT)" value={config ? `${config.max_daily_loss_pct.toFixed(1)} %` : '—'} hint="Perte journalière max (doit rester < drawdown max) ; arrêt des entrées jusqu'au prochain jour UTC" />
               <ThresholdRow
                 label="Max Spread (MAX_SPREAD_POINTS)"
                 value={

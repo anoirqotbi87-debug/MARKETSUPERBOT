@@ -122,6 +122,18 @@ class Settings(BaseSettings):
             raise ValueError("signal_engine_mode must be one of OFF, RULES, ATR_HYBRID")
         return v
 
+    @model_validator(mode="after")
+    def _validate_risk_thresholds_coherent(self):
+        # Coherence des seuils RiskGuard : une perte journaliere >= au drawdown max
+        # rendrait le seuil journalier inatteignable (le drawdown declencherait toujours
+        # avant). Le journalier doit donc rester strictement inferieur au drawdown.
+        if self.max_daily_loss_pct >= self.max_drawdown_pct:
+            raise ValueError(
+                "max_daily_loss_pct must be strictly lower than max_drawdown_pct "
+                f"(got max_daily_loss_pct={self.max_daily_loss_pct}, max_drawdown_pct={self.max_drawdown_pct})"
+            )
+        return self
+
     @property
     def mt5_password_plain(self) -> str:
         return self.mt5_password.get_secret_value() if self.mt5_password else ""
