@@ -1,6 +1,7 @@
 import { ArrowRight, ListTree } from 'lucide-react';
 import { useTelemetryStore } from '@/store/useTelemetryStore';
 import { LEVEL_STYLES, cn, formatUtcTime, stableLogKeys } from '@/lib/format';
+import { CollapsibleSection } from '@/components/CollapsibleSection';
 
 export function ActivityFeed() {
   const logs = useTelemetryStore((s) => s.logs);
@@ -9,12 +10,15 @@ export function ActivityFeed() {
   const keys = stableLogKeys(items);
 
   return (
-    <section className="panel flex-1 min-h-0 flex flex-col">
-      <header className="panel-header">
-        <div className="flex items-center gap-1.5">
-          <ListTree className="w-3.5 h-3.5 text-acc" />
-          <span className="text-[11px] font-semibold uppercase tracking-wider text-txt">Activité</span>
-        </div>
+    <CollapsibleSection
+      id="cockpit-activity"
+      title="Activité"
+      icon={ListTree}
+      defaultOpen
+      className="flex flex-col shrink-0"
+      headerClassName="h-9 flex-nowrap"
+      bodyClassName="max-h-[280px] overflow-y-auto scrollbar-thin divide-y divide-line/60"
+      actions={
         <button
           type="button"
           onClick={() => setActiveView('logs')}
@@ -23,8 +27,8 @@ export function ActivityFeed() {
         >
           Tout voir <ArrowRight className="w-3 h-3" />
         </button>
-      </header>
-      <div className="flex-1 min-h-0 overflow-y-auto scrollbar-thin divide-y divide-line/60">
+      }
+    >
         {items.length === 0 && <div className="p-3 text-[10.5px] text-dim text-center">Aucun événement.</div>}
         {items.map((entry, idx) => {
           const style = LEVEL_STYLES[entry.level] ?? LEVEL_STYLES.INFO;
@@ -43,7 +47,6 @@ export function ActivityFeed() {
             </div>
           );
         })}
-      </div>
-    </section>
+    </CollapsibleSection>
   );
 }

@@ -3,6 +3,9 @@ import { CheckCircle2, Gauge, History, Lock, RotateCcw, ShieldAlert, ShieldCheck
 import { useTelemetryStore } from '@/store/useTelemetryStore';
 import { api } from '@/services/api';
 import { LEVEL_STYLES, cn, formatUtcDateTime, formatUtcTime } from '@/lib/format';
+import { CollapsibleSection, SectionControls } from '@/components/CollapsibleSection';
+
+const RISK_SECTION_IDS = ['risk-main', 'risk-thresholds', 'risk-history'];
 
 type Tone = 'ok' | 'warn' | 'bad' | 'idle';
 
@@ -289,17 +292,27 @@ export function RiskView() {
 
   return (
     <div className="h-full overflow-y-auto scrollbar-thin p-3 space-y-3">
-      <div className="panel">
-        <header className="panel-header">
-          <div className="flex items-center gap-2">
-            <ShieldAlert className="w-4 h-4 text-acc" />
-            <h1 className="text-xs font-semibold uppercase tracking-wider">Risk Management</h1>
-          </div>
-          <div className="flex items-center gap-2">
+      <div className="flex items-center justify-between gap-2 flex-wrap px-0.5">
+        <div className="flex items-center gap-1.5 flex-wrap text-[10.5px] text-mut min-w-0">
+          <span className="font-semibold uppercase tracking-wider text-dim">Risk Management</span>
+          <span className="text-dim hidden sm:inline">·</span>
+          <span className="hidden sm:inline">Jauges live vs seuils, réinitialisation des compteurs et historique RiskGuard</span>
+        </div>
+        <SectionControls ids={RISK_SECTION_IDS} />
+      </div>
+
+      <CollapsibleSection
+        id="risk-main"
+        headingLevel={1}
+        icon={ShieldAlert}
+        title="Risk Management"
+        defaultOpen
+        actions={
+          <>
             <button
               type="button"
               onClick={() => setResetOpen(true)}
-              className="btn-ghost whitespace-nowrap"
+              className="btn-ghost whitespace-nowrap h-7"
               title="Remettre les compteurs de risque à zéro (ancres = équité actuelle) et libérer le kill-switch, sans toucher aux positions"
             >
               <RotateCcw className="w-3.5 h-3.5" />
@@ -309,10 +322,10 @@ export function RiskView() {
               <span className={cn('w-1.5 h-1.5 rounded-full', killActive ? 'bg-bad animate-dot-pulse' : 'bg-ok')} />
               {killActive ? 'KILL SWITCH ACTIF' : health?.bot_state ?? '—'}
             </span>
-          </div>
-        </header>
-
-        <div className="p-3 space-y-3">
+          </>
+        }
+        bodyClassName="p-3 space-y-3"
+      >
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-3">
             <ArcGauge
               label="Daily Drawdown"
@@ -389,21 +402,22 @@ export function RiskView() {
               </div>
             </div>
           </div>
-        </div>
-      </div>
+      </CollapsibleSection>
 
-      <div className="grid grid-cols-1 xl:grid-cols-2 gap-3">
-        <div className="panel">
-          <header className="panel-header">
-            <div className="flex items-center gap-2">
-              <Lock className="w-4 h-4 text-mut" />
-              <h2 className="text-xs font-semibold uppercase tracking-wider">Seuils configurés (lecture seule)</h2>
-            </div>
+      <div className="grid grid-cols-1 xl:grid-cols-2 gap-3 items-start">
+        <CollapsibleSection
+          id="risk-thresholds"
+          icon={Lock}
+          title="Seuils configurés (lecture seule)"
+          defaultOpen={false}
+          badge={<span className="text-[10px] font-mono text-mut">{config ? '6+ seuils' : '—'}</span>}
+          meta={
             <span className="text-[10px] text-dim inline-flex items-center gap-1">
               <Lock className="w-3 h-3" /> source .env
             </span>
-          </header>
-          <div className="p-3 space-y-2">
+          }
+          bodyClassName="p-3 space-y-2"
+        >
             <div className="rounded-lg border border-line bg-panel/50 overflow-hidden">
               <ThresholdRow label="Max Drawdown (MAX_DRAWDOWN_PCT)" value={config ? `${config.max_drawdown_pct.toFixed(1)} %` : '—'} hint="Seuil peak-to-valley surveillé par RiskGuard (kill-switch dur, libération manuelle)" />
               <ThresholdRow label="Max Daily Loss (MAX_DAILY_LOSS_PCT)" value={config ? `${config.max_daily_loss_pct.toFixed(1)} %` : '—'} hint="Perte journalière max (doit rester < drawdown max) ; arrêt des entrées jusqu'au prochain jour UTC" />
@@ -438,17 +452,15 @@ export function RiskView() {
               L'édition des seuils depuis le dashboard a été retirée volontairement : les valeurs proviennent de <span className="font-mono">.env</span> et une
               écriture via l'API créait un <span className="font-mono">runtime_config.json</span> susceptible de diverger du fichier d'environnement.
             </p>
-          </div>
-        </div>
+        </CollapsibleSection>
 
-        <div className="panel">
-          <header className="panel-header">
-            <div className="flex items-center gap-2">
-              <History className="w-4 h-4 text-acc" />
-              <h2 className="text-xs font-semibold uppercase tracking-wider">Historique des déclenchements RiskGuard</h2>
-            </div>
-            <span className="text-[10px] font-mono text-mut">{triggers.length}</span>
-          </header>
+        <CollapsibleSection
+          id="risk-history"
+          icon={History}
+          title="Historique des déclenchements RiskGuard"
+          defaultOpen={false}
+          badge={<span className="text-[10px] font-mono text-mut">{triggers.length}</span>}
+        >
           <div className="max-h-[420px] overflow-y-auto scrollbar-thin">
             {triggers.length === 0 && (
               <div className="p-4 text-center text-[11px] text-dim">
@@ -472,7 +484,7 @@ export function RiskView() {
               })}
             </ul>
           </div>
-        </div>
+        </CollapsibleSection>
       </div>
 
       <div className="flex items-center gap-2 text-[10px] text-dim px-1">
