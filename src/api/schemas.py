@@ -3,6 +3,9 @@ from enum import Enum
 from typing import Any
 from pydantic import BaseModel, computed_field, field_validator, Field, ConfigDict, model_validator
 
+# Timeframes reellement alimentees par le bridge MT5 (voir bridge.TIMEFRAMES).
+TIMEFRAMES_SUPPORTED = frozenset({"M1", "M5", "M15", "H1", "H4", "D1"})
+
 
 class AccountMode(str, Enum):
     DEMO = "DEMO"
@@ -194,7 +197,10 @@ class BotConfigPayload(BaseModel):
     @field_validator("timeframe")
     @classmethod
     def _normalize_timeframe(cls, value: str) -> str:
-        return (value or "").strip().upper() or "M5"
+        normalized = (value or "").strip().upper() or "M5"
+        if normalized not in TIMEFRAMES_SUPPORTED:
+            raise ValueError(f"timeframe must be one of {', '.join(sorted(TIMEFRAMES_SUPPORTED))}")
+        return normalized
 
     @field_validator("sl_tp_profile")
     @classmethod
@@ -211,6 +217,16 @@ class BotConfigPayload(BaseModel):
                 "max_daily_loss_pct must be strictly lower than max_drawdown_pct "
                 f"(got max_daily_loss_pct={self.max_daily_loss_pct}, max_drawdown_pct={self.max_drawdown_pct})"
             )
+        pairs = (
+            ("stop_loss_points", self.stop_loss_points, "take_profit_points", self.take_profit_points),
+            ("metals_stop_loss_points", self.metals_stop_loss_points, "metals_take_profit_points", self.metals_take_profit_points),
+            ("crypto_stop_loss_points", self.crypto_stop_loss_points, "crypto_take_profit_points", self.crypto_take_profit_points),
+        )
+        for sl_name, sl_value, tp_name, tp_value in pairs:
+            if sl_value is None or tp_value is None:
+                continue
+            if float(tp_value) <= float(sl_value):
+                raise ValueError(f"{tp_name} must be strictly greater than {sl_name} (ratio R:R > 1)")
         return self
 
 

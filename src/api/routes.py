@@ -182,11 +182,17 @@ async def local_session(request: Request, response: Response) -> dict[str, str]:
     """Fournit le jeton API au dashboard local uniquement (boucle locale), pour eviter la saisie manuelle.
 
     Refuse si le serveur n'ecoute pas en boucle locale, si le client ou l'en-tete Host n'est pas
-    loopback (protection contre le DNS rebinding) ou si l'en-tete X-MSB-Client attendu est absent.
+    loopback (protection contre le DNS rebinding), si la requete est relayee par un proxy
+    (en-tetes X-Forwarded-For / Forwarded / X-Real-IP presents) ou si l'en-tete X-MSB-Client attendu
+    est absent.
     """
     from src.core.config import get_settings
 
     settings = get_settings()
+    proxied = any(
+        request.headers.get(header)
+        for header in ("x-forwarded-for", "forwarded", "x-real-ip", "x-forwarded-host")
+    )
     client_host = request.client.host if request.client else ""
     host_header = request.headers.get("host", "")
     is_local = (
@@ -195,7 +201,7 @@ async def local_session(request: Request, response: Response) -> dict[str, str]:
         and _is_loopback_host(host_header)
     )
     client_tag = request.headers.get("x-msb-client", "").strip().lower()
-    if not is_local or client_tag != "dashboard":
+    if proxied or not is_local or client_tag != "dashboard":
         raise HTTPException(status_code=403, detail="Local session bootstrap is restricted to loopback dashboard clients")
     token = configured_api_token()
     if token is None:
@@ -298,6 +304,39 @@ async def get_config() -> BotConfigPayload:
     return _provider.get_config()
 
 
+_RISK_ENVELOPE_FIELDS = (
+    "risk_per_trade_pct",
+    "max_daily_loss_pct",
+    "max_drawdown_pct",
+    "real_cent_max_lot",
+    "max_open_positions",
+    "max_positions_per_symbol",
+    "max_total_lots",
+    "max_strategy_lots",
+    "max_margin_usage_pct",
+    "max_spread_points",
+    "max_spread_points_metals",
+    "max_spread_points_crypto",
+)
+
+
+def _risk_envelope() -> dict[str, Any]:
+    """Plafonds de risque lus dans le ``.env`` (jamais dans le runtime deja applique).
+
+    L'API peut resserrer un plafond, jamais l'elargir : seule une modification du
+    ``.env`` (avec redemarrage) autorise un elargissement.
+    """
+    from src.core.config import Settings as _Settings
+
+    base = _Settings()
+    limits = {
+        name: float(getattr(base, name))
+        for name in _RISK_ENVELOPE_FIELDS
+        if getattr(base, name, None) is not None
+    }
+    return {"limits": limits, "allow_min_lot_override": bool(base.allow_min_lot_override)}
+
+
 @router.post("/api/config", response_model=BotConfigPayload, dependencies=[Depends(require_api_token)])
 async def set_config(config: BotConfigPayload) -> BotConfigPayload:
     current = _provider.get_config()
@@ -310,6 +349,21 @@ async def set_config(config: BotConfigPayload) -> BotConfigPayload:
     if changed_fields:
         raise HTTPException(status_code=403, detail="Les verrous de trading sont modifiables uniquement via .env")
     config = config.model_copy(update={name: getattr(current, name) for name in protected_fields})
+    envelope = _risk_envelope()
+    loosened = [
+        f"{name}={getattr(config, name)}>{ceiling}"
+        for name, ceiling in envelope["limits"].items()
+        if name in config.model_fields_set
+        and getattr(config, name, None) is not None
+        and float(getattr(config, name)) > ceiling + 1e-9
+    ]
+    if config.allow_min_lot_override and not envelope["allow_min_lot_override"]:
+        loosened.append("allow_min_lot_override=true")
+    if loosened:
+        raise HTTPException(
+            status_code=403,
+            detail="Élargissement de risque refusé via l'API (plafonds .env) : " + ", ".join(loosened),
+        )
     applied = await _provider.set_config(config)
     if not applied:
         # Le provider a refuse la configuration (ex. coherence RiskGuard) : ne rien
@@ -1123,8 +1177,20 @@ class RealTelemetryProvider(TelemetryProvider):
 
     async def close_all_positions(self) -> bool:
         positions = await self._orchestrator.broker.positions()
+        magic = int(getattr(self._settings, "magic_number", 0) or 0)
+        targets = [p for p in positions if int(getattr(p, "magic", 0) or 0) == magic]
+        skipped = len(positions) - len(targets)
+        if skipped:
+            # Les positions manuelles (magic 0) ou d'un autre expert ne sont jamais
+            # fermees par « Tout cloturer » : action explicite par ticket requise.
+            self._add_log(
+                LogLevel.INFO,
+                "Control",
+                f"{skipped} position(s) hors bot ignoree(s) par la cloture globale",
+                {"skipped": skipped, "bot_magic": magic},
+            )
         ok_all = True
-        for p in positions:
+        for p in targets:
             ok_all = await self.close_position(p.ticket) and ok_all
         return ok_all
 

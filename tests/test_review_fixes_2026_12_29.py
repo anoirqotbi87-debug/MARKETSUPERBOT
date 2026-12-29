@@ -4,18 +4,36 @@ Couverture :
 1. ``POST /api/config`` refuse une configuration rejetee par le moteur de risque :
    statut 409, aucun fichier ``runtime_config.json`` ecrit, aucun echo trompeur.
 2. ``POST /api/config`` renvoie l'etat reellement applique (``GET /api/config``).
-3. ``POST /api/control/reset-risk`` ne leve pas le kill-switch sans demande
+3. ``POST /api/config`` refuse tout elargissement des plafonds de risque au-dela
+   du ``.env`` (403).
+4. ``POST /api/control/reset-risk`` ne leve pas le kill-switch sans demande
    explicite (``deactivate_kill`` par defaut a ``false``).
-4. ``GET /api/health`` derive running/kill_switch/dry_run d'un seul snapshot.
+5. ``GET /api/health`` derive running/kill_switch/dry_run d'un seul snapshot.
+6. ``GET /api/local-session`` refuse une requete relayee par un proxy.
 """
 
 TEST_API_TOKEN = "review-token-0123456789abcdef0123456789"
 HEADERS = {"Authorization": f"Bearer {TEST_API_TOKEN}"}
+# Plafonds equivalents au .env de production (l'API ne peut que resserrer).
+ENVELOPE_ENV = {
+    "RISK_PER_TRADE_PCT": "0.5",
+    "MAX_DAILY_LOSS_PCT": "10.0",
+    "MAX_DRAWDOWN_PCT": "20.0",
+    "REAL_CENT_MAX_LOT": "0.01",
+    "MAX_OPEN_POSITIONS": "45",
+    "MAX_POSITIONS_PER_SYMBOL": "3",
+    "MAX_TOTAL_LOTS": "0.75",
+    "MAX_STRATEGY_LOTS": "0.10",
+    "MAX_MARGIN_USAGE_PCT": "30.0",
+    "MAX_SPREAD_POINTS": "700",
+}
 
 
 def _make_client(monkeypatch):
     monkeypatch.setenv("USE_FAKE_BROKER", "true")
     monkeypatch.setenv("API_ACCESS_TOKEN", TEST_API_TOKEN)
+    for key, value in ENVELOPE_ENV.items():
+        monkeypatch.setenv(key, value)
     from src.core.config import get_settings
 
     get_settings.cache_clear()
@@ -50,8 +68,7 @@ def test_config_refusal_is_not_persisted(monkeypatch, tmp_path):
 
         monkeypatch.setattr(routes_mod, "_provider", _RefusingProvider(baseline))
         payload = dict(current)
-        payload["max_daily_loss_pct"] = 50.0
-        payload["max_drawdown_pct"] = 80.0
+        payload["ml_confidence_threshold"] = 0.55
         response = client.post("/api/config", headers=HEADERS, json=payload)
 
         assert response.status_code == 409
@@ -73,6 +90,50 @@ def test_config_returns_applied_state(monkeypatch, tmp_path):
         assert response.json() == applied
         assert applied["max_daily_loss_pct"] == 5.0
         assert (tmp_path / "config" / "runtime_config.json").exists()
+
+
+def test_config_refuses_risk_envelope_expansion(monkeypatch, tmp_path):
+    """Tout plafond soumis au-dessus du .env doit etre refuse (403), sans ecriture."""
+    monkeypatch.chdir(tmp_path)
+    with _make_client(monkeypatch) as client:
+        current = client.get("/api/config", headers=HEADERS).json()
+        payload = dict(current)
+        payload["max_daily_loss_pct"] = 40.0
+        payload["max_drawdown_pct"] = 60.0
+        response = client.post("/api/config", headers=HEADERS, json=payload)
+
+        assert response.status_code == 403
+        assert "max_daily_loss_pct" in response.json()["detail"]
+        assert not (tmp_path / "config" / "runtime_config.json").exists()
+
+
+def test_local_session_rejects_proxied_requests(monkeypatch):
+    """Un en-tete de proxy (X-Forwarded-For / Forwarded / X-Real-IP) invalide le bootstrap."""
+    from src.api import routes as routes_mod
+
+    with _make_client(monkeypatch) as client:
+        # Force la condition loopback (le TestClient n'a pas d'adresse 127.0.0.1) pour
+        # isoler la seule regle testee ici : le rejet des en-tetes de proxy.
+        monkeypatch.setattr(routes_mod, "_is_loopback_host", lambda host: True)
+        direct = client.get("/api/local-session", headers={"X-MSB-Client": "dashboard"})
+        proxied = client.get(
+            "/api/local-session",
+            headers={"X-MSB-Client": "dashboard", "X-Forwarded-For": "203.0.113.10"},
+        )
+        forwarded = client.get(
+            "/api/local-session",
+            headers={"X-MSB-Client": "dashboard", "Forwarded": "for=203.0.113.10"},
+        )
+        real_ip = client.get(
+            "/api/local-session",
+            headers={"X-MSB-Client": "dashboard", "X-Real-IP": "203.0.113.10"},
+        )
+
+        assert direct.status_code == 200
+        assert direct.json() == {"token": TEST_API_TOKEN}
+        assert proxied.status_code == 403
+        assert forwarded.status_code == 403
+        assert real_ip.status_code == 403
 
 
 def test_reset_risk_requires_explicit_kill_clear(monkeypatch):

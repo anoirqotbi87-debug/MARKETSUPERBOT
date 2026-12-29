@@ -3,11 +3,20 @@
 Point d'entrée unique : les valeurs explicites fournies dans la requête
 priment ; sinon les points sont calibres pour la classe de l'actif via
 `Settings.points_for_symbol` (voir `src.core.asset_class`).
+
+`profile` (SL_TP_PROFILE) force la table de calibrage :
+- None / "AUTO" : calibrage par classe de l'instrument (defaut) ;
+- "FOREX" / "METALS" / "CRYPTO" : les valeurs par defaut sont celles de la
+  classe imposee, pour tous les symboles. Utile quand la classification
+  automatique est fausse (indices, symboles exotiques). Les points
+  explicites de la requete restent prioritaires.
 """
 
 import math
 
 from src.core.asset_class import calibrated_points
+
+_PROFILE_REPRESENTATIVE = {"FOREX": "EURUSD", "METALS": "XAUUSD", "CRYPTO": "BTCUSD"}
 
 
 def _explicit_points(value, name):
@@ -31,11 +40,18 @@ def _defaults_for(symbol, settings=None) -> tuple[float, float]:
     return calibrated_points(symbol, 150.0, 300.0)
 
 
+def _defaults_for_profile(symbol, profile, settings=None) -> tuple[float, float]:
+    representative = _PROFILE_REPRESENTATIVE.get(str(profile or "").strip().upper())
+    if representative is None:
+        return _defaults_for(symbol, settings)
+    return _defaults_for(representative, settings)
+
+
 def resolve_sl_tp_points(symbol, sl_points=None, tp_points=None, profile=None, settings=None) -> tuple[float, float]:
     sl_points = _explicit_points(sl_points, "sl_points")
     tp_points = _explicit_points(tp_points, "tp_points")
     if (sl_points is None or sl_points <= 0) or (tp_points is None or tp_points <= 0):
-        default_sl, default_tp = _defaults_for(symbol, settings)
+        default_sl, default_tp = _defaults_for_profile(symbol, profile, settings)
         if sl_points is None or sl_points <= 0:
             sl_points = default_sl
         if tp_points is None or tp_points <= 0:
