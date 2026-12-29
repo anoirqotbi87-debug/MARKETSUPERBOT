@@ -257,7 +257,7 @@ export function RiskView() {
               <ThresholdRow label="Risque par trade" value={config ? `${config.risk_per_trade_pct.toFixed(2)} %` : '—'} />
             </div>
             <div className="rounded-lg border border-line bg-panel/50 overflow-hidden">
-              <ThresholdRow label="Positions max (total / par symbole)" value={config ? `${config.max_open_positions} / ${config.max_positions_per_symbol}` : '—'} />
+              <ThresholdRow label="Positions max (total / par symbole)" value={config ? `${config.max_open_positions}${config.max_open_positions_auto ? ' (auto 3 × symboles)' : ''} / ${config.max_positions_per_symbol}` : '—'} />
               <ThresholdRow label="Lots max (total / réel cent)" value={config ? `${config.max_total_lots} / ${config.real_cent_max_lot}` : '—'} />
               <ThresholdRow label="Engine / Timeframe" value={config ? `${config.signal_engine_mode ?? '—'} · ${config.timeframe}` : '—'} />
               <ThresholdRow label="Profil SL/TP" value={config ? `${config.sl_tp_profile} (${config.stop_loss_points}/${config.take_profit_points} pts)` : '—'} />

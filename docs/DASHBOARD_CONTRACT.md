@@ -202,6 +202,7 @@ risk_per_trade_pct: float = 0.5
 max_daily_loss_pct: float = 2.0
 max_drawdown_pct: float = 5.0
 max_open_positions: int = 3
+max_open_positions_auto: bool | None = None  # None = ne pas modifier (set_config) ; true = total = max_positions_per_symbol x symboles actifs ; GET /api/config renvoie le total effectif
 max_positions_per_symbol: int = 1
 max_total_lots: float = 0.10
 max_margin_usage_pct: float = 30.0
