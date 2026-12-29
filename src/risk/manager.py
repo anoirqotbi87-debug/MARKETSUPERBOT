@@ -15,9 +15,20 @@ log = logging.getLogger(__name__)
 
 
 class RiskManager:
+    KILL_REASON_MANUAL = "manual"
+    KILL_REASON_DAILY_LOSS = "max_daily_loss"
+    KILL_REASON_DRAWDOWN = "max_drawdown"
+    KILL_REASONS = {KILL_REASON_MANUAL, KILL_REASON_DAILY_LOSS, KILL_REASON_DRAWDOWN}
+    # Raisons "auto" (RiskGuard) : le kill-switch est un arret de la journee UTC et
+    # expire au changement de jour (ancres reinitialisees). Un kill manuel reste permanent.
+    AUTO_KILL_REASONS = {KILL_REASON_DAILY_LOSS, KILL_REASON_DRAWDOWN}
+
     def __init__(self, settings, state_path: str | None = None):
         self.s = settings
         self.kill_switch = False
+        self.kill_reason: str | None = None
+        self.kill_auto_cleared = False
+        self.kill_auto_cleared_reason: str | None = None
         self.day_start_equity: float | None = None
         self.peak_equity: float | None = None
         self._anchor_date = None
@@ -32,6 +43,7 @@ class RiskManager:
             # Restauration immediate (fail-closed) : le kill-switch persiste ne doit jamais
             # etre oublie entre deux demarrages, meme avant le premier update_day.
             self.kill_switch = True
+            self.kill_reason = self._saved_state.get("kill_reason") or self.KILL_REASON_MANUAL
             log.warning("KILL SWITCH restored from persisted risk state")
 
     @staticmethod
@@ -69,7 +81,16 @@ class RiskManager:
             kill_switch = data.get("kill_switch", False)
             if not isinstance(kill_switch, bool):
                 raise ValueError("invalid risk state kill_switch")
-            return {"account": account_key, "date": anchor_date, "day_start_equity": day_start, "peak_equity": peak, "kill_switch": kill_switch}
+            kill_reason = data.get("kill_reason")
+            if kill_switch:
+                if kill_reason is None:
+                    # Etats herites (sans raison) : kill manuel = permanent (fail-closed).
+                    kill_reason = self.KILL_REASON_MANUAL
+                elif not isinstance(kill_reason, str) or kill_reason not in self.KILL_REASONS:
+                    raise ValueError("invalid risk state kill_reason")
+            else:
+                kill_reason = None
+            return {"account": account_key, "date": anchor_date, "day_start_equity": day_start, "peak_equity": peak, "kill_switch": kill_switch, "kill_reason": kill_reason}
         except (OSError, KeyError, TypeError, ValueError) as exc:
             self._state_error = True
             log.warning("Risk state invalid: %s", exc)
@@ -87,6 +108,7 @@ class RiskManager:
         self.peak_equity = self._saved_state["peak_equity"]
         if self._saved_state.get("kill_switch"):
             self.kill_switch = True
+            self.kill_reason = self._saved_state.get("kill_reason") or self.KILL_REASON_MANUAL
 
     def _save_state(self, account: AccountState) -> None:
         if self._state_path is None or self._state_error or self._anchor_date is None:
@@ -102,6 +124,7 @@ class RiskManager:
             "day_start_equity": self.day_start_equity,
             "peak_equity": self.peak_equity,
             "kill_switch": bool(self.kill_switch),
+            "kill_reason": self.kill_reason if self.kill_switch else None,
         }
         if payload == self._last_saved_payload:
             return
@@ -120,13 +143,17 @@ class RiskManager:
             return
         self._save_state(self._last_account)
 
-    def activate_kill(self) -> None:
+    def activate_kill(self, reason: str = "manual") -> None:
+        if reason not in self.KILL_REASONS:
+            reason = self.KILL_REASON_MANUAL
         self.kill_switch = True
+        self.kill_reason = reason
         log.warning("KILL SWITCH activated")
         self._persist_now()
 
     def deactivate_kill(self) -> None:
         self.kill_switch = False
+        self.kill_reason = None
         self._persist_now()
 
     def reset_anchors(self, account: AccountState | None = None, *, clear_kill: bool = False) -> dict:
@@ -151,8 +178,11 @@ class RiskManager:
         self._restore_attempted = True
         self._saved_state = None
         self._last_saved_payload = None
+        self.kill_auto_cleared = False
+        self.kill_auto_cleared_reason = None
         if clear_kill:
             self.kill_switch = False
+            self.kill_reason = None
         if self._state_path is not None:
             # Un reset explicite doit pouvoir reecrire un etat corrompu ou illisible.
             self._state_error = False
@@ -186,6 +216,16 @@ class RiskManager:
         if rolled:
             self.peak_equity = account.equity
             self.external_trades_today = 0
+            if self.kill_switch and self.kill_reason in self.AUTO_KILL_REASONS:
+                # Kill-switch declenche par RiskGuard (perte journaliere / drawdown) :
+                # il expire avec la journee UTC puisque les ancres sont reinitialisees.
+                # Un kill manuel (ou herite sans raison) reste actif jusqu'a action explicite.
+                cleared_reason = self.kill_reason
+                self.kill_switch = False
+                self.kill_reason = None
+                self.kill_auto_cleared = True
+                self.kill_auto_cleared_reason = cleared_reason
+                log.warning("Kill switch auto-cleared at UTC day rollover (reason=%s)", cleared_reason)
         if self.peak_equity is None or account.equity > self.peak_equity:
             self.peak_equity = account.equity
         self._anchor_date = today
