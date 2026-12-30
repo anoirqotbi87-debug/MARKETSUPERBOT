@@ -28,13 +28,16 @@ du dashboard ; le choix est mémorisé dans `%LOCALAPPDATA%\MarketSuperBot\langu
 Sans fichier de langue, le logiciel suit la langue de Windows (français → FR, toute autre → EN).
 
 Alternative sans installation : téléchargez `MarketSuperBot-Portable.zip`, décompressez-le où vous voulez
-et lancez `MarketSuperBot.exe` dans le dossier `MarketSuperBot`.
+(par exemple sur le Bureau) puis ouvrez le dossier `MarketSuperBot-Portable` et lancez `MarketSuperBot.exe`.
+Ne décompressez pas le zip directement dans un dossier qui contient déjà l'installateur : gardez son dossier `MarketSuperBot-Portable`.
 
 ## 3. Premier lancement
 
 1. Si vous avez choisi le **mode réel** : ouvrez MetaTrader 5, connectez-vous à votre compte, laissez-le ouvert.
 2. Double-cliquez sur le raccourci **MarketSuperBot**.
 3. L'assistant pose une seule question : **Simulation** ou **Compte réel MT5**.
+   Elle est posée **à chaque lancement** : rien ne démarre tant que vous n'avez pas cliqué,
+   et le mode réel n'est jamais lancé automatiquement (une confirmation est toujours demandée).
 
 | Mode | Ce que fait le bot | Ce qu'il faut |
 | --- | --- | --- |
@@ -50,7 +53,10 @@ et lancez `MarketSuperBot.exe` dans le dossier `MarketSuperBot`.
 ## 4. Utilisation quotidienne
 
 - Le lendemain : ouvrez MetaTrader 5 (mode réel), puis double-cliquez sur **MarketSuperBot**.
-  Le bot redémarre dans le dernier mode choisi et rouvre le dashboard.
+  La fenêtre vous redemande le mode : cliquez sur **Démarrer en simulation** ou sur
+  **Démarrer avec mon compte MT5 connecté (réel)** (confirmation demandée). Le dashboard se rouvre ensuite.
+- Si la fenêtre ne s'ouvre pas, un message d'erreur s'affiche (journal : `%LOCALAPPDATA%\MarketSuperBot\logs\launcher.log`) ;
+  vous pouvez toujours démarrer sans fenêtre avec `MarketSuperBot.exe --no-gui --mode simulation`.
 - Pour arrêter : bouton **Arrêter le bot et quitter** (ou fermer la fenêtre).
 - Les réglages fins (symboles, risque, etc.) se font dans l'onglet de configuration du dashboard.
   Ils sont conservés dans `%LOCALAPPDATA%\MarketSuperBot`.

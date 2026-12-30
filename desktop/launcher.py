@@ -2,19 +2,20 @@
 
 Ce script est l'entrypoint de l'application packagée (PyInstaller). Il :
 1. choisit le dossier de données utilisateur (%LOCALAPPDATA%\\MarketSuperBot) ;
-2. au premier lancement, affiche un assistant minimal : Simulation ou Compte réel MT5 ;
+2. a chaque lancement, affiche l'assistant minimal : Simulation ou Compte réel MT5
+   (aucun demarrage automatique : le mode est toujours choisi par l'utilisateur) ;
 3. génère un fichier .env sans secret (jeton API aléatoire, garde-fous actifs) ;
 4. démarre le serveur local sur 127.0.0.1 uniquement et ouvre le dashboard ;
 5. affiche une petite fenêtre avec l'état et un bouton Arrêter.
 
 Options utiles (tests / support) :
   --check                 vérifie le bundle (dashboard présent, imports OK) puis quitte
-  --mode simulation|real  force le mode sans passer par l'assistant
+  --mode simulation|real  mode du lanceur sans interface (--no-gui) ; sans cette option : simulation
   --data-dir PATH         dossier de données utilisateur (défaut %LOCALAPPDATA%\\MarketSuperBot)
   --port N                port HTTP local (défaut 8000, sinon premier port libre)
   --no-browser            n'ouvre pas le navigateur
   --no-gui                démarre sans fenêtre Tk et reste au premier plan (console/CI)
-  --setup                 réaffiche l'assistant de choix de mode
+  --setup                 (compatibilite) l'assistant est de toute facon toujours affiche
   --lang fr|en            force la langue de l'interface (prioritaire sur language.txt)
 
 Langue de l'interface (FR / EN) : --lang > variable MSB_UI_LANG > fichier
@@ -39,7 +40,7 @@ import webbrowser
 from pathlib import Path
 
 APP_NAME = "MarketSuperBot"
-APP_VERSION = "1.1.0"
+APP_VERSION = "1.1.1"
 DEFAULT_PORT = 8000
 HEALTH_TIMEOUT_S = 180.0
 ENV_FILE_NAME = ".env"
@@ -378,6 +379,15 @@ def read_launch_mode(env_text: str | None) -> str | None:
     return None
 
 
+def resolve_headless_mode(cli_mode: str | None) -> str:
+    """Mode du lanceur sans interface (--no-gui) : uniquement sur demande explicite.
+
+    Sans --mode, le lanceur sans interface demarre toujours en simulation : le mode
+    memorise dans .env n'est jamais reutilise automatiquement (jamais de reel implicite).
+    """
+    return cli_mode if cli_mode in ("simulation", "real") else "simulation"
+
+
 def valid_token(token: str | None) -> bool:
     return bool(token) and len(token) >= 32 and " " not in token
 
@@ -619,13 +629,11 @@ def _run_gui(data_dir: Path, args: argparse.Namespace) -> int:
     import tkinter as tk
     from tkinter import filedialog, messagebox
 
-    env_path = data_dir / ENV_FILE_NAME
-    existing = env_path.read_text(encoding="utf-8") if env_path.exists() else ""
-    saved_mode = None if args.setup else read_launch_mode(existing)
+    # Aucun demarrage automatique : meme si .env decrit un mode (y compris "real"),
+    # l'assistant demande toujours a l'utilisateur de choisir Simulation ou Compte reel MT5.
     state: dict[str, object] = {
-        "mode": args.mode or saved_mode,
-        "server": None,
-        "port": None,
+        "mode": None,
+        "server": None,        "port": None,
         "running_mode": None,
         "lang": resolve_ui_language(getattr(args, "lang", None), data_dir),
         "gen": 0,
@@ -883,8 +891,6 @@ def _run_gui(data_dir: Path, args: argparse.Namespace) -> int:
 
     root.protocol("WM_DELETE_WINDOW", on_close)
     render()
-    if state["mode"] in ("simulation", "real"):
-        root.after(150, lambda: start_mode(str(state["mode"])))
     root.mainloop()
     return 0
 
@@ -923,9 +929,7 @@ def _run_check(data_dir: Path, output: Path | None, lang: str | None = None) -> 
 
 
 def _run_headless(data_dir: Path, args: argparse.Namespace) -> int:
-    env_path = data_dir / ENV_FILE_NAME
-    existing = env_path.read_text(encoding="utf-8") if env_path.exists() else ""
-    mode = args.mode or read_launch_mode(existing) or "simulation"
+    mode = resolve_headless_mode(getattr(args, "mode", None))
     mt5_path = detect_mt5_path() or DEFAULT_MT5_PATH
     port = args.port or DEFAULT_PORT
     if not port_is_free(port):
@@ -967,6 +971,46 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def startup_error_text(lang: str | None, error: str, log_path: str) -> str:
+    """Message affiche si la fenetre Tk n'a pas pu demarrer (FR/EN)."""
+    if normalize_lang(lang) == "en":
+        return (
+            "The MarketSuperBot window could not start.\n\n"
+            f"{error}\n\n"
+            f"Log file: {log_path}\n\n"
+            "You can still start the bot without its window:\n"
+            "  MarketSuperBot.exe --no-gui --mode simulation"
+        )
+    return (
+        "La fenetre MarketSuperBot n'a pas pu demarrer.\n\n"
+        f"{error}\n\n"
+        f"Journal : {log_path}\n\n"
+        "Vous pouvez quand meme demarrer le bot sans sa fenetre :\n"
+        "  MarketSuperBot.exe --no-gui --mode simulation"
+    )
+
+
+def _show_startup_error(data_dir: Path, exc: BaseException) -> None:
+    """Affiche une erreur explicite quand l'interface ne demarre pas (pas de bascule silencieuse)."""
+    try:
+        _setup_logging(data_dir)
+    except Exception:
+        pass
+    log.error("Echec de l'interface graphique : %s: %s", type(exc).__name__, exc)
+    message = startup_error_text(
+        resolve_ui_language(None, data_dir),
+        f"{type(exc).__name__}: {exc}",
+        str(data_dir / "logs" / "launcher.log"),
+    )
+    _safe_print(message)
+    try:
+        import ctypes
+
+        ctypes.windll.user32.MessageBoxW(None, message, APP_NAME, 0x10)
+    except Exception:
+        pass
+
+
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     data_dir = resolve_data_dir(args.data_dir)
@@ -978,9 +1022,9 @@ def main(argv: list[str] | None = None) -> int:
         return _run_headless(data_dir, args)
     try:
         return _run_gui(data_dir, args)
-    except Exception:
-        log.exception("Erreur GUI, bascule en mode headless")
-        return _run_headless(data_dir, args)
+    except Exception as exc:
+        _show_startup_error(data_dir, exc)
+        return 1
 
 
 def _has_display() -> bool:

@@ -1,7 +1,7 @@
 ; Script Inno Setup 6 de l'installeur Windows MarketSuperBot.
 ;
 ; Prerequis : PyInstaller a produit ..\dist\MarketSuperBot\MarketSuperBot.exe
-; Compilation : ISCC.exe desktop\installer.iss /DMyAppVersion=1.1.0
+; Compilation : ISCC.exe desktop\installer.iss /DMyAppVersion=1.1.1
 ; Sortie      : release\MarketSuperBot-Setup.exe (installation par utilisateur, sans droits admin)
 ;
 ; Langue : l'installeur est traduit en francais et en anglais (choix a l'ouverture de
@@ -9,7 +9,7 @@
 ; (uniquement si ce fichier n'existe pas encore) ; le lanceur et le dashboard la lisent.
 
 #ifndef MyAppVersion
-  #define MyAppVersion "1.1.0"
+  #define MyAppVersion "1.1.1"
 #endif
 
 #define MyAppName "MarketSuperBot"
