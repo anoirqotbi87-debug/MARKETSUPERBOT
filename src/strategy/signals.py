@@ -124,6 +124,11 @@ class StrategyEngine:
             if reject:
                 side = None
                 reason += f" {reject}"
+            else:
+                cost_reject = self._cost_reject(spread_pts, atr_value if atr_valid else None, spec)
+                if cost_reject:
+                    side = None
+                    reason += f" {cost_reject}"
 
         entry = None
         sl_points = None
@@ -195,6 +200,26 @@ class StrategyEngine:
         start = 0 if start < 0 else (23 if start > 23 else start)
         if not in_session(bar_hour(df), start, end):
             return "outside_session"
+        return None
+
+    def _cost_reject(self, spread_pts: float, atr_value, spec) -> str | None:
+        """Filtre de cout relatif : refuse une entree dont le spread mange trop d'ATR.
+
+        Neutre tant que ``signal_max_spread_atr_pct`` vaut 0 (defaut). Active, il
+        exige ``spread <= pct % de l'ATR`` (memes unites : points de prix) et
+        echoue ferme (aucune entree) si l'ATR n'est pas exploitable.
+        """
+        limit = _finite_float(getattr(self.s, "signal_max_spread_atr_pct", 0.0), 0.0)
+        if limit <= 0:
+            return None
+        if atr_value is None or not math.isfinite(float(atr_value)) or float(atr_value) <= 0:
+            return "spread_cost_unavailable"
+        atr_pts = _atr_points(spec, atr_value)
+        if atr_pts <= 0:
+            return "spread_cost_unavailable"
+        cost_pct = 100.0 * float(spread_pts) / atr_pts
+        if cost_pct > limit:
+            return f"spread_cost_too_high {cost_pct:.1f}%>{limit:.1f}%"
         return None
 
     def _stops(self, symbol: str, side: Side, entry: float, atr_value, spec) -> tuple[float | None, float | None]:

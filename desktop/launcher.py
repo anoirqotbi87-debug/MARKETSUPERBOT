@@ -460,6 +460,7 @@ def build_env_text(mode: str, port: int, token: str, mt5_path: str | None) -> st
         "SIGNAL_H1_TREND_FILTER=true",
         "SIGNAL_SESSION_START_HOUR=7",
         "SIGNAL_SESSION_END_HOUR=17",
+        "SIGNAL_MAX_SPREAD_ATR_PCT=0",
         "ONE_ENTRY_PER_SYMBOL_PER_BAR=true",
         "LOSS_COOLDOWN_MINUTES=15",
         "RECONCILE_BLOCK_MINUTES=15",

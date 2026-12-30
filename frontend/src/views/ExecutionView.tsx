@@ -41,6 +41,7 @@ interface PipelineNode {
 
 const REJECTION_GLOSSARY: Array<{ code: string; plain: string }> = [
   { code: 'spread_too_high', plain: "Le coût d'entrée est trop élevé (écart achat/vente anormal) : le bot préfère attendre un meilleur moment." },
+  { code: 'spread_cost_too_high', plain: "Le spread représente une part trop importante de la variation habituelle du prix (ATR) : l'entrée coûterait plus qu'elle ne peut rapporter, le bot attend un moment moins cher." },
   { code: 'kill_switch_active', plain: "Le disjoncteur de sécurité bloque les nouvelles entrées après une perte ou un drawdown excessif. Les positions ouvertes restent gérées normalement." },
   { code: 'bot_paused', plain: "Les nouvelles entrées sont suspendues (pause manuelle ou après réinitialisation). Un clic sur Start les réautorise." },
   { code: 'ml_confidence_low', plain: "Le signal est trop incertain : le modèle n'atteint pas le niveau de confiance minimum configuré." },
@@ -90,6 +91,7 @@ const REASON_TITLES: Record<string, string> = {
   h1_trend_conflict: 'Tendance H1 opposée',
   outside_session: 'Hors plage horaire',
   spread_too_high: 'Spread trop large',
+  spread_cost_too_high: 'Spread trop cher / ATR',
   rr_below_min: 'Gain potentiel insuffisant (RR)',
   stops_invalid: 'Stop loss / take profit invalides',
   insufficient_bars: 'Pas assez de bougies',
