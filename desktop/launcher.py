@@ -28,7 +28,9 @@ from __future__ import annotations
 import argparse
 import json
 import logging
+import math
 import os
+import random
 import secrets
 import socket
 import sys
@@ -40,7 +42,7 @@ import webbrowser
 from pathlib import Path
 
 APP_NAME = "MarketSuperBot"
-APP_VERSION = "1.1.1"
+APP_VERSION = "1.2.0"
 DEFAULT_PORT = 8000
 HEALTH_TIMEOUT_S = 180.0
 ENV_FILE_NAME = ".env"
@@ -79,6 +81,15 @@ def resource_dir() -> Path:
     if bundle:
         return Path(bundle)
     return repo_root()
+
+
+def assets_dir() -> Path:
+    """Assets du lanceur (logo, fond) : assets du bundle, sinon desktop/assets en execution source."""
+    candidates = [resource_dir() / "assets", repo_root() / "desktop" / "assets"]
+    for candidate in candidates:
+        if candidate.is_dir():
+            return candidate
+    return candidates[0]
 
 
 def find_frontend_dir() -> Path:
@@ -166,6 +177,12 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
             "et que vous acceptez le risque ?"
         ),
         "confirm_close": "Fermer cette fenêtre arrête le bot.\nVoulez-vous vraiment quitter ?",
+        "card_sim_title": "Démarrer en simulation",
+        "card_real_title": "Démarrer avec mon compte MT5 connecté",
+        "chip_recommended": "RECOMMANDÉ",
+        "chip_live": "RÉEL",
+        "no_autostart_note": "Le mode est toujours demandé à chaque lancement — rien ne démarre automatiquement.",
+        "footer_local": "100 % local · 127.0.0.1 · aucun mot de passe stocké",
     },
     "en": {
         "subtitle": "Startup wizard — no command line, no code.",
@@ -219,6 +236,12 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
             "and that you accept the risk?"
         ),
         "confirm_close": "Closing this window stops the bot.\nDo you really want to quit?",
+        "card_sim_title": "Start in simulation",
+        "card_real_title": "Start with my connected MT5 account",
+        "chip_recommended": "RECOMMENDED",
+        "chip_live": "LIVE",
+        "no_autostart_note": "The mode is always requested at every launch — nothing starts automatically.",
+        "footer_local": "100% local · 127.0.0.1 · no password stored",
     },
 }
 
@@ -602,10 +625,404 @@ def _safe_print(message: str) -> None:
         pass
 
 
-# --------------------------------------------------------------------------- assistant Tk
+# --------------------------------------------------------------------------- assistant Tk (Canvas)
+# Memes jetons de couleur que le dashboard (frontend/src/index.css).
+THEME = {
+    "bg": "#090C10",
+    "card": "#11161F",
+    "panel": "#0D1219",
+    "line": "#1A2230",
+    "line_strong": "#263243",
+    "txt": "#E6EDF3",
+    "mut": "#8B98A9",
+    "dim": "#5B6676",
+    "ok": "#10B981",
+    "bad": "#EF4444",
+    "warn": "#F59E0B",
+    "acc": "#3B82F6",
+}
+LAUNCHER_W, LAUNCHER_H = 740, 540
+ANIM_MS = 50
+
+
+def hex_to_rgb(color: str) -> tuple[int, int, int]:
+    """Convertit une couleur hex (#rgb ou #rrggbb) en composantes 0..255."""
+    value = str(color).strip().lstrip("#")
+    if len(value) == 3:
+        value = "".join(ch * 2 for ch in value)
+    return int(value[0:2], 16), int(value[2:4], 16), int(value[4:6], 16)
+
+
+def rgb_to_hex(rgb: tuple[float, float, float]) -> str:
+    r, g, b = (max(0, min(255, int(round(v)))) for v in rgb)
+    return f"#{r:02X}{g:02X}{b:02X}"
+
+
+def blend_color(color_a: str, color_b: str, t: float) -> str:
+    """Melange lineaire de deux couleurs hex (t=0 -> color_a, t=1 -> color_b)."""
+    t = max(0.0, min(1.0, float(t)))
+    ra, ga, ba = hex_to_rgb(color_a)
+    rb, gb, bb = hex_to_rgb(color_b)
+    return rgb_to_hex((ra + (rb - ra) * t, ga + (gb - ga) * t, ba + (bb - ba) * t))
+
+
+def rounded_rect_points(x1: float, y1: float, x2: float, y2: float, radius: float, steps: int = 6) -> list[float]:
+    """Points d'un polygone Tk approchant un rectangle aux coins arrondis."""
+    x1, x2 = min(float(x1), float(x2)), max(float(x1), float(x2))
+    y1, y2 = min(float(y1), float(y2)), max(float(y1), float(y2))
+    r = max(0.0, min(float(radius), (x2 - x1) / 2.0, (y2 - y1) / 2.0))
+    if r <= 0.0:
+        return [x1, y1, x2, y1, x2, y2, x1, y2]
+    points: list[float] = []
+    corners = (
+        (x1 + r, y1 + r, 180.0, 270.0),
+        (x2 - r, y1 + r, 270.0, 360.0),
+        (x2 - r, y2 - r, 0.0, 90.0),
+        (x1 + r, y2 - r, 90.0, 180.0),
+    )
+    for cx, cy, start, end in corners:
+        for i in range(steps + 1):
+            angle = math.radians(start + (end - start) * i / steps)
+            points += [cx + r * math.cos(angle), cy + r * math.sin(angle)]
+    return points
+
+
+def _button_style(**overrides: str) -> dict[str, str]:
+    """Palette d'un bouton/carte du lanceur (surchargeable par variante)."""
+    style = {
+        "fill": THEME["card"],
+        "hover": "#1A2230",
+        "press": THEME["panel"],
+        "outline": THEME["line"],
+        "outline_hover": THEME["line_strong"],
+        "text": THEME["txt"],
+        "text_hover": "#FFFFFF",
+        "title": THEME["txt"],
+        "title_hover": "#FFFFFF",
+        "hint": THEME["mut"],
+        "hint_hover": "#C7D2DE",
+        "accent": THEME["acc"],
+        "accent_hover": THEME["acc"],
+        "icon_bg": THEME["panel"],
+        "icon_line": THEME["line_strong"],
+        "chevron": THEME["dim"],
+        "chevron_hover": THEME["acc"],
+    }
+    style.update(overrides)
+    return style
+
+
+def _gen_candles(seed: int = 7, count: int = 72) -> list[tuple[float, float, float, float]]:
+    """Serie de bougies normalisees (open, high, low, close dans 0..1), deterministe."""
+    rng = random.Random(seed)
+    price = 0.0
+    raw: list[tuple[float, float, float, float]] = []
+    for _ in range(count):
+        drift = rng.uniform(-0.55, 0.62)
+        open_ = price
+        close = price + drift
+        high = max(open_, close) + rng.uniform(0.0, 0.35)
+        low = min(open_, close) - rng.uniform(0.0, 0.35)
+        raw.append((open_, high, low, close))
+        price = close
+    lo = min(c[2] for c in raw)
+    hi = max(c[1] for c in raw)
+    span = max(hi - lo, 1e-6)
+    return [((o - lo) / span, (h - lo) / span, (l - lo) / span, (cl - lo) / span) for o, h, l, cl in raw]
+
+
+class _LauncherFx:
+    """Animation « trading » du fond : bougies qui defilent, ligne de prix, particules."""
+
+    STEP_PX = 13
+    SPEED = 0.45
+    BODY_W = 7
+
+    def __init__(self, canvas, x1: float, x2: float, base_y: float, height: float, *, seed: int = 7):
+        self.canvas = canvas
+        self.x1, self.x2 = float(x1), float(x2)
+        self.base_y = float(base_y)
+        self.height = float(height)
+        self.offset = 0.0
+        self.tick_count = 0
+        self.candles = _gen_candles(seed=seed, count=72)
+        self.count = max(4, int((self.x2 - self.x1) // self.STEP_PX) + 2)
+        self.body_up, self.wick_up = "#16564A", "#1F6E5E"
+        self.body_down, self.wick_down = "#55262D", "#70343E"
+        self.line_color, self.dot_color, self.halo_color = "#1F4B85", "#3B82F6", "#173459"
+        tags = ("fx",)
+        c = canvas
+        rng = random.Random(seed + 101)
+        self.particles: list[list[float | int]] = []
+        for _ in range(16):
+            x = self.x1 + rng.random() * (self.x2 - self.x1)
+            y = base_y - rng.random() * (height + 26)
+            r = rng.choice((1.0, 1.0, 1.5, 2.0))
+            color = rng.choice(("#182A44", "#16332E", "#1B2334"))
+            item = c.create_oval(x - r, y - r, x + r, y + r, fill=color, outline="", tags=tags)
+            self.particles.append([x, y, -0.06 - rng.random() * 0.16, r, item])
+        self.wicks: list[int] = []
+        self.bodies: list[int] = []
+        for _ in range(self.count):
+            self.wicks.append(c.create_line(0, 0, 0, 0, width=1, fill=self.wick_up, tags=tags, state="hidden"))
+            self.bodies.append(c.create_rectangle(0, 0, 0, 0, width=0, fill=self.body_up, outline="", tags=tags, state="hidden"))
+        self.line = c.create_line(0, 0, 0, 0, fill=self.line_color, width=2, tags=tags, state="hidden")
+        self.halo = c.create_oval(0, 0, 0, 0, fill=self.halo_color, outline="", tags=tags, state="hidden")
+        self.dot = c.create_oval(0, 0, 0, 0, fill=self.dot_color, outline="", tags=tags, state="hidden")
+
+    def step(self) -> None:
+        self.tick_count += 1
+        self.offset = (self.offset + self.SPEED) % self.STEP_PX
+        c = self.canvas
+        n = len(self.candles)
+        line_points: list[float] = []
+        dot_xy: tuple[float, float] | None = None
+        for idx in range(self.count):
+            wick = self.wicks[idx]
+            body = self.bodies[idx]
+            x = self.x1 + idx * self.STEP_PX - self.offset
+            cx = x + self.STEP_PX / 2.0
+            if x + self.STEP_PX < self.x1 or cx > self.x2:
+                c.itemconfigure(wick, state="hidden")
+                c.itemconfigure(body, state="hidden")
+                continue
+            o, h, l, cl = self.candles[idx % n]
+            up = cl >= o
+            top = self.base_y - h * self.height
+            bot = self.base_y - l * self.height
+            c.coords(wick, cx, top, cx, bot)
+            c.itemconfigure(wick, fill=self.wick_up if up else self.wick_down, state="normal")
+            yo = self.base_y - o * self.height
+            yc = self.base_y - cl * self.height
+            y_top, y_bot = (yo, yc) if yo <= yc else (yc, yo)
+            if y_bot - y_top < 2.0:
+                y_bot = y_top + 2.0
+            c.coords(body, cx - self.BODY_W / 2.0, y_top, cx + self.BODY_W / 2.0, y_bot)
+            c.itemconfigure(body, fill=self.body_up if up else self.body_down, state="normal")
+            if cx >= self.x1:
+                line_points += [cx, yc]
+                dot_xy = (cx, yc)
+        if len(line_points) >= 4:
+            c.coords(self.line, *line_points)
+            c.itemconfigure(self.line, state="normal")
+        else:
+            c.itemconfigure(self.line, state="hidden")
+        if dot_xy is not None:
+            dx, dy = dot_xy
+            dx = min(dx, self.x2 - 10.0)
+            c.coords(self.dot, dx - 3, dy - 3, dx + 3, dy + 3)
+            c.coords(self.halo, dx - 7, dy - 7, dx + 7, dy + 7)
+            c.itemconfigure(self.dot, state="normal")
+            c.itemconfigure(self.halo, state="normal")
+        span = max(1.0, self.x2 - self.x1)
+        top_limit = self.base_y - self.height - 30.0
+        for p in self.particles:
+            p[0] = float(p[0]) - 0.12
+            p[1] = float(p[1]) + float(p[2])
+            if p[1] < top_limit:
+                p[1] = self.base_y + 4.0
+                p[0] = self.x1 + (float(p[0]) * 7.3 % span)
+            if p[0] < self.x1:
+                p[0] = self.x2
+            r = float(p[3])
+            c.coords(int(p[4]), float(p[0]) - r, float(p[1]) - r, float(p[0]) + r, float(p[1]) + r)
+
+
+class _CanvasButton:
+    """Bouton ou carte moderne dessine sur un Canvas Tk (coins arrondis, survol anime)."""
+
+    def __init__(self, canvas, box, command, style, *, radius: float = 12, content: dict | None = None):
+        self.canvas = canvas
+        self.x1, self.y1, self.x2, self.y2 = (float(v) for v in box)
+        self.command = command
+        self.style = style
+        self.radius = radius
+        self.content = content or {}
+        self.kind = str(self.content.get("kind", "button"))
+        self.level = 0.0
+        self.target = 0.0
+        self.pressed = False
+        self.enabled = True
+        self._tag = f"btn{id(self)}"
+        self.items: dict[str, int] = {}
+        self._accent_parts: list[int] = []
+        self._build()
+        self._bind()
+        self.apply()
+
+    # -- construction -------------------------------------------------------
+    def _build(self) -> None:
+        c = self.canvas
+        tags = ("ui", self._tag)
+        self.items["body"] = c.create_polygon(
+            rounded_rect_points(self.x1, self.y1, self.x2, self.y2, self.radius),
+            fill=self.style["fill"], outline=self.style["outline"], width=1, tags=tags,
+        )
+        if self.kind == "card":
+            self._build_card(tags)
+        else:
+            self.items["text"] = c.create_text(
+                (self.x1 + self.x2) / 2.0, (self.y1 + self.y2) / 2.0,
+                text=str(self.content.get("text", "")), fill=self.style["text"],
+                font=self.content.get("font", ("Segoe UI", 10, "bold")), tags=tags,
+            )
+
+    def _build_card(self, tags: tuple[str, ...]) -> None:
+        c = self.canvas
+        style = self.style
+        content = self.content
+        x1, y1, x2, y2 = self.x1, self.y1, self.x2, self.y2
+        cy = (y1 + y2) / 2.0
+        strip = c.create_polygon(
+            rounded_rect_points(x1 + 1, y1 + 14, x1 + 6, y2 - 14, 2),
+            fill=style["accent"], outline="", tags=tags,
+        )
+        self.items["strip"] = strip
+        self._accent_parts.append(strip)
+        ib = (x1 + 22, cy - 22, x1 + 66, cy + 22)
+        self.items["icon_box"] = c.create_polygon(
+            rounded_rect_points(*ib, 12), fill=style["icon_bg"], outline=style["icon_line"], width=1, tags=tags,
+        )
+        icx, icy = (ib[0] + ib[2]) / 2.0, cy
+        icon = str(content.get("icon", "play"))
+        if icon == "play":
+            self._accent_parts.append(c.create_polygon(
+                icx - 5, icy - 8, icx + 9, icy, icx - 5, icy + 8,
+                fill=style["accent"], outline="", tags=tags,
+            ))
+        else:  # trois mini-bougies
+            for dx, top, bottom in ((-10, icy + 1, icy + 10), (-1, icy - 10, icy + 9), (8, icy - 2, icy + 10)):
+                self._accent_parts.append(c.create_line(icx + dx, top - 4, icx + dx, bottom + 3, width=1, fill=style["accent"], tags=tags))
+                self._accent_parts.append(c.create_rectangle(icx + dx - 3, top, icx + dx + 3, bottom, width=0, fill=style["accent"], outline="", tags=tags))
+        tx = x1 + 84
+        self.items["title"] = c.create_text(
+            tx, cy - 15, text=str(content.get("title", "")), anchor="w",
+            fill=style["title"], font=("Segoe UI", 13, "bold"), tags=tags,
+        )
+        hint_w = max(120.0, x2 - tx - 150.0)
+        self.items["hint"] = c.create_text(
+            tx, cy + 3, text=str(content.get("hint", "")), anchor="nw", justify="left",
+            fill=style["hint"], font=("Segoe UI", 9), width=hint_w, tags=tags,
+        )
+        chip = str(content.get("chip", ""))
+        if chip:
+            try:
+                from tkinter import font as tkfont
+
+                chip_w = tkfont.Font(family="Segoe UI", size=8, weight="bold").measure(chip) + 20
+            except Exception:
+                chip_w = len(chip) * 7 + 20
+            cw = float(max(54, chip_w))
+            cx2 = x2 - 20.0
+            cx1 = cx2 - cw
+            self.items["chip_box"] = c.create_polygon(
+                rounded_rect_points(cx1, y1 + 14, cx2, y1 + 36, 11),
+                fill=str(content.get("chip_fill", "#0C2B22")),
+                outline=str(content.get("chip_line", "#1D6B55")), width=1, tags=tags,
+            )
+            self.items["chip_text"] = c.create_text(
+                (cx1 + cx2) / 2.0, y1 + 25, text=chip,
+                fill=str(content.get("chip_text", "#34D399")), font=("Segoe UI", 8, "bold"), tags=tags,
+            )
+        chevron = content.get("chevron")
+        if chevron is not None:
+            chx, chy = float(chevron[0]), float(chevron[1])
+            self.items["chevron"] = c.create_line(
+                chx - 4, chy - 8, chx + 4, chy, chx - 4, chy + 8,
+                fill=style["chevron"], width=2, capstyle="round", joinstyle="round", tags=tags,
+            )
+
+    # -- evenements ---------------------------------------------------------
+    def _bind(self) -> None:
+        c = self.canvas
+        c.tag_bind(self._tag, "<Enter>", self._on_enter)
+        c.tag_bind(self._tag, "<Leave>", self._on_leave)
+        c.tag_bind(self._tag, "<Button-1>", self._on_press)
+        c.tag_bind(self._tag, "<ButtonRelease-1>", self._on_release)
+
+    def _contains(self, event) -> bool:
+        if event is None:
+            return True
+        return self.x1 <= float(event.x) <= self.x2 and self.y1 <= float(event.y) <= self.y2
+
+    def _on_enter(self, _event=None) -> None:
+        if not self.enabled:
+            return
+        self.target = 1.0
+        try:
+            self.canvas.configure(cursor="hand2")
+        except Exception:
+            pass
+
+    def _on_leave(self, _event=None) -> None:
+        self.target = 0.0
+        self.pressed = False
+        try:
+            self.canvas.configure(cursor="")
+            self.apply()
+        except Exception:
+            pass
+
+    def _on_press(self, _event=None) -> None:
+        if not self.enabled:
+            return
+        self.pressed = True
+        self.apply()
+
+    def _on_release(self, event=None) -> None:
+        was = self.pressed
+        self.pressed = False
+        try:
+            self.apply()
+        except Exception:
+            pass
+        if was and self.enabled and self._contains(event):
+            self.command()
+
+    # -- rendu --------------------------------------------------------------
+    def apply(self) -> None:
+        c = self.canvas
+        style = self.style
+        lvl = self.level
+        accent = blend_color(style["accent"], style.get("accent_hover", style["accent"]), lvl)
+        if self.pressed:
+            body_fill, body_outline = style["press"], style["outline_hover"]
+        else:
+            body_fill = blend_color(style["fill"], style["hover"], lvl)
+            body_outline = blend_color(style["outline"], style["outline_hover"], lvl)
+        c.itemconfigure(self.items["body"], fill=body_fill, outline=body_outline, width=2 if self.pressed else 1)
+        for part in self._accent_parts:
+            c.itemconfigure(part, fill=accent)
+        if "text" in self.items:
+            c.itemconfigure(self.items["text"], fill=blend_color(style["text"], style["text_hover"], lvl))
+            return
+        c.itemconfigure(self.items["icon_box"], outline=blend_color(style["icon_line"], accent, lvl),
+                        fill=blend_color(style["icon_bg"], accent, 0.10 * lvl))
+        c.itemconfigure(self.items["title"], fill=blend_color(style["title"], style["title_hover"], lvl))
+        c.itemconfigure(self.items["hint"], fill=blend_color(style["hint"], style["hint_hover"], lvl))
+        if "chevron" in self.items:
+            c.itemconfigure(self.items["chevron"], fill=blend_color(style["chevron"], style["chevron_hover"], lvl))
+
+    def step(self) -> None:
+        if self.level == self.target:
+            return
+        delta = self.target - self.level
+        if abs(delta) < 0.03:
+            self.level = self.target
+        else:
+            self.level += delta * 0.38
+        self.apply()
+
+    def dispose(self) -> None:
+        try:
+            self.canvas.delete(self._tag)
+        except Exception:
+            pass
+
+
 def _apply_window_icon(root, state: dict[str, object]) -> None:
     """Applique le logo MarketSuperBot comme icone de fenetre / barre des taches."""
-    assets = resource_dir() / "assets"
+    assets = assets_dir()
     ico = assets / "logo.ico"
     png = assets / "logo-256.png"
     applied = False
@@ -635,40 +1052,61 @@ def _run_gui(data_dir: Path, args: argparse.Namespace) -> int:
     # l'assistant demande toujours a l'utilisateur de choisir Simulation ou Compte reel MT5.
     state: dict[str, object] = {
         "mode": None,
-        "server": None,        "port": None,
+        "server": None, "port": None,
         "running_mode": None,
         "lang": resolve_ui_language(getattr(args, "lang", None), data_dir),
         "gen": 0,
         "browser_opened": False,
+        "_images": {},
+        "_buttons": [],
+        "_fx": None,
+        "_status": None,
+        "_closed": False,
+        "_tick_id": None,
     }
     stop_event = threading.Event()
 
     root = tk.Tk()
-    root.configure(bg="#0b0f14")
-    root.geometry("640x450")
-    root.minsize(580, 430)
+    root.title(f"{APP_NAME} {APP_VERSION}")
+    root.configure(bg=THEME["bg"])
     root.resizable(False, False)
+    try:
+        root.update_idletasks()
+        sw, sh = root.winfo_screenwidth(), root.winfo_screenheight()
+        px = max(0, (sw - LAUNCHER_W) // 2)
+        py = max(0, (sh - LAUNCHER_H) // 3)
+        root.geometry(f"{LAUNCHER_W}x{LAUNCHER_H}+{px}+{py}")
+    except tk.TclError:
+        root.geometry(f"{LAUNCHER_W}x{LAUNCHER_H}")
     _apply_window_icon(root, state)
+
+    canvas = tk.Canvas(root, width=LAUNCHER_W, height=LAUNCHER_H, bg=THEME["bg"], highlightthickness=0, bd=0)
+    canvas.pack(fill="both", expand=True)
 
     def t(key: str, **fmt: object) -> str:
         return ui_text(str(state["lang"]), key, **fmt)
 
-    def style_button(parent, text, command, bg="#1f6feb", fg="#ffffff"):
-        return tk.Button(
-            parent,
-            text=text,
-            command=command,
-            bg=bg,
-            fg=fg,
-            activebackground="#2f81f7",
-            activeforeground="#ffffff",
-            relief="flat",
-            bd=0,
-            padx=18,
-            pady=10,
-            font=("Segoe UI", 10, "bold"),
-            cursor="hand2",
-        )
+    def load_image(name: str):
+        images = state["_images"]
+        assert isinstance(images, dict)
+        if name in images:
+            return images[name]
+        img = None
+        try:
+            path = assets_dir() / name
+            if path.is_file():
+                img = tk.PhotoImage(file=str(path))
+        except Exception:
+            img = None
+        images[name] = img
+        return img
+
+    def add_button(box, command, style, *, radius: float = 12, content: dict | None = None) -> _CanvasButton:
+        button = _CanvasButton(canvas, box, command, style, radius=radius, content=content)
+        buttons = state["_buttons"]
+        assert isinstance(buttons, list)
+        buttons.append(button)
+        return button
 
     def stop_server():
         server = state.get("server")
@@ -677,78 +1115,107 @@ def _run_gui(data_dir: Path, args: argparse.Namespace) -> int:
         state["server"] = None
         stop_event.clear()
 
-    def show_wizard(body):
-        for widget in body.winfo_children():
-            widget.destroy()
-        tk.Label(
-            body,
-            text=t("wizard_q"),
-            bg="#0b0f14",
-            fg="#e6edf3",
-            font=("Segoe UI", 12, "bold"),
-            anchor="w",
-        ).pack(fill="x", pady=(0, 8))
-        tk.Label(
-            body,
-            text=t("wizard_steps"),
-            bg="#0b0f14",
-            fg="#c9d1d9",
-            font=("Segoe UI", 10),
-            justify="left",
-            anchor="w",
-        ).pack(fill="x", pady=(0, 16))
-        style_button(body, t("btn_sim"), choose_simulation, bg="#238636").pack(fill="x")
-        tk.Label(
-            body,
-            text=t("sim_hint"),
-            bg="#0b0f14",
-            fg="#8b949e",
-            font=("Segoe UI", 8),
-            anchor="w",
-        ).pack(fill="x", pady=(4, 14))
-        style_button(body, t("btn_real"), choose_real, bg="#9e6a03").pack(fill="x")
-        tk.Label(
-            body,
-            text=t("real_hint"),
-            bg="#0b0f14",
-            fg="#8b949e",
-            font=("Segoe UI", 8),
-            justify="left",
-            anchor="w",
-        ).pack(fill="x", pady=(4, 0))
+    def draw_header() -> None:
+        canvas.create_rectangle(28, 74, LAUNCHER_W - 28, 75, fill=THEME["line"], outline="", tags=("ui",))
+        logo = load_image("logo-64.png")
+        if logo is not None:
+            try:
+                small = logo.subsample(2, 2)
+                state["_logo_small"] = small
+                canvas.create_image(28, 20, anchor="nw", image=small, tags=("ui",))
+            except Exception:
+                pass
+        canvas.create_text(68, 21, text=APP_NAME.upper(), anchor="nw", fill=THEME["txt"], font=("Segoe UI", 15, "bold"), tags=("ui",))
+        canvas.create_text(68, 44, text=t("subtitle"), anchor="nw", fill=THEME["mut"], font=("Segoe UI", 9), tags=("ui",))
+        # selecteur de langue segmente FR / EN
+        lx2 = LAUNCHER_W - 28
+        lx1 = lx2 - 108
+        canvas.create_polygon(rounded_rect_points(lx1, 20, lx2, 48, 10), fill=THEME["panel"], outline=THEME["line"], width=1, tags=("ui",))
+        for i, code in enumerate(SUPPORTED_LANGS):
+            active = state["lang"] == code
+            bx1 = lx1 + 4 + i * 52
+            if active:
+                palette = {
+                    "fill": THEME["acc"], "hover": "#4A8DF8", "press": "#2563EB",
+                    "outline": THEME["acc"], "outline_hover": "#60A5FA",
+                    "text": "#FFFFFF", "text_hover": "#FFFFFF",
+                }
+            else:
+                palette = {
+                    "fill": THEME["panel"], "hover": "#1A2230", "press": THEME["panel"],
+                    "outline": THEME["panel"], "outline_hover": "#263243",
+                    "text": THEME["mut"], "text_hover": THEME["txt"],
+                }
+            add_button(
+                (bx1, 23, bx1 + 48, 45), lambda c=code: choose_language(c), _button_style(**palette), radius=8,
+                content={"text": code.upper(), "font": ("Consolas", 9, "bold")},
+            )
 
-    def show_status(body, mode: str, port: int):
-        gen = state["gen"]
-        for widget in body.winfo_children():
-            widget.destroy()
-        is_sim = mode == "simulation"
-        badge_bg = "#0f5132" if is_sim else "#7c2d12"
-        badge_fg = "#7ee787" if is_sim else "#ffa657"
-        tk.Label(
-            body,
-            text=t("badge_sim" if is_sim else "badge_real"),
-            bg=badge_bg,
-            fg=badge_fg,
-            font=("Segoe UI", 9, "bold"),
-            padx=10,
-            pady=6,
-        ).pack(anchor="w")
-        status_label = tk.Label(body, text=t("starting"), bg="#0b0f14", fg="#e6edf3", font=("Segoe UI", 12, "bold"), anchor="w")
-        status_label.pack(fill="x", pady=(16, 4))
-        detail = tk.Label(
-            body,
-            text=t("status_detail"),
-            bg="#0b0f14",
-            fg="#8b949e",
-            font=("Segoe UI", 9),
-            justify="left",
-            anchor="w",
+    def draw_footer() -> None:
+        canvas.create_text(28, 520, text=t("footer_local"), anchor="nw", fill=THEME["dim"], font=("Segoe UI", 8), tags=("ui",))
+        canvas.create_text(LAUNCHER_W - 28, 520, text=f"{APP_NAME} v{APP_VERSION}", anchor="ne", fill=THEME["dim"], font=("Consolas", 8), tags=("ui",))
+
+    def draw_wizard() -> None:
+        canvas.create_text(28, 92, text=t("wizard_q"), anchor="nw", fill=THEME["txt"], font=("Segoe UI", 17, "bold"), tags=("ui",))
+        canvas.create_text(28, 124, text=t("wizard_steps"), anchor="nw", fill=THEME["mut"], font=("Segoe UI", 9), width=684, tags=("ui",))
+        sim_style = _button_style(
+            fill="#0F1E1B", hover="#12291F", press="#0C1A17",
+            outline="#1D4A3F", outline_hover=THEME["ok"],
+            accent=THEME["ok"], accent_hover="#34D399",
+            icon_bg="#0A1513", icon_line="#1D4A3F",
+            chevron=THEME["dim"], chevron_hover=THEME["ok"],
         )
-        detail.pack(fill="x")
-        url = dashboard_url(port, str(state["lang"]))
-        tk.Label(body, text=url, bg="#0b0f14", fg="#58a6ff", font=("Consolas", 10), anchor="w").pack(fill="x", pady=(12, 14))
-        buttons = tk.Frame(body, bg="#0b0f14")
-        buttons.pack(fill="x", pady=(4, 0))
+        add_button((28, 170, LAUNCHER_W - 28, 282), choose_simulation, sim_style, radius=14, content={
+            "kind": "card", "icon": "play", "title": t("card_sim_title"), "hint": t("sim_hint"),
+            "chip": t("chip_recommended"), "chip_fill": "#0C2B22", "chip_line": "#1D6B55", "chip_text": "#34D399",
+            "chevron": (LAUNCHER_W - 28 - 30, 226),
+        })
+        real_style = _button_style(
+            fill="#1D1810", hover="#282012", press="#15110B",
+            outline="#5A4218", outline_hover=THEME["warn"],
+            accent=THEME["warn"], accent_hover="#FBBF24",
+            icon_bg="#140F08", icon_line="#5A4218",
+            chevron=THEME["dim"], chevron_hover=THEME["warn"],
+        )
+        add_button((28, 294, LAUNCHER_W - 28, 422), choose_real, real_style, radius=14, content={
+            "kind": "card", "icon": "candles", "title": t("card_real_title"), "hint": t("real_hint"),
+            "chip": t("chip_live"), "chip_fill": "#2B1D0B", "chip_line": "#7A5316", "chip_text": "#FBBF24",
+            "chevron": (LAUNCHER_W - 28 - 30, 358),
+        })
+        canvas.create_text(28, 434, text=t("no_autostart_note"), anchor="nw", fill=THEME["dim"], font=("Segoe UI", 8), tags=("ui",))
+
+    def draw_status(mode: str, port: int) -> None:
+        gen = int(state["gen"])
+        is_sim = mode == "simulation"
+        badge = t("badge_sim" if is_sim else "badge_real")
+        try:
+            from tkinter import font as tkfont
+
+            badge_w = float(tkfont.Font(family="Segoe UI", size=9, weight="bold").measure(badge) + 28)
+        except Exception:
+            badge_w = float(len(badge) * 7 + 28)
+        canvas.create_polygon(
+            rounded_rect_points(28, 90, 28 + badge_w, 116, 13),
+            fill="#0B2A21" if is_sim else "#2A1D0B",
+            outline="#155E4B" if is_sim else "#7A5316", width=1, tags=("ui",),
+        )
+        canvas.create_text(
+            28 + badge_w / 2.0, 103, text=badge, fill="#34D399" if is_sim else "#FBBF24",
+            font=("Segoe UI", 9, "bold"), tags=("ui",),
+        )
+        dot = canvas.create_oval(29, 141, 39, 151, fill=THEME["acc"], outline="", tags=("ui",))
+        title = canvas.create_text(48, 146, text=t("starting"), anchor="w", fill=THEME["txt"], font=("Segoe UI", 18, "bold"), tags=("ui",))
+        detail = canvas.create_text(
+            28, 174, text=t("status_detail"), anchor="nw", justify="left",
+            fill=THEME["mut"], font=("Segoe UI", 9), width=684, tags=("ui",),
+        )
+        canvas.create_polygon(
+            rounded_rect_points(28, 232, LAUNCHER_W - 28, 272, 12),
+            fill=THEME["panel"], outline="#1E293B", width=1, tags=("ui",),
+        )
+        canvas.create_text(44, 252, text=dashboard_url(port, str(state["lang"])), anchor="w", fill="#60A5FA", font=("Consolas", 10), tags=("ui",))
+        canvas.create_polygon(rounded_rect_points(28, 292, LAUNCHER_W - 28, 298, 3), fill=THEME["card"], outline="", tags=("ui",))
+        bar_fill = canvas.create_polygon(rounded_rect_points(28, 292, LAUNCHER_W - 28, 298, 3), fill=THEME["acc"], outline="", tags=("ui",))
 
         def open_dashboard():
             webbrowser.open(dashboard_url(port, str(state["lang"])))
@@ -758,76 +1225,155 @@ def _run_gui(data_dir: Path, args: argparse.Namespace) -> int:
                 return
             stop_server()
             state["running_mode"] = None
-            show_wizard(body)
+            render()
 
         def quit_app():
             stop_server()
-            root.destroy()
+            shutdown()
 
-        style_button(buttons, t("btn_open"), open_dashboard, bg="#238636").pack(side="left")
-        style_button(buttons, t("btn_change_mode"), change_mode, bg="#30363d").pack(side="left", padx=(10, 0))
-        style_button(buttons, t("btn_quit"), quit_app, bg="#8b2c2c").pack(side="right")
+        add_button((28, 330, 262, 382), open_dashboard, _button_style(
+            fill="#059669", hover="#10B981", press="#047857", outline="#059669", outline_hover="#34D399",
+            text="#FFFFFF", text_hover="#FFFFFF",
+        ), radius=12, content={"text": t("btn_open"), "font": ("Segoe UI", 10, "bold")})
+        add_button((274, 330, 452, 382), change_mode, _button_style(), radius=12, content={
+            "text": t("btn_change_mode"), "font": ("Segoe UI", 10, "bold"),
+        })
+        add_button((464, 330, LAUNCHER_W - 28, 382), quit_app, _button_style(
+            fill=THEME["card"], hover="#2A1416", press="#1A0D0F", outline="#3A1D20", outline_hover=THEME["bad"],
+            text="#F87171", text_hover="#FCA5A5",
+        ), radius=12, content={"text": t("btn_quit"), "font": ("Segoe UI", 10, "bold")})
+
+        state["_status"] = {
+            "gen": gen, "port": port, "phase": "starting", "t": 0,
+            "items": {"dot": dot, "title": title, "detail": detail, "bar": bar_fill},
+        }
+
+        def set_phase(phase: str, **fmt: object) -> None:
+            st = state.get("_status")
+            if not isinstance(st, dict) or st.get("gen") != gen or state["gen"] != gen:
+                return
+            st["phase"] = phase
+            items = st["items"]
+            assert isinstance(items, dict)
+            if phase == "ready":
+                canvas.itemconfigure(items["title"], text=t("ready"), fill=THEME["ok"])
+                canvas.itemconfigure(items["detail"], text=t("ready_detail"))
+                canvas.coords(items["bar"], *rounded_rect_points(28, 292, LAUNCHER_W - 28, 298, 3))
+                canvas.itemconfigure(items["bar"], fill=THEME["ok"], state="normal")
+            elif phase == "timeout":
+                canvas.itemconfigure(items["title"], text=t("timeout"), fill=THEME["bad"])
+                canvas.itemconfigure(items["detail"], text=t("timeout_detail", **fmt))
+                canvas.coords(items["bar"], *rounded_rect_points(28, 292, LAUNCHER_W - 28, 298, 3))
+                canvas.itemconfigure(items["bar"], fill=THEME["bad"], state="normal")
 
         def poll_ready():
             if state["gen"] != gen or stop_event.is_set():
                 return
             if health_ok(port):
-                status_label.config(text=t("ready"), fg="#7ee787")
-                detail.config(text=t("ready_detail"))
+                set_phase("ready")
                 if not args.no_browser and not state.get("browser_opened"):
                     state["browser_opened"] = True
                     webbrowser.open(dashboard_url(port, str(state["lang"])))
                 return
             started_at = float(state.get("_started_at") or time.time())
             if time.time() - started_at > HEALTH_TIMEOUT_S:
-                status_label.config(text=t("timeout"), fg="#ff7b72")
-                detail.config(text=t("timeout_detail", log=str(data_dir / "logs" / "bot.log")))
+                set_phase("timeout", log=str(data_dir / "logs" / "bot.log"))
                 return
             root.after(500, poll_ready)
 
         root.after(300, poll_ready)
 
+    def animate_status() -> None:
+        st = state.get("_status")
+        if not isinstance(st, dict):
+            return
+        items = st.get("items")
+        if not isinstance(items, dict):
+            return
+        phase = st.get("phase")
+        st["t"] = int(st.get("t", 0)) + 1
+        tsec = int(st["t"]) * ANIM_MS / 1000.0
+        if phase == "starting":
+            wave = 0.5 + 0.5 * math.sin(tsec * 6.0)
+            r = 4.0 + 1.8 * wave
+            canvas.coords(items["dot"], 34 - r, 146 - r, 34 + r, 146 + r)
+            canvas.itemconfigure(items["dot"], fill=blend_color(THEME["acc"], "#93C5FD", wave))
+            frac = (tsec * 0.42) % 1.0
+            left, right, seg = 28.0, float(LAUNCHER_W - 28), 170.0
+            x = left + frac * (right - left + seg) - seg
+            a, b = max(left, x), min(right, x + seg)
+            if b - a > 6.0:
+                canvas.coords(items["bar"], *rounded_rect_points(a, 292, b, 298, 3))
+                canvas.itemconfigure(items["bar"], fill=THEME["acc"], state="normal")
+            else:
+                canvas.itemconfigure(items["bar"], state="hidden")
+        elif phase == "ready":
+            canvas.coords(items["dot"], 30, 142, 38, 150)
+            canvas.itemconfigure(items["dot"], fill=THEME["ok"])
+        elif phase == "timeout":
+            canvas.coords(items["dot"], 30, 142, 38, 150)
+            canvas.itemconfigure(items["dot"], fill=THEME["bad"])
+
+    def shutdown() -> None:
+        if state.get("_closed"):
+            return
+        state["_closed"] = True
+        tick_id = state.get("_tick_id")
+        if tick_id:
+            try:
+                root.after_cancel(tick_id)
+            except Exception:
+                pass
+        # La destruction est differee au tour d'inactivite de Tk : detruire la racine depuis
+        # un callback tag_bind (<ButtonRelease-1>) est un cas limite qui peut corrompre Tcl.
+        def destroy_root() -> None:
+            try:
+                root.destroy()
+            except Exception:
+                pass
+
+        try:
+            root.after_idle(destroy_root)
+        except Exception:
+            destroy_root()
+
+    def tick() -> None:
+        if state.get("_closed"):
+            return
+        try:
+            fx = state.get("_fx")
+            if isinstance(fx, _LauncherFx):
+                fx.step()
+            buttons = state.get("_buttons")
+            if isinstance(buttons, list):
+                for button in buttons:
+                    button.step()
+            animate_status()
+            state["_tick_id"] = root.after(ANIM_MS, tick)
+        except tk.TclError:
+            return
+
     def render():
         """(Re)construit toute la fenetre dans la langue courante."""
         state["gen"] = int(state["gen"]) + 1
-        for child in root.winfo_children():
-            child.destroy()
-        root.title(f"{APP_NAME} {APP_VERSION}")
-        container = tk.Frame(root, bg="#0b0f14", padx=26, pady=22)
-        container.pack(fill="both", expand=True)
-
-        header = tk.Frame(container, bg="#0b0f14")
-        header.pack(fill="x")
-        tk.Label(header, text=APP_NAME, bg="#0b0f14", fg="#e6edf3", font=("Segoe UI", 20, "bold"), anchor="w").pack(side="left")
-        lang_box = tk.Frame(header, bg="#0b0f14")
-        lang_box.pack(side="right", pady=(6, 0))
-        for code in SUPPORTED_LANGS:
-            active = state["lang"] == code
-            tk.Button(
-                lang_box,
-                text=code.upper(),
-                command=lambda c=code: choose_language(c),
-                bg="#1f6feb" if active else "#161b22",
-                fg="#ffffff" if active else "#8b949e",
-                activebackground="#2f81f7",
-                activeforeground="#ffffff",
-                relief="flat",
-                bd=0,
-                padx=9,
-                pady=3,
-                font=("Consolas", 9, "bold"),
-                cursor="hand2",
-            ).pack(side="left", padx=(4, 0))
-
-        tk.Label(container, text=t("subtitle"), bg="#0b0f14", fg="#8b949e", font=("Segoe UI", 9), anchor="w").pack(fill="x", pady=(2, 14))
-        body = tk.Frame(container, bg="#0b0f14")
-        body.pack(fill="both", expand=True)
+        state["_buttons"] = []
+        state["_status"] = None
+        canvas.delete("all")
+        canvas.configure(cursor="")
+        image = load_image("launcher_bg.png")
+        if image is not None:
+            canvas.create_image(0, 0, anchor="nw", image=image, tags=("bg",))
+        else:
+            canvas.create_rectangle(0, 0, LAUNCHER_W, LAUNCHER_H, fill=THEME["bg"], outline="", tags=("bg",))
+        state["_fx"] = _LauncherFx(canvas, 28, LAUNCHER_W - 28, 494, 32)
+        draw_header()
         running_mode = state.get("running_mode")
         port = state.get("port")
         if running_mode in ("simulation", "real") and port:
-            show_status(body, str(running_mode), int(port))
+            draw_status(str(running_mode), int(port))
         else:
-            show_wizard(body)
+            draw_wizard()
+        draw_footer()
 
     def choose_language(code: str):
         norm = normalize_lang(code) or DEFAULT_LANG
@@ -887,12 +1433,15 @@ def _run_gui(data_dir: Path, args: argparse.Namespace) -> int:
             start_mode("real")
 
     def on_close():
+        if state.get("_closed"):
+            return
         if messagebox.askokcancel(APP_NAME, t("confirm_close")):
             stop_server()
-            root.destroy()
+            shutdown()
 
     root.protocol("WM_DELETE_WINDOW", on_close)
     render()
+    state["_tick_id"] = root.after(ANIM_MS, tick)
     root.mainloop()
     return 0
 
@@ -904,7 +1453,8 @@ def _run_check(data_dir: Path, output: Path | None, lang: str | None = None) -> 
         "app": APP_NAME,
         "version": APP_VERSION,
         "ui_language": lang or resolve_ui_language(None, data_dir),
-        "assets_ok": (resource_dir() / "assets" / "logo.ico").is_file(),
+        "assets_ok": (assets_dir() / "logo.ico").is_file(),
+        "background_ok": (assets_dir() / "launcher_bg.png").is_file(),
         "frozen": bool(getattr(sys, "frozen", False)),
         "resource_dir": str(resource_dir()),
         "data_dir": str(data_dir),
