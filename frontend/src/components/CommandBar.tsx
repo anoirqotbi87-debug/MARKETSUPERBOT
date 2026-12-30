@@ -4,6 +4,7 @@ import { useTelemetryStore } from '@/store/useTelemetryStore';
 import { api } from '@/services/api';
 import { cn, formatLag, formatUtcDateTime, utcClock } from '@/lib/format';
 import { useUtcNow } from '@/hooks/useUtcNow';
+import { tf, tr } from '@/lib/i18n';
 
 type ConfirmMode = 'activate' | 'deactivate';
 
@@ -63,15 +64,15 @@ function KillConfirmModal({
         <div className="flex items-center justify-between px-4 h-11 border-b border-line">
           <div className="flex items-center gap-2">
             <ShieldAlert className={cn('w-4 h-4', activating ? 'text-bad' : 'text-warn')} />
-            <h2 id="kill-confirm-title" className="text-sm font-semibold">{activating ? 'Activer le Kill Switch' : 'Réinitialiser le Kill Switch'}</h2>
+            <h2 id="kill-confirm-title" className="text-sm font-semibold">{activating ? tr('Activer le Kill Switch') : tr('Réinitialiser le Kill Switch')}</h2>
           </div>
           <button
             type="button"
             onClick={onCancel}
             disabled={busy}
-            aria-label="Fermer la fenêtre de confirmation"
+            aria-label={tr('Fermer la fenêtre de confirmation')}
             className="inline-flex items-center justify-center w-7 h-7 rounded text-mut hover:text-txt hover:bg-white/[0.06] transition-colors disabled:opacity-40"
-            title="Fermer (Échap)"
+            title={tr('Fermer (Échap)')}
           >
             <X className="w-4 h-4" />
           </button>
@@ -80,35 +81,35 @@ function KillConfirmModal({
           {activating ? (
             <>
               <p>
-                Toute nouvelle entrée sera bloquée immédiatement et le bot passera en état{' '}
+                {tr('Toute nouvelle entrée sera bloquée immédiatement et le bot passera en état')}{' '}
                 <span className="text-bad font-mono">KILL_SWITCH_ACTIVE</span>.
               </p>
               <p>
-                Les positions ouvertes <span className="text-txt font-medium">ne sont pas fermées automatiquement</span> par le kill-switch.
-                Vérifiez-les et clôturez-les manuellement si nécessaire.
+                {tr('Les positions ouvertes')} <span className="text-txt font-medium">{tr('ne sont pas fermées automatiquement')}</span>{' '}
+                {tr('par le kill-switch. Vérifiez-les et clôturez-les manuellement si nécessaire.')}
               </p>
             </>
           ) : (
             <>
               <p>
-                Le kill-switch est réarmé, mais le bot reste en <span className="text-warn font-mono">PAUSE</span> : aucune nouvelle entrée ne
-                reprendra avant un clic explicite sur <span className="text-txt font-medium">Start</span>.
+                {tr('Le kill-switch est réarmé, mais le bot reste en')} <span className="text-warn font-mono">PAUSE</span>
+                {tr(': aucune nouvelle entrée ne reprendra avant un clic explicite sur')} <span className="text-txt font-medium">Start</span>.
               </p>
               <div className="rounded-lg border border-line bg-panel p-2.5 font-mono text-[11px] space-y-1">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-dim">Drawdown max (cumulé)</span>
+                  <span className="text-dim">{tr('Drawdown max (cumulé)')}</span>
                   <span className={ddOver ? 'text-bad font-semibold' : 'text-txt'}>
                     {maxDd !== null ? `${maxDd.toFixed(2)}%` : '—'} / seuil {maxDdThreshold !== null ? `${maxDdThreshold.toFixed(1)}%` : '—'}
                   </span>
                 </div>
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-dim">Perte journalière</span>
+                  <span className="text-dim">{tr('Perte journalière')}</span>
                   <span className={dailyOver ? 'text-bad font-semibold' : 'text-txt'}>
                     {dailyDd !== null ? `${dailyDd.toFixed(2)}%` : '—'} / seuil {dailyThreshold !== null ? `${dailyThreshold.toFixed(1)}%` : '—'}
                   </span>
                 </div>
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-dim">Équité actuelle</span>
+                  <span className="text-dim">{tr('Équité actuelle')}</span>
                   <span className="text-txt">{account ? `${account.equity_raw.toFixed(2)} ${account.currency}` : '—'}</span>
                 </div>
               </div>
@@ -120,41 +121,38 @@ function KillConfirmModal({
                   className="mt-0.5 accent-acc"
                 />
                 <span className="text-[11px]">
-                  Remettre aussi les compteurs de risque à zéro (ancres journalière / pic = équité actuelle). Recommandé si un seuil est
-                  dépassé, sinon le RiskGuard re-déclenchera le kill-switch. Les positions ouvertes ne sont ni fermées ni modifiées.
+                  {tr('Remettre aussi les compteurs de risque à zéro (ancres journalière / pic = équité actuelle). Recommandé si un seuil est dépassé, sinon le RiskGuard re-déclenchera le kill-switch. Les positions ouvertes ne sont ni fermées ni modifiées.')}
                 </span>
               </label>
               {resetAnchors ? (
                 <p>
-                  Les ancres seront fixées à l'équité actuelle : le drawdown repart de zéro et le RiskGuard ne re-déclenchera pas
-                  immédiatement. Le bot reste en pause jusqu'à <span className="text-txt font-medium">Start</span>.
+                  {tr("Les ancres seront fixées à l'équité actuelle : le drawdown repart de zéro et le RiskGuard ne re-déclenchera pas immédiatement. Le bot reste en pause jusqu'à")} <span className="text-txt font-medium">Start</span>.
                 </p>
               ) : (
                 <p>
-                  Le RiskGuard réévalue ces seuils en continu : si un seuil est encore dépassé, le kill-switch se redéclenchera automatiquement.
+                  {tr('Le RiskGuard réévalue ces seuils en continu : si un seuil est encore dépassé, le kill-switch se redéclenchera automatiquement.')}
                 </p>
               )}
               {!resetAnchors && rearmLikely && (
                 <p className="rounded-md border border-bad/35 bg-bad/10 px-2.5 py-2 text-bad" role="alert">
-                  Seuil actuellement dépassé. Le drawdown max est un peak-to-valley cumulé : il ne se réinitialise pas au reset du kill-switch,
-                  donc un re-déclenchement est très probable tant que le compte n'a pas récupéré ou que l'ancrage n'a pas été renouvelé.
+                  {tr("Seuil actuellement dépassé. Le drawdown max est un peak-to-valley cumulé : il ne se réinitialise pas au reset du kill-switch, donc un re-déclenchement est très probable tant que le compte n'a pas récupéré ou que l'ancrage n'a pas été renouvelé.")}
                 </p>
               )}
-              <p>Les positions existantes ne sont ni fermées ni modifiées.</p>
+              <p>{tr('Les positions existantes ne sont ni fermées ni modifiées.')}</p>
             </>
           )}
           <label className="flex items-start gap-2 rounded-lg border border-line bg-panel p-2.5 cursor-pointer text-txt">
             <input type="checkbox" checked={ack} onChange={(e) => setAck(e.target.checked)} className="mt-0.5 accent-acc" />
             <span className="text-[11px]">
               {activating
-                ? "Je confirme vouloir bloquer les nouvelles entrées (kill-switch)."
-                : "Je confirme vouloir réinitialiser le kill-switch, comprendre que le bot restera en pause et qu'un re-déclenchement est possible."}
+                ? tr('Je confirme vouloir bloquer les nouvelles entrées (kill-switch).')
+                : tr("Je confirme vouloir réinitialiser le kill-switch, comprendre que le bot restera en pause et qu'un re-déclenchement est possible.")}
             </span>
           </label>
         </div>
         <div className="flex items-center justify-end gap-2 px-4 py-3 border-t border-line">
           <button type="button" onClick={onCancel} className="btn-ghost" disabled={busy}>
-            Annuler
+            {tr('Annuler')}
           </button>
           <button
             type="button"
@@ -166,7 +164,7 @@ function KillConfirmModal({
             )}
           >
             {activating ? <Power className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
-            {busy ? 'En cours…' : activating ? 'Activer le Kill Switch' : 'Réinitialiser le Kill Switch'}
+            {busy ? tr('En cours…') : activating ? tr('Activer le Kill Switch') : tr('Réinitialiser le Kill Switch')}
           </button>
         </div>
       </div>
@@ -203,14 +201,14 @@ export function CommandBar() {
   const lagFrozen = botState === 'KILL_SWITCH_ACTIVE' || botState === 'PAUSED';
   const lagHigh = !lagFrozen && Boolean(health && health.tick_lag_ms > 120000);
   const statusTooltip = [
-    `WebSocket: ${wsConnected ? 'connecté' : wsConnecting ? 'connexion…' : 'déconnecté'}${wsError ? ` (${wsError})` : ''}`,
-    `MT5: ${!health ? 'inconnu' : health.mt5_connected ? 'connecté' : 'déconnecté'}`,
+    `WebSocket: ${wsConnected ? tr('connecté') : wsConnecting ? tr('connexion…') : tr('déconnecté')}${wsError ? ` (${wsError})` : ''}`,
+    `MT5: ${!health ? tr('inconnu') : health.mt5_connected ? tr('connecté') : tr('déconnecté')}`,
     `Ping: ${health ? `${health.ping_ms} ms` : '—'}`,
     lagFrozen
-      ? `Tick lag: cycle en pause (${botState}) — ticks non rafraîchis`
+      ? tf('Tick lag: cycle en pause ({state}) — ticks non rafraîchis', { state: botState })
       : `Tick lag: ${health ? formatLag(health.tick_lag_ms) : '—'}`,
-    `État: ${botState}`,
-    `Mode: ${health?.execution_mode ?? '—'}`,
+    `${tr('État')}: ${botState}`,
+    `${tr('Mode')}: ${health?.execution_mode ?? '—'}`,
   ].join(' · ');
 
   const runAction = async (fn: () => Promise<unknown>, label: string) => {
@@ -219,7 +217,7 @@ export function CommandBar() {
     try {
       await fn();
     } catch (err) {
-      setActionError(`${label}: ${err instanceof Error ? err.message : 'erreur inconnue'}`);
+      setActionError(`${label}: ${err instanceof Error ? err.message : tr('erreur inconnue')}`);
     } finally {
       setBusy(false);
     }
@@ -234,17 +232,17 @@ export function CommandBar() {
       if (mode === 'deactivate' && resetAnchors) {
         const res = await api.resetRisk(true);
         if (res && res.ok === false) {
-          throw new Error('Le backend a refusé la réinitialisation des ancres de risque');
+          throw new Error(tr('Le backend a refusé la réinitialisation des ancres de risque'));
         }
       } else {
         const res = await api.controlKillSwitch(mode === 'activate');
         if (res && res.ok === false) {
-          throw new Error('Le backend a refusé la commande kill-switch');
+          throw new Error(tr('Le backend a refusé la commande kill-switch'));
         }
       }
       setConfirmMode(null);
     } catch (err) {
-      setActionError(`${mode === 'activate' ? 'Kill Switch' : 'Réinitialisation'}: ${err instanceof Error ? err.message : 'erreur inconnue'}`);
+      setActionError(`${mode === 'activate' ? 'Kill Switch' : tr('Réinitialisation')}: ${err instanceof Error ? err.message : tr('erreur inconnue')}`);
       setConfirmMode(null);
     } finally {
       setBusy(false);
@@ -269,7 +267,7 @@ export function CommandBar() {
           <span className="hidden 2xl:inline text-[10px] text-dim font-mono whitespace-nowrap">Exness MT5 · Cent</span>
           <span
             className={cn('chip font-mono whitespace-nowrap', modeCls)}
-            title={account ? `Compte ${account.login ?? '—'}@${account.server ?? '—'} · ${account.currency}` : 'Compte inconnu'}
+            title={account ? tf('Compte {login}@{server} · {cur}', { login: account.login ?? '—', server: account.server ?? '—', cur: account.currency }) : tr('Compte inconnu')}
           >
             <span className={cn('w-1.5 h-1.5 rounded-full', account?.account_mode === 'REAL_CENT' ? 'bg-amber-400' : 'bg-current')} />
             {modeLabel}
@@ -304,20 +302,20 @@ export function CommandBar() {
                 className={cn('hidden xl:inline text-[10px] ml-1', lagFrozen ? 'text-mut' : lagHigh ? 'text-warn' : 'text-dim')}
                 title={
                   lagFrozen
-                    ? `Cycle en pause (${botState}) : les ticks ne sont plus rafraîchis, ce lag n'est pas une anomalie.`
+                    ? tf("Cycle en pause ({state}) : les ticks ne sont plus rafraîchis, ce lag n'est pas une anomalie.", { state: botState })
                     : lagHigh
-                      ? 'Ticks MT5 anciens (HealthWatchdog : seuil 120 s).'
+                      ? tr('Ticks MT5 anciens (HealthWatchdog : seuil 120 s).')
                       : undefined
                 }
               >
-                {health.ping_ms}ms · {lagFrozen ? 'ticks gelés (pause)' : `lag ${formatLag(health.tick_lag_ms)}`}
+                {health.ping_ms}ms · {lagFrozen ? tr('ticks gelés (pause)') : `lag ${formatLag(health.tick_lag_ms)}`}
               </span>
             )}
           </div>
 
           <span
             className={cn('chip font-mono whitespace-nowrap', stateStyle.cls)}
-            title={`État bot: ${botState} · Algo trading: ${health?.algo_trading_enabled ? 'activé' : 'désactivé'} · Mode: ${health?.execution_mode ?? '—'}`}
+            title={tf('État bot: {state} · Algo trading: {algo} · Mode: {mode}', { state: botState, algo: health?.algo_trading_enabled ? tr('activé') : tr('désactivé'), mode: health?.execution_mode ?? '—' })}
           >
             <span className={cn('w-1.5 h-1.5 rounded-full animate-dot-pulse', stateStyle.dot)} />
             <span className="hidden sm:inline">{stateStyle.label}</span>
@@ -339,7 +337,7 @@ export function CommandBar() {
             className="btn-ghost whitespace-nowrap"
             disabled={busy || !health || killActive || running}
             onClick={() => runAction(() => api.controlStart(), 'Start')}
-            title={killActive ? 'Kill-switch actif : réinitialisez-le avant de démarrer' : 'Démarrer le bot'}
+            title={killActive ? tr('Kill-switch actif : réinitialisez-le avant de démarrer') : tr('Démarrer le bot')}
           >
             <Play className="w-3.5 h-3.5" />
             <span className="hidden lg:inline">Start</span>
@@ -349,7 +347,7 @@ export function CommandBar() {
             className="btn-ghost whitespace-nowrap"
             disabled={busy || !health || killActive || paused || !running}
             onClick={() => runAction(() => api.controlPause(), 'Pause')}
-            title={killActive ? 'Kill-switch actif' : 'Mettre le bot en pause'}
+            title={killActive ? tr('Kill-switch actif') : tr('Mettre le bot en pause')}
           >
             <Pause className="w-3.5 h-3.5" />
             <span className="hidden lg:inline">Pause</span>
@@ -364,10 +362,10 @@ export function CommandBar() {
             )}
             disabled={busy || !health}
             onClick={() => setConfirmMode(killActive ? 'deactivate' : 'activate')}
-            title={killActive ? 'Réinitialiser le kill-switch (confirmation requise)' : 'Activer le kill-switch (confirmation requise)'}
+            title={killActive ? tr('Réinitialiser le kill-switch (confirmation requise)') : tr('Activer le kill-switch (confirmation requise)')}
           >
             {killActive ? <ShieldAlert className="w-3.5 h-3.5" /> : <Power className="w-3.5 h-3.5" />}
-            <span className="hidden sm:inline">{killActive ? 'Réinitialiser' : 'Kill Switch'}</span>
+            <span className="hidden sm:inline">{killActive ? tr('Réinitialiser') : 'Kill Switch'}</span>
           </button>
         </div>
       </header>

@@ -3,6 +3,7 @@ import { Activity, Briefcase, ChevronLeft, ChevronRight, LayoutDashboard, Shield
 import { useTelemetryStore } from '@/store/useTelemetryStore';
 import type { ViewId } from '@/types/telemetry';
 import { cn } from '@/lib/format';
+import { setLang, tr, useLang } from '@/lib/i18n';
 
 interface NavItem {
   id: ViewId;
@@ -21,8 +22,10 @@ const NAV_ITEMS: NavItem[] = [
 ];
 
 const STORAGE_KEY = 'msb.sidebarExpanded';
+const LANGS: Array<'fr' | 'en'> = ['fr', 'en'];
 
 export function Sidebar() {
+  const lang = useLang();
   const activeView = useTelemetryStore((s) => s.activeView);
   const setActiveView = useTelemetryStore((s) => s.setActiveView);
   const health = useTelemetryStore((s) => s.health);
@@ -62,16 +65,20 @@ export function Sidebar() {
         'relative z-30 h-full shrink-0 flex flex-col border-r border-line bg-panel no-select transition-[width] duration-200 ease-out',
         showExpanded ? 'w-[176px]' : 'w-[52px]'
       )}
-      aria-label="Navigation principale"
+      aria-label={tr('Navigation principale')}
     >
       <div className={cn('h-12 flex items-center border-b border-line shrink-0', showExpanded ? 'px-3 gap-2' : 'justify-center')}>
-        <div className="w-7 h-7 rounded-lg bg-acc/15 border border-acc/30 flex items-center justify-center shrink-0">
-          <Activity className="w-4 h-4 text-acc" />
-        </div>
+        <img
+          src="/logo.png"
+          alt="MarketSuperBot"
+          width={28}
+          height={28}
+          className="w-7 h-7 rounded-lg border border-acc/30 shadow-[0_0_12px_rgba(59,130,246,0.25)] shrink-0 object-cover"
+        />
         {showExpanded && (
           <div className="min-w-0">
             <div className="text-[11px] font-semibold tracking-wide leading-none">MARKETSUPERBOT</div>
-            <div className="text-[9px] text-dim font-mono mt-1 leading-none">QUANT TERMINAL</div>
+            <div className="text-[9px] text-dim font-mono mt-1 leading-none">{tr('QUANT TERMINAL')}</div>
           </div>
         )}
       </div>
@@ -80,12 +87,14 @@ export function Sidebar() {
         {NAV_ITEMS.map((item) => {
           const Icon = item.icon;
           const active = activeView === item.id;
+          const label = tr(item.label);
+          const hint = tr(item.hint);
           return (
             <button
               key={item.id}
               type="button"
               onClick={() => setActiveView(item.id)}
-              title={`${item.label} — ${item.hint} (${item.shortcut})`}
+              title={`${label} — ${hint} (${item.shortcut})`}
               className={cn(
                 'group relative h-9 rounded-lg flex items-center transition-colors duration-150 outline-none',
                 showExpanded ? 'px-2.5 gap-2.5' : 'justify-center',
@@ -101,10 +110,10 @@ export function Sidebar() {
                 )}
               </span>
               {showExpanded ? (
-                <span className="text-xs font-medium truncate">{item.label}</span>
+                <span className="text-xs font-medium truncate">{label}</span>
               ) : (
                 <span className="pointer-events-none absolute left-full ml-2 z-50 hidden group-hover:flex items-center whitespace-nowrap rounded-md border border-lineStrong bg-card px-2 py-1 text-[11px] font-medium text-txt shadow-2xl">
-                  {item.label}
+                  {label}
                   <span className="ml-2 text-[10px] text-dim font-mono">{item.shortcut}</span>
                 </span>
               )}
@@ -113,22 +122,53 @@ export function Sidebar() {
         })}
       </nav>
 
-      {!narrow && (
-        <div className="p-1.5 border-t border-line shrink-0">
+      <div className="p-1.5 border-t border-line shrink-0 flex flex-col gap-1">
+        {showExpanded ? (
+          <div className="flex items-center gap-1" role="group" aria-label={tr('Langue')}>
+            {LANGS.map((code) => (
+              <button
+                key={code}
+                type="button"
+                onClick={() => setLang(code)}
+                aria-pressed={lang === code}
+                title={code === 'fr' ? tr('Passer en français') : tr('Passer en anglais')}
+                className={cn(
+                  'flex-1 h-7 rounded-md text-[10px] font-mono font-semibold uppercase transition-colors duration-150 border',
+                  lang === code
+                    ? 'bg-acc/15 text-acc border-acc/30'
+                    : 'text-mut border-transparent hover:text-txt hover:bg-white/[0.04]'
+                )}
+              >
+                {code}
+              </button>
+            ))}
+          </div>
+        ) : (
+          <button
+            type="button"
+            onClick={() => setLang(lang === 'fr' ? 'en' : 'fr')}
+            aria-label={tr('Langue')}
+            title={lang === 'fr' ? tr('Passer en anglais') : tr('Passer en français')}
+            className="w-full h-7 rounded-lg flex items-center justify-center text-[10px] font-mono font-semibold text-mut hover:text-txt hover:bg-white/[0.04] transition-colors duration-150 border border-line"
+          >
+            {lang.toUpperCase()}
+          </button>
+        )}
+        {!narrow && (
           <button
             type="button"
             onClick={() => setExpanded((v) => !v)}
-            title={expanded ? 'Rétracter la barre latérale' : 'Déployer la barre latérale'}
+            title={expanded ? tr('Rétracter la barre latérale') : tr('Déployer la barre latérale')}
             className={cn(
               'w-full h-8 rounded-lg flex items-center text-mut hover:text-txt hover:bg-white/[0.04] transition-colors duration-150',
               showExpanded ? 'px-2.5 gap-2.5' : 'justify-center'
             )}
           >
             {showExpanded ? <ChevronLeft className="w-4 h-4 shrink-0" /> : <ChevronRight className="w-4 h-4 shrink-0" />}
-            {showExpanded && <span className="text-[11px]">Rétracter</span>}
+            {showExpanded && <span className="text-[11px]">{tr('Rétracter')}</span>}
           </button>
-        </div>
-      )}
+        )}
+      </div>
     </aside>
   );
 }

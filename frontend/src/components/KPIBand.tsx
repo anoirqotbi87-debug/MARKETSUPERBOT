@@ -3,6 +3,7 @@ import { useTelemetryStore } from '@/store/useTelemetryStore';
 import { useValueFlash } from '@/hooks/useValueFlash';
 import { cn, formatNumber, formatSigned } from '@/lib/format';
 import { computeRiskBases } from '@/lib/risk';
+import { tf, tr } from '@/lib/i18n';
 
 function ratioTone(ratio: number | null): { text: string; bar: string } {
   if (ratio === null) return { text: 'text-mut', bar: 'bg-dim' };
@@ -91,9 +92,9 @@ export function KPIBand() {
   return (
     <section
       className="shrink-0 flex items-stretch divide-x divide-line border-b border-line bg-card/55 overflow-x-auto scrollbar-none"
-      aria-label="Indicateurs clés"
+      aria-label={tr('Indicateurs clés')}
     >
-      <Cell label="Balance" title={`Balance brute ${formatNumber(account?.balance_raw)} ${rawCur}${isCent ? ` · ${formatNumber(account?.balance_standard)} ${stdCur}` : ''}`}>
+      <Cell label={tr('Balance')} title={tf('Balance brute {raw} {cur}{std}', { raw: formatNumber(account?.balance_raw), cur: rawCur, std: isCent ? ` · ${formatNumber(account?.balance_standard)} ${stdCur}` : '' })}>
         <FlashValue value={account?.balance_raw} className="text-txt">
           {account ? formatNumber(account.balance_raw) : '—'}
           <span className="text-[10px] font-medium text-mut ml-1">{rawCur}</span>
@@ -103,7 +104,7 @@ export function KPIBand() {
         </div>
       </Cell>
 
-      <Cell label="Equity" title={`Equity brute ${formatNumber(account?.equity_raw)} ${rawCur}`}>
+      <Cell label={tr('Equity')} title={tf('Equity brute {raw} {cur}', { raw: formatNumber(account?.equity_raw), cur: rawCur })}>
         <FlashValue value={account?.equity_raw} className="text-txt">
           {account ? formatNumber(account.equity_raw) : '—'}
           <span className="text-[10px] font-medium text-mut ml-1">{rawCur}</span>
@@ -113,7 +114,7 @@ export function KPIBand() {
         </div>
       </Cell>
 
-      <Cell label="PnL flottant" title="Profit/perte latent des positions ouvertes">
+      <Cell label={tr('PnL flottant')} title={tr('Profit/perte latent des positions ouvertes')}>
         <FlashValue value={account?.floating_pnl_raw} className={pnlCls}>
           {account ? `${formatSigned(account.floating_pnl_raw)}` : '—'}
           <span className="text-[10px] font-medium text-mut ml-1">{rawCur}</span>
@@ -125,7 +126,7 @@ export function KPIBand() {
         </div>
       </Cell>
 
-      <Cell label="PnL jour" title="Variation depuis l'ancrage de début de journée (day_start_equity)">
+      <Cell label={tr('PnL jour')} title={tr("Variation depuis l'ancrage de début de journée (day_start_equity)")}>
         <FlashValue value={account?.daily_pnl_raw} className={dailyCls}>
           {account ? `${formatSigned(account.daily_pnl_raw)}` : '—'}
           <span className="text-[10px] font-medium text-mut ml-1">{rawCur}</span>
@@ -136,8 +137,8 @@ export function KPIBand() {
       </Cell>
 
       <Cell
-        label="Marge libre / utilisée"
-        title={`Marge libre ${formatNumber(account?.margin_free_raw)} ${rawCur} · utilisée ${formatNumber(account?.margin_used_raw)} ${rawCur} · usage ${marginUsage.toFixed(1)}%${maxMargin !== null ? ` / max ${maxMargin.toFixed(1)}%` : ''}`}
+        label={tr('Marge libre / utilisée')}
+        title={tf('Marge libre {free} {cur} · utilisée {used} {cur} · usage {usage}%{max}', { free: formatNumber(account?.margin_free_raw), used: formatNumber(account?.margin_used_raw), cur: rawCur, usage: marginUsage.toFixed(1), max: maxMargin !== null ? ` / max ${maxMargin.toFixed(1)}%` : '' })}
       >
         <span className="font-mono text-[15px] font-semibold tabular-nums">
           {account ? formatNumber(account.margin_free_raw) : '—'}
@@ -151,31 +152,33 @@ export function KPIBand() {
       </Cell>
 
       <Cell
-        label="Drawdown Max"
-        title={`Peak-to-valley ${maxDd.toFixed(2)}% depuis le pic d'équité${bases.peakEquity !== null ? ` (${formatNumber(bases.peakEquity)} ${rawCur})` : ''} · seuil MAX_DRAWDOWN_PCT ${maxDdThreshold !== null ? `${maxDdThreshold.toFixed(1)}%` : 'non chargé'}${bases.maxTriggerEquity !== null ? ` · déclenche à ${formatNumber(bases.maxTriggerEquity)} ${rawCur}` : ''}`}
+        label={tr('Drawdown Max')}
+        title={tf("Peak-to-valley {dd}% depuis le pic d'équité{peak} · seuil MAX_DRAWDOWN_PCT {thr}{trig}", { dd: maxDd.toFixed(2), peak: bases.peakEquity !== null ? ` (${formatNumber(bases.peakEquity)} ${rawCur})` : '', thr: maxDdThreshold !== null ? `${maxDdThreshold.toFixed(1)}%` : tr('non chargé'), trig: bases.maxTriggerEquity !== null ? ` · ${tf('déclenche à {val} {cur}', { val: formatNumber(bases.maxTriggerEquity), cur: rawCur })}` : '' })}
       >
         <span className={cn('inline-block -mx-1 px-1 font-mono text-[15px] font-semibold tabular-nums', maxDdTone.text)}>
           {account ? `${maxDd.toFixed(2)}%` : '—'}
         </span>
         <div className={cn('mt-1 text-[10px] font-mono leading-none truncate whitespace-nowrap', maxDdTone.text)}>
-          Seuil {maxDdThreshold !== null ? `${maxDdThreshold.toFixed(1)}%` : '—'}
+          {tr('Seuil')} {maxDdThreshold !== null ? `${maxDdThreshold.toFixed(1)}%` : '—'}
         </div>
         <MicroBar ratio={maxDdRatio} barClass={maxDdTone.bar} />
       </Cell>
 
       <Cell
-        label="Daily DD"
-        title={`Perte depuis l'équité de début de journée${bases.dayStartEquity !== null ? ` (${formatNumber(bases.dayStartEquity)} ${rawCur})` : ''} : ${dailyDd.toFixed(2)}%${
-          dailyAboveStart ? ` — équité au-dessus du départ (${formatSigned(daily)} ${rawCur}), jauge à 0` : ''
-        } · seuil MAX_DAILY_LOSS_PCT ${dailyThreshold !== null ? `${dailyThreshold.toFixed(1)}%` : 'non chargé'}${
-          bases.dailyTriggerEquity !== null ? ` · déclenche à ${formatNumber(bases.dailyTriggerEquity)} ${rawCur}` : ''
-        }`}
+        label={tr('Daily DD')}
+        title={tf("Perte depuis l'équité de début de journée{start} : {dd}%{above} · seuil MAX_DAILY_LOSS_PCT {thr}{trig}", {
+          start: bases.dayStartEquity !== null ? ` (${formatNumber(bases.dayStartEquity)} ${rawCur})` : '',
+          dd: dailyDd.toFixed(2),
+          above: dailyAboveStart ? ` — ${tf('équité au-dessus du départ ({pnl} {cur}), jauge à 0', { pnl: formatSigned(daily), cur: rawCur })}` : '',
+          thr: dailyThreshold !== null ? `${dailyThreshold.toFixed(1)}%` : tr('non chargé'),
+          trig: bases.dailyTriggerEquity !== null ? ` · ${tf('déclenche à {val} {cur}', { val: formatNumber(bases.dailyTriggerEquity), cur: rawCur })}` : '',
+        })}
       >
         <span className={cn('inline-block -mx-1 px-1 font-mono text-[15px] font-semibold tabular-nums', dailyTone.text)}>
           {account ? `${dailyDd.toFixed(2)}%` : '—'}
         </span>
         <div className={cn('mt-1 text-[10px] font-mono leading-none truncate whitespace-nowrap', dailyAboveStart ? 'text-mut' : dailyTone.text)}>
-          {dailyAboveStart ? `> départ · seuil ${dailyThreshold !== null ? `${dailyThreshold.toFixed(1)}%` : '—'}` : `Seuil ${dailyThreshold !== null ? `${dailyThreshold.toFixed(1)}%` : '—'}`}
+          {dailyAboveStart ? tf('> départ · seuil {thr}', { thr: dailyThreshold !== null ? `${dailyThreshold.toFixed(1)}%` : '—' }) : tf('Seuil {thr}', { thr: dailyThreshold !== null ? `${dailyThreshold.toFixed(1)}%` : '—' })}
         </div>
         <MicroBar ratio={dailyRatio} barClass={dailyTone.bar} />
       </Cell>

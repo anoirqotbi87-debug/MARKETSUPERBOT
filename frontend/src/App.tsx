@@ -9,11 +9,14 @@ import { RiskView } from '@/views/RiskView';
 import { LogsView } from '@/views/LogsView';
 import { useTelemetryWebSocket } from '@/hooks/useTelemetryWebSocket';
 import { useTelemetryStore } from '@/store/useTelemetryStore';
+import { useLang } from '@/lib/i18n';
 import type { ViewId } from '@/types/telemetry';
 
 const VIEW_ORDER: ViewId[] = ['cockpit', 'positions', 'execution', 'risk', 'logs'];
 
 export function App() {
+  // Abonnement a la langue : tout changement re-rend l'arbre complet avec les textes traduits.
+  useLang();
   useTelemetryWebSocket();
   const activeView = useTelemetryStore((s) => s.activeView);
   const setActiveView = useTelemetryStore((s) => s.setActiveView);

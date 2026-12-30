@@ -7,6 +7,7 @@ import {
   setSectionOpen,
   subscribeSection,
 } from '@/lib/sectionState';
+import { tr } from '@/lib/i18n';
 
 /**
  * Sections repliables du dashboard.
@@ -98,7 +99,7 @@ export function CollapsibleSection({
             onClick={toggle}
             aria-expanded={open}
             aria-controls={bodyId}
-            title={open ? 'Réduire la section' : 'Développer la section'}
+            title={open ? tr('Réduire la section') : tr('Développer la section')}
             className="group flex w-full min-w-0 items-center gap-2 rounded-md py-0.5 -my-0.5 text-left cursor-pointer"
           >
             <ChevronRight
@@ -119,7 +120,7 @@ export function CollapsibleSection({
             </span>
             {badge}
             {meta}
-            <span className="sr-only">{open ? '— réduire la section' : '— développer la section'}</span>
+            <span className="sr-only">{open ? tr('— réduire la section') : tr('— développer la section')}</span>
           </button>
         </HeadingTag>
         {actions && <div className="flex items-center gap-1.5 flex-wrap justify-start sm:justify-end">{actions}</div>}
@@ -136,24 +137,24 @@ export function CollapsibleSection({
 /** Boutons « Tout réduire / Tout développer » pour une page à plusieurs sections. */
 export function SectionControls({ ids, className }: { ids: string[]; className?: string }) {
   return (
-    <div className={cn('flex items-center gap-1.5', className)} role="group" aria-label="Replier ou déplier les sections de la page">
+    <div className={cn('flex items-center gap-1.5', className)} role="group" aria-label={tr('Replier ou déplier les sections de la page')}>
       <button
         type="button"
         onClick={() => setAllSectionsOpen(false, ids)}
         className="btn-ghost h-6 px-2 text-[10.5px]"
-        title="Réduire toutes les sections de la page"
+        title={tr('Réduire toutes les sections de la page')}
       >
         <ChevronsDownUp className="w-3.5 h-3.5" aria-hidden="true" />
-        Tout réduire
+        {tr('Tout réduire')}
       </button>
       <button
         type="button"
         onClick={() => setAllSectionsOpen(true, ids)}
         className="btn-ghost h-6 px-2 text-[10.5px]"
-        title="Développer toutes les sections de la page"
+        title={tr('Développer toutes les sections de la page')}
       >
         <ChevronsUpDown className="w-3.5 h-3.5" aria-hidden="true" />
-        Tout développer
+        {tr('Tout développer')}
       </button>
     </div>
   );

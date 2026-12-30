@@ -3,6 +3,7 @@ import { CheckCircle2, Gauge, History, Lock, RotateCcw, ShieldAlert, ShieldCheck
 import { useTelemetryStore } from '@/store/useTelemetryStore';
 import { api } from '@/services/api';
 import { LEVEL_STYLES, cn, formatSigned, formatUtcDateTime, formatUtcTime } from '@/lib/format';
+import { tf, tr } from '@/lib/i18n';
 import { computeRiskBases } from '@/lib/risk';
 import { CollapsibleSection, SectionControls } from '@/components/CollapsibleSection';
 
@@ -68,8 +69,8 @@ function ArcGauge({
   basis?: string;
 }) {
   const fill = ratio === null ? 0 : Math.min(Math.max(ratio, 0), 1) * 100;
-  const ariaLabel = `${label}: ${valuePct !== null ? `${valuePct.toFixed(2)}%` : 'indisponible'}${
-    thresholdPct !== null ? `, seuil ${thresholdPct.toFixed(1)}%` : ''
+  const ariaLabel = `${label}: ${valuePct !== null ? `${valuePct.toFixed(2)}%` : tr('indisponible')}${
+    thresholdPct !== null ? `, ${tr('seuil')} ${thresholdPct.toFixed(1)}%` : ''
   }`;
   return (
     <div className="rounded-lg border border-line bg-panel/70 p-3 flex flex-col items-stretch min-w-0">
@@ -97,11 +98,11 @@ function ArcGauge({
               {valuePct !== null ? `${valuePct.toFixed(2)}%` : '—'}
             </div>
             <div className="mt-1.5 text-[10px] font-mono text-mut">
-              Seuil <span className="text-txt">{thresholdPct !== null ? `${thresholdPct.toFixed(1)}%` : '—'}</span>
+              {tr('Seuil')} <span className="text-txt">{thresholdPct !== null ? `${thresholdPct.toFixed(1)}%` : '—'}</span>
             </div>
             {ratio !== null && (
               <div className={cn('mt-0.5 text-[9.5px] font-mono leading-tight', TONE_TEXT[tone])}>
-                {Math.min(Math.max(ratio, 0), 1) * 100 >= 99.5 ? 'Seuil atteint' : `${(ratio * 100).toFixed(0)}% du seuil`}
+                {Math.min(Math.max(ratio, 0), 1) * 100 >= 99.5 ? tr('Seuil atteint') : tf('{p}% du seuil', { p: (ratio * 100).toFixed(0) })}
               </div>
             )}
           </div>
@@ -134,14 +135,14 @@ function ResetRiskModal({ onClose }: { onClose: () => void }) {
     setError(null);
     try {
       const res = await api.resetRisk(true);
-      if (!res.ok) throw new Error('Le backend a refusé la réinitialisation');
+      if (!res.ok) throw new Error(tr('Le backend a refusé la réinitialisation'));
       if (res.anchors) {
         setResult({ day_start_equity: res.anchors.day_start_equity, peak_equity: res.anchors.peak_equity, date: res.anchors.date });
       } else {
         setResult({ day_start_equity: account?.equity_raw ?? 0, peak_equity: account?.equity_raw ?? 0, date: '' });
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Erreur inconnue');
+      setError(err instanceof Error ? err.message : tr('Erreur inconnue'));
     } finally {
       setBusy(false);
     }
@@ -162,13 +163,13 @@ function ResetRiskModal({ onClose }: { onClose: () => void }) {
         <div className="flex items-center justify-between px-4 h-11 border-b border-line">
           <div className="flex items-center gap-2">
             <RotateCcw className="w-4 h-4 text-warn" />
-            <h2 id="reset-risk-title" className="text-sm font-semibold">Réinitialiser les compteurs de risque</h2>
+            <h2 id="reset-risk-title" className="text-sm font-semibold">{tr('Réinitialiser les compteurs de risque')}</h2>
           </div>
           <button
             type="button"
             onClick={onClose}
             disabled={busy}
-            aria-label="Fermer la fenêtre de réinitialisation"
+            aria-label={tr('Fermer la fenêtre de réinitialisation')}
             className="inline-flex items-center justify-center w-7 h-7 rounded text-mut hover:text-txt hover:bg-white/[0.06] transition-colors disabled:opacity-40"
           >
             <X className="w-4 h-4" />
@@ -179,20 +180,19 @@ function ResetRiskModal({ onClose }: { onClose: () => void }) {
             <div className="flex items-start gap-2 rounded-lg border border-ok/35 bg-ok/10 p-3 text-txt" role="status" aria-live="polite">
               <CheckCircle2 className="w-4 h-4 text-ok shrink-0 mt-0.5" />
               <div className="space-y-1">
-                <div className="font-semibold text-ok">Compteurs remis à zéro</div>
+                <div className="font-semibold text-ok">{tr('Compteurs remis à zéro')}</div>
                 <div className="font-mono text-[11px]">
-                  Ancres du {result.date || 'jour'} : départ {result.day_start_equity.toFixed(2)} · pic {result.peak_equity.toFixed(2)}
+                  {tf('Ancres du {date} : départ {dep} · pic {peak}', { date: result.date || tr('jour'), dep: result.day_start_equity.toFixed(2), peak: result.peak_equity.toFixed(2) })}
                 </div>
                 <div>
-                  Kill-switch libéré. Le bot reste en <span className="text-warn font-mono">PAUSE</span> : cliquez sur{' '}
-                  <span className="text-txt font-medium">Start</span> dans la barre du haut pour reprendre les entrées. Les positions ouvertes
-                  n'ont pas été modifiées.
+                  {tr('Kill-switch libéré. Le bot reste en')} <span className="text-warn font-mono">PAUSE</span>{tr(' : cliquez sur')}{' '}
+                  <span className="text-txt font-medium">Start</span>{tr(" dans la barre du haut pour reprendre les entrées. Les positions ouvertes n'ont pas été modifiées.")}
                 </div>
               </div>
             </div>
             <div className="flex justify-end">
               <button type="button" onClick={onClose} className="btn-ghost">
-                Fermer
+                {tr('Fermer')}
               </button>
             </div>
           </div>
@@ -200,28 +200,26 @@ function ResetRiskModal({ onClose }: { onClose: () => void }) {
           <>
             <div className="p-4 space-y-3 text-xs text-mut leading-relaxed">
               <p>
-                Cette action remet les compteurs de risque à zéro : le point de départ de la journée et le pic d'équité sont fixés à l'équité
-                actuelle, et le kill-switch est libéré. Sans cela, le RiskGuard re-déclencherait le kill-switch dès que les seuils sont dépassés.
+                {tr("Cette action remet les compteurs de risque à zéro : le point de départ de la journée et le pic d'équité sont fixés à l'équité actuelle, et le kill-switch est libéré. Sans cela, le RiskGuard re-déclencherait le kill-switch dès que les seuils sont dépassés.")}
               </p>
               <div className="rounded-lg border border-line bg-panel p-2.5 font-mono text-[11px] space-y-1">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-dim">Équité actuelle</span>
+                  <span className="text-dim">{tr('Équité actuelle')}</span>
                   <span className="text-txt">
                     {account ? `${account.equity_raw.toFixed(2)} ${account.currency}` : '—'}
                   </span>
                 </div>
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-dim">Drawdown max actuel</span>
+                  <span className="text-dim">{tr('Drawdown max actuel')}</span>
                   <span className="text-txt">{account ? `${account.max_drawdown_pct.toFixed(2)}%` : '—'}</span>
                 </div>
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-dim">Kill-switch</span>
-                  <span className={killActive ? 'text-bad' : 'text-txt'}>{killActive ? 'actif' : 'inactif'}</span>
+                  <span className={killActive ? 'text-bad' : 'text-txt'}>{killActive ? tr('actif') : tr('inactif')}</span>
                 </div>
               </div>
               <p>
-                Les positions ouvertes ne sont <span className="text-txt font-medium">ni fermées ni modifiées</span> (SL/TP inchangés). Le bot
-                reste en pause après l'opération : un clic sur Start est nécessaire pour reprendre les entrées.
+                {tr('Les positions ouvertes ne sont')} <span className="text-txt font-medium">{tr('ni fermées ni modifiées')}</span>{tr(" (SL/TP inchangés). Le bot reste en pause après l'opération : un clic sur Start est nécessaire pour reprendre les entrées.")}
               </p>
               {error && (
                 <p className="rounded-md border border-bad/35 bg-bad/10 px-2.5 py-2 text-bad" role="alert">
@@ -231,13 +229,13 @@ function ResetRiskModal({ onClose }: { onClose: () => void }) {
               <label className="flex items-start gap-2 rounded-lg border border-line bg-panel p-2.5 cursor-pointer text-txt">
                 <input type="checkbox" checked={ack} onChange={(e) => setAck(e.target.checked)} className="mt-0.5 accent-acc" />
                 <span className="text-[11px]">
-                  Je confirme vouloir remettre les compteurs de risque à zéro (ancres = équité actuelle) et libérer le kill-switch.
+                  {tr('Je confirme vouloir remettre les compteurs de risque à zéro (ancres = équité actuelle) et libérer le kill-switch.')}
                 </span>
               </label>
             </div>
             <div className="flex items-center justify-end gap-2 px-4 py-3 border-t border-line">
               <button type="button" onClick={onClose} className="btn-ghost" disabled={busy}>
-                Annuler
+                {tr('Annuler')}
               </button>
               <button
                 type="button"
@@ -246,7 +244,7 @@ function ResetRiskModal({ onClose }: { onClose: () => void }) {
                 className="inline-flex items-center gap-1.5 rounded-md px-3 h-8 text-xs font-semibold transition-colors duration-150 bg-warn text-black hover:bg-warn/90 disabled:opacity-40 disabled:pointer-events-none"
               >
                 <RotateCcw className="w-3.5 h-3.5" />
-                {busy ? 'En cours…' : 'Remettre à zéro'}
+                {busy ? tr('En cours…') : tr('Remettre à zéro')}
               </button>
             </div>
           </>
@@ -322,7 +320,7 @@ export function RiskView() {
 
   const killActive = Boolean(health?.kill_switch) || health?.bot_state === 'KILL_SWITCH_ACTIVE';
   const killReason = health?.kill_reason ?? null;
-  const killReasonLabel = killReason ? KILL_REASON_LABELS[killReason] ?? killReason : null;
+  const killReasonLabel = killReason ? tr(KILL_REASON_LABELS[killReason] ?? killReason) : null;
 
   const triggers = useMemo(() => {
     return logs
@@ -337,61 +335,74 @@ export function RiskView() {
 
   const lastRiskLog = triggers[0] ?? null;
   const lastKillReason = lastRiskLog ? extractKillReason(lastRiskLog.message) : null;
-  const lastKillReasonLabel = lastKillReason ? KILL_REASON_LABELS[lastKillReason] ?? lastKillReason : null;
+  const lastKillReasonLabel = lastKillReason ? tr(KILL_REASON_LABELS[lastKillReason] ?? lastKillReason) : null;
   const riskGuardActive = Boolean(health?.active_agents?.some((a) => /riskguard/i.test(a)));
 
   const dailyCaption = (() => {
-    if (dailyDd === null) return 'Métrique indisponible.';
-    if (dailyThreshold === null) return 'Seuil indisponible (config non chargée).';
-    if (botGuardEnabled) return 'Garde-fou BOT actif : cette jauge historique (équité totale) n’est plus évaluée par RiskGuard.';
-    if (dailyDd >= dailyThreshold) return 'Seuil de perte journalière dépassé — RiskGuard déclenche le kill-switch.';
+    if (dailyDd === null) return tr('Métrique indisponible.');
+    if (dailyThreshold === null) return tr('Seuil indisponible (config non chargée).');
+    if (botGuardEnabled) return tr('Garde-fou BOT actif : cette jauge historique (équité totale) n’est plus évaluée par RiskGuard.');
+    if (dailyDd >= dailyThreshold) return tr('Seuil de perte journalière dépassé — RiskGuard déclenche le kill-switch.');
     if (bases.aboveDayStart && bases.dayStartEquity !== null) {
       const delta = bases.dailyPnlRaw;
       if (delta !== null && delta > 0) {
-        return `Équité au-dessus du départ (${fmtEq(bases.dayStartEquity)}, ${formatSigned(delta)} ${currency}) : aucune perte journalière, jauge à 0.`;
+        return tf('Équité au-dessus du départ ({equity}, {delta} {cur}) : aucune perte journalière, jauge à 0.', {
+          equity: fmtEq(bases.dayStartEquity),
+          delta: formatSigned(delta),
+          cur: currency,
+        });
       }
-      return `Équité au niveau du départ (${fmtEq(bases.dayStartEquity)}) : aucune perte journalière.`;
+      return tf('Équité au niveau du départ ({equity}) : aucune perte journalière.', { equity: fmtEq(bases.dayStartEquity) });
     }
-    const trigger = bases.dailyTriggerEquity !== null ? ` · seuil à ${fmtEq(bases.dailyTriggerEquity)}` : '';
-    return `Marge restante : ${(dailyThreshold - dailyDd).toFixed(2)} pts de %${trigger}.`;
+    const trigger = bases.dailyTriggerEquity !== null ? tf(' · seuil à {eq}', { eq: fmtEq(bases.dailyTriggerEquity) }) : '';
+    return tf('Marge restante : {m} pts de %{trigger}.', { m: (dailyThreshold - dailyDd).toFixed(2), trigger });
   })();
 
   const maxCaption = (() => {
-    if (maxDd === null) return 'Métrique indisponible.';
-    if (maxThreshold === null) return 'Seuil indisponible (config non chargée).';
-    if (botGuardEnabled) return 'Garde-fou BOT actif : cette jauge historique (équité totale) n’est plus évaluée par RiskGuard.';
-    if (maxDd >= maxThreshold) return 'Drawdown max (peak-to-valley) au-dessus du seuil — RiskGuard déclenche le kill-switch.';
-    const trigger = bases.maxTriggerEquity !== null ? ` · seuil à ${fmtEq(bases.maxTriggerEquity)}` : '';
-    return `Marge restante : ${(maxThreshold - maxDd).toFixed(2)} pts de %${trigger}.`;
+    if (maxDd === null) return tr('Métrique indisponible.');
+    if (maxThreshold === null) return tr('Seuil indisponible (config non chargée).');
+    if (botGuardEnabled) return tr('Garde-fou BOT actif : cette jauge historique (équité totale) n’est plus évaluée par RiskGuard.');
+    if (maxDd >= maxThreshold) return tr('Drawdown max (peak-to-valley) au-dessus du seuil — RiskGuard déclenche le kill-switch.');
+    const trigger = bases.maxTriggerEquity !== null ? tf(' · seuil à {eq}', { eq: fmtEq(bases.maxTriggerEquity) }) : '';
+    return tf('Marge restante : {m} pts de %{trigger}.', { m: (maxThreshold - maxDd).toFixed(2), trigger });
   })();
 
   const dailyBasis =
     bases.dayStartEquity !== null
-      ? `Départ journée ${fmtEq(bases.dayStartEquity)} · PnL jour ${
-          bases.dailyPnlRaw !== null ? `${formatSigned(bases.dailyPnlRaw)} ${currency}` : '—'
-        }`
+      ? tf('Départ journée {eq} · PnL jour {pnl}', {
+          eq: fmtEq(bases.dayStartEquity),
+          pnl: bases.dailyPnlRaw !== null ? `${formatSigned(bases.dailyPnlRaw)} ${currency}` : '—',
+        })
       : undefined;
   const maxBasis =
     bases.peakEquity !== null
-      ? `Pic ${fmtEq(bases.peakEquity)} · Équité ${fmtEq(bases.equity)}`
+      ? tf('Pic {peak} · Équité {eq}', { peak: fmtEq(bases.peakEquity), eq: fmtEq(bases.equity) })
       : undefined;
 
   const triggerOrderNote =
     bases.triggerOrder === null
       ? null
       : bases.triggerOrder === 'max'
-        ? `Avec ces ancrages (pic ${fmtEq(bases.peakEquity)} vs départ ${fmtEq(bases.dayStartEquity)}), le seuil Max DD (${maxThreshold?.toFixed(1)} %) serait atteint à ${fmtEq(
-            bases.maxTriggerEquity
-          )} avant le seuil Daily Loss (${dailyThreshold?.toFixed(1)} %) à ${fmtEq(
-            bases.dailyTriggerEquity
-          )} : il est donc normal que la jauge Max DD bouge en premier tant que l'équité reste au-dessus du départ.`
+        ? tf("Avec ces ancrages (pic {peak} vs départ {day}), le seuil Max DD ({maxThr} %) serait atteint à {maxTrig} avant le seuil Daily Loss ({dailyThr} %) à {dailyTrig} : il est donc normal que la jauge Max DD bouge en premier tant que l'équité reste au-dessus du départ.", {
+            peak: fmtEq(bases.peakEquity),
+            day: fmtEq(bases.dayStartEquity),
+            maxThr: maxThreshold?.toFixed(1),
+            maxTrig: fmtEq(bases.maxTriggerEquity),
+            dailyThr: dailyThreshold?.toFixed(1),
+            dailyTrig: fmtEq(bases.dailyTriggerEquity),
+          })
         : bases.triggerOrder === 'daily'
-          ? `Avec ces ancrages, le seuil Daily Loss (${dailyThreshold?.toFixed(1)} %) serait atteint à ${fmtEq(
-              bases.dailyTriggerEquity
-            )} avant le seuil Max DD (${maxThreshold?.toFixed(1)} %) à ${fmtEq(bases.maxTriggerEquity)}.`
-          : `Avec ces ancrages, les seuils Daily Loss (${dailyThreshold?.toFixed(1)} %) et Max DD (${maxThreshold?.toFixed(
-              1
-            )} %) seraient atteints au même niveau d'équité (${fmtEq(bases.dailyTriggerEquity)}).`;
+          ? tf("Avec ces ancrages, le seuil Daily Loss ({dailyThr} %) serait atteint à {dailyTrig} avant le seuil Max DD ({maxThr} %) à {maxTrig}.", {
+              dailyThr: dailyThreshold?.toFixed(1),
+              dailyTrig: fmtEq(bases.dailyTriggerEquity),
+              maxThr: maxThreshold?.toFixed(1),
+              maxTrig: fmtEq(bases.maxTriggerEquity),
+            })
+          : tf("Avec ces ancrages, les seuils Daily Loss ({dailyThr} %) et Max DD ({maxThr} %) seraient atteints au même niveau d'équité ({trig}).", {
+              dailyThr: dailyThreshold?.toFixed(1),
+              maxThr: maxThreshold?.toFixed(1),
+              trig: fmtEq(bases.dailyTriggerEquity),
+            });
 
   return (
     <div className="h-full overflow-y-auto scrollbar-thin p-3 space-y-3">
@@ -399,7 +410,7 @@ export function RiskView() {
         <div className="flex items-center gap-1.5 flex-wrap text-[10.5px] text-mut min-w-0">
           <span className="font-semibold uppercase tracking-wider text-dim">Risk Management</span>
           <span className="text-dim hidden sm:inline">·</span>
-          <span className="hidden sm:inline">Jauges live vs seuils, réinitialisation des compteurs et historique RiskGuard</span>
+          <span className="hidden sm:inline">{tr('Jauges live vs seuils, réinitialisation des compteurs et historique RiskGuard')}</span>
         </div>
         <SectionControls ids={RISK_SECTION_IDS} />
       </div>
@@ -416,14 +427,14 @@ export function RiskView() {
               type="button"
               onClick={() => setResetOpen(true)}
               className="btn-ghost whitespace-nowrap h-7"
-              title="Remettre les compteurs de risque à zéro (ancres = équité actuelle) et libérer le kill-switch, sans toucher aux positions"
+              title={tr('Remettre les compteurs de risque à zéro (ancres = équité actuelle) et libérer le kill-switch, sans toucher aux positions')}
             >
               <RotateCcw className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">Réinitialiser les compteurs</span>
+              <span className="hidden sm:inline">{tr('Réinitialiser les compteurs')}</span>
             </button>
             <span className={cn('chip font-mono', killActive ? 'text-bad bg-bad/10 border-bad/30' : 'text-ok bg-ok/10 border-ok/25')}>
               <span className={cn('w-1.5 h-1.5 rounded-full', killActive ? 'bg-bad animate-dot-pulse' : 'bg-ok')} />
-              {killActive ? 'KILL SWITCH ACTIF' : health?.bot_state ?? '—'}
+              {killActive ? tr('KILL SWITCH ACTIF') : health?.bot_state ?? '—'}
             </span>
           </>
         }
@@ -431,7 +442,7 @@ export function RiskView() {
       >
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-3">
             <ArcGauge
-              label="Daily Drawdown (début de journée)"
+              label={tr('Daily Drawdown (début de journée)')}
               valuePct={dailyDd}
               thresholdPct={dailyThreshold}
               ratio={dailyRatio}
@@ -449,18 +460,18 @@ export function RiskView() {
               caption={maxCaption}
             />
             <ArcGauge
-              label="Usage marge"
+              label={tr('Usage marge')}
               valuePct={marginUsage}
               thresholdPct={marginThreshold}
               ratio={marginRatio}
               tone={riskTone(marginRatio)}
-              basis={account ? `Utilisée ${fmtEq(account.margin_used_raw)} · libre ${fmtEq(account.margin_free_raw)}` : undefined}
+              basis={account ? tf('Utilisée {used} · libre {free}', { used: fmtEq(account.margin_used_raw), free: fmtEq(account.margin_free_raw) }) : undefined}
               caption={
                 marginThreshold && marginUsage !== null
                   ? marginUsage >= marginThreshold
-                    ? 'Usage de marge au-dessus du seuil maximal.'
-                    : `Marge restante : ${(marginThreshold - marginUsage).toFixed(2)} pts de % avant le plafond.`
-                  : 'Seuil ou métrique indisponible.'
+                    ? tr('Usage de marge au-dessus du seuil maximal.')
+                    : tf('Marge restante : {m} pts de % avant le plafond.', { m: (marginThreshold - marginUsage).toFixed(2) })
+                  : tr('Seuil ou métrique indisponible.')
               }
             />
           </div>
@@ -470,7 +481,7 @@ export function RiskView() {
               <div className="flex items-center gap-2 min-w-0">
                 <ShieldCheck className={cn('w-4 h-4 shrink-0', botGuardEnabled ? 'text-ok' : 'text-dim')} />
                 <div className="text-[10px] font-semibold uppercase tracking-wider text-dim">
-                  Garde-fou à deux niveaux — bot (magic {config?.magic_number ?? '—'}) + compte
+                  {tf('Garde-fou à deux niveaux — bot (magic {magic}) + compte', { magic: config?.magic_number ?? '—' })}
                 </div>
               </div>
               <span
@@ -479,7 +490,7 @@ export function RiskView() {
                   botGuardEnabled ? 'text-ok bg-ok/10 border-ok/25' : 'text-dim bg-white/[0.04] border-line'
                 )}
               >
-                {botGuardEnabled ? 'BOT GUARD ACTIF' : 'BOT GUARD DÉSACTIVÉ'}
+                {botGuardEnabled ? tr('BOT GUARD ACTIF') : tr('BOT GUARD DÉSACTIVÉ')}
               </span>
             </div>
 
@@ -487,46 +498,46 @@ export function RiskView() {
               <>
                 <div className="grid grid-cols-1 lg:grid-cols-3 gap-3">
                   <ArcGauge
-                    label="Perte journalière BOT"
+                    label={tr('Perte journalière BOT')}
                     valuePct={botDailyLoss}
                     thresholdPct={botDailyThreshold}
                     ratio={botDailyRatio}
                     tone={riskTone(botDailyRatio)}
                     basis={
                       account
-                        ? `PnL bot jour ${formatSigned(account.bot_pnl_today_raw ?? 0)} ${currency}`
+                        ? tf('PnL bot jour {pnl} {cur}', { pnl: formatSigned(account.bot_pnl_today_raw ?? 0), cur: currency })
                         : undefined
                     }
                     caption={
                       botDailyLoss === null
-                        ? 'Métrique bot indisponible.'
+                        ? tr('Métrique bot indisponible.')
                         : botDailyThreshold !== null && botDailyLoss >= botDailyThreshold
-                          ? 'Seuil bot atteint — pause du bot, réarmement auto au rollover UTC.'
-                          : `Réalisé (closing deals magic ${config?.magic_number ?? '—'}) + flottant des positions bot depuis 00:00 UTC.`
+                          ? tr('Seuil bot atteint — pause du bot, réarmement auto au rollover UTC.')
+                          : tf('Réalisé (closing deals magic {magic}) + flottant des positions bot depuis 00:00 UTC.', { magic: config?.magic_number ?? '—' })
                     }
                   />
                   <ArcGauge
-                    label="Drawdown BOT (pic intraday)"
+                    label={tr('Drawdown BOT (pic intraday)')}
                     valuePct={botDrawdown}
                     thresholdPct={botDrawdownThreshold}
                     ratio={botDrawdownRatio}
                     tone={riskTone(botDrawdownRatio)}
                     basis={
                       account
-                        ? `PnL bot jour ${formatSigned(account.bot_pnl_today_raw ?? 0)} ${currency}`
+                        ? tf('PnL bot jour {pnl} {cur}', { pnl: formatSigned(account.bot_pnl_today_raw ?? 0), cur: currency })
                         : undefined
                     }
                     caption={
                       botDrawdown === null
-                        ? 'Métrique bot indisponible.'
+                        ? tr('Métrique bot indisponible.')
                         : botDrawdownThreshold !== null && botDrawdown >= botDrawdownThreshold
-                          ? 'Seuil bot atteint — pause du bot, réarmement auto au rollover UTC.'
-                          : 'Baisse du PnL bot depuis son meilleur niveau intraday (relatif au capital de référence).'
+                          ? tr('Seuil bot atteint — pause du bot, réarmement auto au rollover UTC.')
+                          : tr('Baisse du PnL bot depuis son meilleur niveau intraday (relatif au capital de référence).')
                     }
                   />
                   <div className="rounded-lg border border-line bg-panel/70 p-3 flex flex-col min-w-0">
                     <div className="self-start text-[10px] font-semibold uppercase tracking-wider text-dim">
-                      SL consécutifs BOT
+                      {tr('SL consécutifs BOT')}
                     </div>
                     <div className="flex-1 flex flex-col items-center justify-center py-2">
                       <div className={cn('font-mono text-[34px] font-semibold tabular-nums leading-none', TONE_TEXT[botConsecutiveTone])}>
@@ -539,15 +550,15 @@ export function RiskView() {
                       <div className={cn('mt-2 text-[10px] font-mono', TONE_TEXT[botConsecutiveTone])}>
                         {botConsecutiveRatio !== null
                           ? botConsecutiveRatio >= 1
-                            ? 'Seuil atteint'
-                            : `${(botConsecutiveRatio * 100).toFixed(0)}% du seuil`
+                            ? tr('Seuil atteint')
+                            : tf('{p}% du seuil', { p: (botConsecutiveRatio * 100).toFixed(0) })
                           : botConsecutiveThreshold === 0
-                            ? 'Coupe-circuit désactivé'
+                            ? tr('Coupe-circuit désactivé')
                             : '—'}
                       </div>
                     </div>
                     <p className="mt-1 text-[10.5px] text-mut text-center leading-snug">
-                      Série de trades clôturés perdants la plus récente du bot (magic {config?.magic_number ?? '—'}).
+                      {tf('Série de trades clôturés perdants la plus récente du bot (magic {magic}).', { magic: config?.magic_number ?? '—' })}
                     </p>
                   </div>
                 </div>
@@ -562,15 +573,15 @@ export function RiskView() {
                           ? 'border-warn/30 bg-warn/[0.05]'
                           : 'border-line bg-panel/50'
                     )}
-                    title="Niveau de marge du compte = équité / marge utilisée. Sous le seuil : pause du bot + alerte, sans toucher aux positions. Pas de réarmement au rollover."
+                    title={tr('Niveau de marge du compte = équité / marge utilisée. Sous le seuil : pause du bot + alerte, sans toucher aux positions. Pas de réarmement au rollover.')}
                   >
-                    <div className="text-[9.5px] uppercase tracking-wider text-dim">Garde-fou compte — niveau de marge</div>
+                    <div className="text-[9.5px] uppercase tracking-wider text-dim">{tr('Garde-fou compte — niveau de marge')}</div>
                     <div className="mt-0.5 flex items-baseline gap-2">
                       <span className={cn('font-mono text-sm font-semibold tabular-nums', TONE_TEXT[marginKillTone])}>
                         {marginLevel !== null ? `${marginLevel.toFixed(0)} %` : '—'}
                       </span>
                       <span className="text-[10px] font-mono text-mut">
-                        {marginKillActive ? `seuil < ${marginKillThreshold} %` : 'seuil désactivé (0)'}
+                        {marginKillActive ? tf('seuil < {v} %', { v: marginKillThreshold }) : tr('seuil désactivé (0)')}
                       </span>
                     </div>
                   </div>
@@ -583,72 +594,69 @@ export function RiskView() {
                           ? 'border-warn/30 bg-warn/[0.05]'
                           : 'border-line bg-panel/50'
                     )}
-                    title="Baisse de l'équité totale du compte (positions manuelles incluses) depuis l'équité de début de journée UTC. Au seuil : pause du bot + alerte, sans toucher aux positions. Pas de réarmement au rollover."
+                    title={tr("Baisse de l'équité totale du compte (positions manuelles incluses) depuis l'équité de début de journée UTC. Au seuil : pause du bot + alerte, sans toucher aux positions. Pas de réarmement au rollover.")}
                   >
-                    <div className="text-[9.5px] uppercase tracking-wider text-dim">Garde-fou compte — baisse équité totale</div>
+                    <div className="text-[9.5px] uppercase tracking-wider text-dim">{tr('Garde-fou compte — baisse équité totale')}</div>
                     <div className="mt-0.5 flex items-baseline gap-2">
                       <span className={cn('font-mono text-sm font-semibold tabular-nums', TONE_TEXT[equityDropKillTone])}>
                         {dailyDd !== null ? `${dailyDd.toFixed(2)} %` : '—'}
                       </span>
                       <span className="text-[10px] font-mono text-mut">
-                        {equityDropKillActive ? `seuil ≥ ${equityDropKillThreshold} %` : 'seuil désactivé (0)'}
+                        {equityDropKillActive ? tf('seuil ≥ {v} %', { v: equityDropKillThreshold }) : tr('seuil désactivé (0)')}
                       </span>
                     </div>
                   </div>
                 </div>
                 <p className="text-[10.5px] text-mut leading-relaxed">
-                  Le garde-fou bot surveille uniquement le bot (magic {config?.magic_number ?? '—'}) : les positions manuelles n’entrent pas
-                  dans son PnL et ne peuvent pas le déclencher. Le garde-fou compte surveille l’équité totale (positions manuelles incluses) ;
-                  s’il déclenche, le bot est mis en pause avec alerte, les positions ne sont pas touchées et il{' '}
-                  <span className="text-txt">ne se réarme pas au rollover UTC</span> (réinitialisation explicite requise).
+                  {tf('Le garde-fou bot surveille uniquement le bot (magic {magic}) : les positions manuelles n’entrent pas dans son PnL et ne peuvent pas le déclencher. Le garde-fou compte surveille l’équité totale (positions manuelles incluses) ; s’il déclenche, le bot est mis en pause avec alerte, les positions ne sont pas touchées et il', { magic: config?.magic_number ?? '—' })}{' '}
+                  <span className="text-txt">{tr('ne se réarme pas au rollover UTC')}</span> {tr('(réinitialisation explicite requise).')}
                 </p>
               </>
             ) : (
               <p className="text-[10.5px] text-mut leading-relaxed">
-                <span className="font-mono text-txt">RISK_BOT_GUARD_ENABLED=false</span> : comportement historique conservé — RiskGuard évalue
-                Daily DD et Max DD sur l’équité totale du compte (jauges ci-dessus). Les seuils bot et compte ci-dessous ne sont pas armés.
+                <span className="font-mono text-txt">RISK_BOT_GUARD_ENABLED=false</span>{' '}
+                {tr(' : comportement historique conservé — RiskGuard évalue Daily DD et Max DD sur l’équité totale du compte (jauges ci-dessus). Les seuils bot et compte ci-dessous ne sont pas armés.')}
               </p>
             )}
           </div>
 
           <div className="rounded-lg border border-line bg-panel/60 p-3 space-y-2.5" data-testid="risk-bases">
             <div className="flex items-center justify-between gap-2 flex-wrap">
-              <div className="text-[10px] font-semibold uppercase tracking-wider text-dim">Bases de calcul & ordre de déclenchement</div>
-              <span className="text-[9.5px] font-mono text-dim">RiskGuard évalue les deux seuils à chaque boucle (~15 s)</span>
+              <div className="text-[10px] font-semibold uppercase tracking-wider text-dim">{tr('Bases de calcul & ordre de déclenchement')}</div>
+              <span className="text-[9.5px] font-mono text-dim">{tr('RiskGuard évalue les deux seuils à chaque boucle (~15 s)')}</span>
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-              <div className="rounded-md border border-line bg-panel/50 px-2.5 py-2 min-w-0" title="Ancre du Daily DD : la baisse est calculée depuis l'équité de début de journée (UTC)">
-                <div className="text-[9.5px] uppercase tracking-wider text-dim">Départ de journée (UTC)</div>
+              <div className="rounded-md border border-line bg-panel/50 px-2.5 py-2 min-w-0" title={tr("Ancre du Daily DD : la baisse est calculée depuis l'équité de début de journée (UTC)")}>
+                <div className="text-[9.5px] uppercase tracking-wider text-dim">{tr('Départ de journée (UTC)')}</div>
                 <div className="mt-0.5 font-mono text-sm font-semibold tabular-nums text-txt truncate">{fmtEq(bases.dayStartEquity)}</div>
-                <div className="text-[9.5px] text-mut">Base du Daily DD</div>
+                <div className="text-[9.5px] text-mut">{tr('Base du Daily DD')}</div>
               </div>
-              <div className="rounded-md border border-line bg-panel/50 px-2.5 py-2 min-w-0" title="Ancre du Max DD : la baisse est calculée depuis le pic d'équité atteint dans la journée">
-                <div className="text-[9.5px] uppercase tracking-wider text-dim">Pic d'équité intrajour</div>
+              <div className="rounded-md border border-line bg-panel/50 px-2.5 py-2 min-w-0" title={tr("Ancre du Max DD : la baisse est calculée depuis le pic d'équité atteint dans la journée")}>
+                <div className="text-[9.5px] uppercase tracking-wider text-dim">{tr("Pic d'équité intrajour")}</div>
                 <div className="mt-0.5 font-mono text-sm font-semibold tabular-nums text-txt truncate">{fmtEq(bases.peakEquity)}</div>
-                <div className="text-[9.5px] text-mut">Base du Max DD (peak-to-valley)</div>
+                <div className="text-[9.5px] text-mut">{tr('Base du Max DD (peak-to-valley)')}</div>
               </div>
-              <div className="rounded-md border border-line bg-panel/50 px-2.5 py-2 min-w-0" title="Équité réelle du compte et PnL depuis le départ de journée">
-                <div className="text-[9.5px] uppercase tracking-wider text-dim">Équité actuelle</div>
+              <div className="rounded-md border border-line bg-panel/50 px-2.5 py-2 min-w-0" title={tr('Équité réelle du compte et PnL depuis le départ de journée')}>
+                <div className="text-[9.5px] uppercase tracking-wider text-dim">{tr('Équité actuelle')}</div>
                 <div className="mt-0.5 font-mono text-sm font-semibold tabular-nums text-txt truncate">{fmtEq(bases.equity)}</div>
                 <div className={cn('text-[9.5px] font-mono', bases.dailyPnlRaw !== null && bases.dailyPnlRaw > 0 ? 'text-ok' : bases.dailyPnlRaw !== null && bases.dailyPnlRaw < 0 ? 'text-bad' : 'text-mut')}>
-                  PnL jour {bases.dailyPnlRaw !== null ? `${formatSigned(bases.dailyPnlRaw)} ${currency}` : '—'}
+                  {tr('PnL jour')} {bases.dailyPnlRaw !== null ? `${formatSigned(bases.dailyPnlRaw)} ${currency}` : '—'}
                 </div>
               </div>
             </div>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-2 text-[10px] font-mono">
               <div className="rounded-md border border-line/70 px-2.5 py-1.5 text-mut">
-                <span className="text-txt font-semibold">Daily DD</span> : déclenche à {fmtEq(bases.dailyTriggerEquity)}
-                {bases.dailyEquityCushion !== null ? ` · coussin ${bases.dailyEquityCushion.toFixed(2)} ${currency}` : ''}
+                <span className="text-txt font-semibold">Daily DD</span> : {tr('déclenche à')} {fmtEq(bases.dailyTriggerEquity)}
+                {bases.dailyEquityCushion !== null ? ` · ${tf('coussin {v} {cur}', { v: bases.dailyEquityCushion.toFixed(2), cur: currency })}` : ''}
               </div>
               <div className="rounded-md border border-line/70 px-2.5 py-1.5 text-mut">
-                <span className="text-txt font-semibold">Max DD</span> : déclenche à {fmtEq(bases.maxTriggerEquity)}
-                {bases.maxEquityCushion !== null ? ` · coussin ${bases.maxEquityCushion.toFixed(2)} ${currency}` : ''}
+                <span className="text-txt font-semibold">Max DD</span> : {tr('déclenche à')} {fmtEq(bases.maxTriggerEquity)}
+                {bases.maxEquityCushion !== null ? ` · ${tf('coussin {v} {cur}', { v: bases.maxEquityCushion.toFixed(2), cur: currency })}` : ''}
               </div>
             </div>
             <p className="text-[10.5px] text-mut leading-relaxed">
-              Les deux jauges n'ont pas la même base : <span className="text-txt">Daily DD = baisse depuis l'équité de début de journée</span> ;{' '}
-              <span className="text-txt">Max DD = baisse depuis le pic d'équité intrajournalier</span>. Tant que l'équité reste au-dessus du départ de
-              journée, Daily DD reste à 0,00 % même si Max DD monte lors d'une correction depuis le pic.
+              {tr("Les deux jauges n'ont pas la même base :")} <span className="text-txt">{tr("Daily DD = baisse depuis l'équité de début de journée")}</span> ;{' '}
+              <span className="text-txt">{tr("Max DD = baisse depuis le pic d'équité intrajournalier")}</span>{tr(". Tant que l'équité reste au-dessus du départ de journée, Daily DD reste à 0,00 % même si Max DD monte lors d'une correction depuis le pic.")}
             </p>
             {triggerOrderNote && (
               <p
@@ -664,39 +672,39 @@ export function RiskView() {
 
           <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-2">
             <div className={cn('rounded-lg border p-2.5', killActive ? 'border-bad/35 bg-bad/[0.06]' : 'border-line bg-panel/60')}>
-              <div className="text-[9.5px] uppercase tracking-wider text-dim">État RiskGuard</div>
+              <div className="text-[9.5px] uppercase tracking-wider text-dim">{tr('État RiskGuard')}</div>
               <div className="mt-1 flex items-center gap-1.5">
                 {killActive ? <ShieldAlert className="w-4 h-4 text-bad" /> : <ShieldCheck className="w-4 h-4 text-ok" />}
                 <span className={cn('text-xs font-semibold', killActive ? 'text-bad' : 'text-ok')}>
-                  {killActive ? 'Kill-switch déclenché' : riskGuardActive ? 'Surveillance active' : 'Agent non détecté'}
+                  {killActive ? tr('Kill-switch déclenché') : riskGuardActive ? tr('Surveillance active') : tr('Agent non détecté')}
                 </span>
               </div>
               <div className="mt-1 text-[10px] text-mut">
                 {killActive
                   ? killReasonLabel
-                    ? `Motif : ${killReasonLabel} (${killReason})`
-                    : 'Motif détaillé dans les logs'
+                    ? tf('Motif : {label} ({code})', { label: killReasonLabel, code: killReason })
+                    : tr('Motif détaillé dans les logs')
                   : riskGuardActive
-                    ? 'Boucle RiskGuard ~15 s (active_agents)'
-                    : 'RiskGuard absent de active_agents'}
+                    ? tr('Boucle RiskGuard ~15 s (active_agents)')
+                    : tr('RiskGuard absent de active_agents')}
               </div>
             </div>
             <div className="rounded-lg border border-line bg-panel/60 p-2.5">
-              <div className="text-[9.5px] uppercase tracking-wider text-dim">Dernier déclenchement</div>
+              <div className="text-[9.5px] uppercase tracking-wider text-dim">{tr('Dernier déclenchement')}</div>
               <div className="mt-1 text-[11px] font-mono text-txt">
-                {lastRiskLog ? `${formatUtcTime(lastRiskLog.timestamp)} UTC` : 'Aucun dans le flux'}
+                {lastRiskLog ? `${formatUtcTime(lastRiskLog.timestamp)} UTC` : tr('Aucun dans le flux')}
               </div>
               <div className="mt-1 text-[10px] text-mut font-mono truncate" title={lastRiskLog?.message}>
-                {lastRiskLog ? lastRiskLog.message : 'Logs bot.log non chargés ou aucun événement'}
+                {lastRiskLog ? lastRiskLog.message : tr('Logs bot.log non chargés ou aucun événement')}
               </div>
               {lastKillReasonLabel && (
                 <div className="mt-1 text-[10px] text-warn truncate" title={lastKillReasonLabel}>
-                  Motif : {lastKillReasonLabel}
+                  {tr('Motif :')} {lastKillReasonLabel}
                 </div>
               )}
             </div>
             <div className="rounded-lg border border-line bg-panel/60 p-2.5">
-              <div className="text-[9.5px] uppercase tracking-wider text-dim">Agents actifs</div>
+              <div className="text-[9.5px] uppercase tracking-wider text-dim">{tr('Agents actifs')}</div>
               <div className="mt-1 flex flex-wrap gap-1">
                 {(health?.active_agents?.length ?? 0) === 0 && <span className="text-[10px] text-dim">—</span>}
                 {health?.active_agents?.map((a) => (
@@ -707,15 +715,15 @@ export function RiskView() {
               </div>
             </div>
             <div className="rounded-lg border border-line bg-panel/60 p-2.5">
-              <div className="text-[9.5px] uppercase tracking-wider text-dim">Ancrages / équité</div>
+              <div className="text-[9.5px] uppercase tracking-wider text-dim">{tr('Ancrages / équité')}</div>
               <div className="mt-1 text-[10.5px] font-mono text-txt">
-                Equity {account ? `${account.equity_raw.toFixed(2)} ${account.currency}` : '—'}
+                {tr('Equity')} {account ? `${account.equity_raw.toFixed(2)} ${account.currency}` : '—'}
               </div>
               <div className="mt-0.5 text-[10px] font-mono text-mut">
-                Départ {fmtEq(bases.dayStartEquity)} · Pic {fmtEq(bases.peakEquity)}
+                {tf('Départ {day} · Pic {peak}', { day: fmtEq(bases.dayStartEquity), peak: fmtEq(bases.peakEquity) })}
               </div>
               <div className="mt-0.5 text-[10px] font-mono text-mut">
-                PnL jour {account ? `${account.daily_pnl_raw >= 0 ? '+' : ''}${account.daily_pnl_raw.toFixed(2)} ${account.currency}` : '—'}
+                {tr('PnL jour')} {account ? `${account.daily_pnl_raw >= 0 ? '+' : ''}${account.daily_pnl_raw.toFixed(2)} ${account.currency}` : '—'}
               </div>
             </div>
           </div>
@@ -725,9 +733,9 @@ export function RiskView() {
         <CollapsibleSection
           id="risk-thresholds"
           icon={Lock}
-          title="Seuils configurés (lecture seule)"
+          title={tr('Seuils configurés (lecture seule)')}
           defaultOpen={false}
-          badge={<span className="text-[10px] font-mono text-mut">{config ? '6+ seuils' : '—'}</span>}
+          badge={<span className="text-[10px] font-mono text-mut">{config ? tr('6+ seuils') : '—'}</span>}
           meta={
             <span className="text-[10px] text-dim inline-flex items-center gap-1">
               <Lock className="w-3 h-3" /> source .env
@@ -736,78 +744,78 @@ export function RiskView() {
           bodyClassName="p-3 space-y-2"
         >
             <div className="rounded-lg border border-line bg-panel/50 overflow-hidden">
-              <ThresholdRow label="Max Drawdown (MAX_DRAWDOWN_PCT)" value={config ? `${config.max_drawdown_pct.toFixed(1)} %` : '—'} hint="Seuil peak-to-valley surveillé par RiskGuard : baisse depuis le pic d'équité intrajournalier (voir Bases de calcul)" />
-              <ThresholdRow label="Max Daily Loss (MAX_DAILY_LOSS_PCT)" value={config ? `${config.max_daily_loss_pct.toFixed(1)} %` : '—'} hint="Perte journalière max mesurée depuis l'équité de début de journée UTC (doit rester < drawdown max) ; arrêt des entrées jusqu'au prochain jour UTC" />
+              <ThresholdRow label="Max Drawdown (MAX_DRAWDOWN_PCT)" value={config ? `${config.max_drawdown_pct.toFixed(1)} %` : '—'} hint={tr("Seuil peak-to-valley surveillé par RiskGuard : baisse depuis le pic d'équité intrajournalier (voir Bases de calcul)")} />
+              <ThresholdRow label="Max Daily Loss (MAX_DAILY_LOSS_PCT)" value={config ? `${config.max_daily_loss_pct.toFixed(1)} %` : '—'} hint={tr("Perte journalière max mesurée depuis l'équité de début de journée UTC (doit rester < drawdown max) ; arrêt des entrées jusqu'au prochain jour UTC")} />
               <ThresholdRow
                 label="Max Spread (MAX_SPREAD_POINTS)"
                 value={
                   config
-                    ? `${config.max_spread_points} pts${config.max_spread_points_metals != null ? ` · métaux ${config.max_spread_points_metals}` : ''}${config.max_spread_points_crypto != null ? ` · crypto ${config.max_spread_points_crypto}` : ''}`
+                    ? `${config.max_spread_points} pts${config.max_spread_points_metals != null ? ` · ${tr('métaux')} ${config.max_spread_points_metals}` : ''}${config.max_spread_points_crypto != null ? ` · ${tr('crypto')} ${config.max_spread_points_crypto}` : ''}`
                     : '—'
                 }
-                hint="Filtre de rejet des spreads"
+                hint={tr('Filtre de rejet des spreads')}
               />
               <ThresholdRow label="ML Confidence Threshold" value={config ? `${(config.ml_confidence_threshold * 100).toFixed(0)} % (${config.ml_confidence_threshold})` : '—'} />
-              <ThresholdRow label="Usage marge max" value={config ? `${config.max_margin_usage_pct.toFixed(1)} %` : '—'} />
-              <ThresholdRow label="Risque par trade" value={config ? `${config.risk_per_trade_pct.toFixed(2)} %` : '—'} />
+              <ThresholdRow label={tr('Usage marge max')} value={config ? `${config.max_margin_usage_pct.toFixed(1)} %` : '—'} />
+              <ThresholdRow label={tr('Risque par trade')} value={config ? `${config.risk_per_trade_pct.toFixed(2)} %` : '—'} />
             </div>
             <div className="rounded-lg border border-line bg-panel/50 overflow-hidden">
               <ThresholdRow
-                label="Garde-fou bot (RISK_BOT_GUARD_ENABLED)"
-                value={config ? (config.risk_bot_guard_enabled ? 'activé' : 'désactivé (historique)') : '—'}
-                hint="Active le garde-fou par bot (magic_number) et le garde-fou catastrophique compte ; remplace les seuils historiques sur l'équité totale."
+                label={tr('Garde-fou bot (RISK_BOT_GUARD_ENABLED)')}
+                value={config ? (config.risk_bot_guard_enabled ? tr('activé') : tr('désactivé (historique)')) : '—'}
+                hint={tr("Active le garde-fou par bot (magic_number) et le garde-fou catastrophique compte ; remplace les seuils historiques sur l'équité totale.")}
               />
               <ThresholdRow
-                label="Bot — perte journalière max"
+                label={tr('Bot — perte journalière max')}
                 value={config?.risk_bot_max_daily_loss_pct != null ? `${config.risk_bot_max_daily_loss_pct.toFixed(1)} %` : '—'}
-                hint="RISK_BOT_MAX_DAILY_LOSS_PCT : PnL bot réalisé (closing deals) + flottant des positions bot depuis 00:00 UTC vs equity de début de journée."
+                hint={tr('RISK_BOT_MAX_DAILY_LOSS_PCT : PnL bot réalisé (closing deals) + flottant des positions bot depuis 00:00 UTC vs equity de début de journée.')}
               />
               <ThresholdRow
-                label="Bot — drawdown max depuis pic intraday"
+                label={tr('Bot — drawdown max depuis pic intraday')}
                 value={config?.risk_bot_max_drawdown_pct != null ? `${config.risk_bot_max_drawdown_pct.toFixed(1)} %` : '—'}
-                hint="RISK_BOT_MAX_DRAWDOWN_PCT : baisse du PnL bot depuis son meilleur niveau intraday."
+                hint={tr('RISK_BOT_MAX_DRAWDOWN_PCT : baisse du PnL bot depuis son meilleur niveau intraday.')}
               />
               <ThresholdRow
-                label="Bot — SL consécutifs max"
+                label={tr('Bot — SL consécutifs max')}
                 value={
                   config?.risk_bot_max_consecutive_losses != null
                     ? config.risk_bot_max_consecutive_losses > 0
                       ? `${config.risk_bot_max_consecutive_losses}`
-                      : 'désactivé (0)'
+                      : tr('désactivé (0)')
                     : '—'
                 }
-                hint="RISK_BOT_MAX_CONSECUTIVE_LOSSES : nombre de trades clôturés perdants consécutifs du bot déclenchant le coupe-circuit."
+                hint={tr('RISK_BOT_MAX_CONSECUTIVE_LOSSES : nombre de trades clôturés perdants consécutifs du bot déclenchant le coupe-circuit.')}
               />
               <ThresholdRow
-                label="Compte — niveau de marge min"
+                label={tr('Compte — niveau de marge min')}
                 value={
                   config?.account_kill_margin_level_pct != null
                     ? config.account_kill_margin_level_pct > 0
                       ? `< ${config.account_kill_margin_level_pct.toFixed(0)} %`
-                      : 'désactivé (0)'
+                      : tr('désactivé (0)')
                     : '—'
                 }
-                hint="ACCOUNT_KILL_MARGIN_LEVEL_PCT : equity / marge utilisée sous ce niveau → pause du bot + alerte (pas de réarmement auto)."
+                hint={tr('ACCOUNT_KILL_MARGIN_LEVEL_PCT : equity / marge utilisée sous ce niveau → pause du bot + alerte (pas de réarmement auto).')}
               />
               <ThresholdRow
-                label="Compte — baisse équité totale max"
+                label={tr('Compte — baisse équité totale max')}
                 value={
                   config?.account_kill_equity_drop_pct != null
                     ? config.account_kill_equity_drop_pct > 0
                       ? `≥ ${config.account_kill_equity_drop_pct.toFixed(0)} %`
-                      : 'désactivé (0)'
+                      : tr('désactivé (0)')
                     : '—'
                 }
-                hint="ACCOUNT_KILL_EQUITY_DROP_PCT : baisse de l'équité totale (positions manuelles incluses) depuis le début de journée UTC → pause du bot + alerte (pas de réarmement auto)."
+                hint={tr("ACCOUNT_KILL_EQUITY_DROP_PCT : baisse de l'équité totale (positions manuelles incluses) depuis le début de journée UTC → pause du bot + alerte (pas de réarmement auto).")}
               />
             </div>
             <div className="rounded-lg border border-line bg-panel/50 overflow-hidden">
-              <ThresholdRow label="Positions max (total / par symbole)" value={config ? `${config.max_open_positions}${config.max_open_positions_auto ? ' (auto 3 × symboles)' : ''} / ${config.max_positions_per_symbol}` : '—'} />
-              <ThresholdRow label="Lots max (total / réel cent)" value={config ? `${config.max_total_lots} / ${config.real_cent_max_lot}` : '—'} />
+              <ThresholdRow label={tr('Positions max (total / par symbole)')} value={config ? `${config.max_open_positions}${config.max_open_positions_auto ? tr(' (auto 3 × symboles)') : ''} / ${config.max_positions_per_symbol}` : '—'} />
+              <ThresholdRow label={tr('Lots max (total / réel cent)')} value={config ? `${config.max_total_lots} / ${config.real_cent_max_lot}` : '—'} />
               <ThresholdRow label="Engine / Timeframe" value={config ? `${config.signal_engine_mode ?? '—'} · ${config.timeframe}` : '—'} />
-              <ThresholdRow label="Profil SL/TP" value={config ? `${config.sl_tp_profile} (${config.stop_loss_points}/${config.take_profit_points} pts)` : '—'} />
+              <ThresholdRow label={tr('Profil SL/TP')} value={config ? `${config.sl_tp_profile} (${config.stop_loss_points}/${config.take_profit_points} pts)` : '—'} />
               <ThresholdRow
-                label="Drapeaux d'exécution"
+                label={tr("Drapeaux d'exécution")}
                 value={
                   config
                     ? `dry_run=${String(config.dry_run)} · real_cent=${String(config.allow_real_cent_trading)} · live=${String(config.allow_live_trading)}`
@@ -816,23 +824,23 @@ export function RiskView() {
               />
             </div>
             <p className="text-[10px] text-dim leading-relaxed">
-              L'édition des seuils depuis le dashboard a été retirée volontairement : les valeurs proviennent de <span className="font-mono">.env</span> et une
-              écriture via l'API créait un <span className="font-mono">runtime_config.json</span> susceptible de diverger du fichier d'environnement.
+              {tr("L'édition des seuils depuis le dashboard a été retirée volontairement : les valeurs proviennent de")} <span className="font-mono">.env</span>{' '}
+              {tr("et une écriture via l'API créait un")} <span className="font-mono">runtime_config.json</span> {tr("susceptible de diverger du fichier d'environnement.")}
             </p>
         </CollapsibleSection>
 
         <CollapsibleSection
           id="risk-history"
           icon={History}
-          title="Historique des déclenchements RiskGuard"
+          title={tr('Historique des déclenchements RiskGuard')}
           defaultOpen={false}
           badge={<span className="text-[10px] font-mono text-mut">{triggers.length}</span>}
         >
           <div className="max-h-[420px] overflow-y-auto scrollbar-thin">
             {triggers.length === 0 && (
               <div className="p-4 text-center text-[11px] text-dim">
-                Aucun déclenchement RiskGuard dans les logs chargés.
-                <div className="mt-1 text-[10px]">L'historique est dérivé des lignes RISK/WARN/ERROR du flux de logs (bot.log).</div>
+                {tr('Aucun déclenchement RiskGuard dans les logs chargés.')}
+                <div className="mt-1 text-[10px]">{tr("L'historique est dérivé des lignes RISK/WARN/ERROR du flux de logs (bot.log).")}</div>
               </div>
             )}
             <ul className="divide-y divide-line/60">
@@ -857,12 +865,13 @@ export function RiskView() {
       <div className="flex items-center gap-2 text-[10px] text-dim px-1">
         <Gauge className="w-3.5 h-3.5 shrink-0" />
         <span>
-          Daily DD = perte depuis l'équité de début de journée (ancrage <span className="font-mono text-mut">day_start_equity</span>) →{' '}
-          <span className="font-mono text-mut">MAX_DAILY_LOSS_PCT</span> ; Max DD = peak-to-valley depuis le pic intrajournalier →{' '}
-          <span className="font-mono text-mut">MAX_DRAWDOWN_PCT</span> ; Marge → <span className="font-mono text-mut">max_margin_usage_pct</span>. Un seuil
-          atteint ou dépassé passe la jauge en rouge et déclenche le kill-switch via RiskGuard. Quand le garde-fou bot est actif, les seuils
-          historiques sont remplacés par le garde-fou bot (perte journalière, drawdown, SL consécutifs — réarmement auto au rollover UTC) et le
-          garde-fou catastrophique compte (marge &lt; seuil ou baisse d’équité ≥ seuil — réarmement manuel uniquement).
+          {tr("Daily DD = perte depuis l'équité de début de journée (ancrage")}{' '}
+          <span className="font-mono text-mut">day_start_equity</span>{tr(') →')}{' '}
+          <span className="font-mono text-mut">MAX_DAILY_LOSS_PCT</span>{' '}
+          {tr('; Max DD = peak-to-valley depuis le pic intrajournalier →')}{' '}
+          <span className="font-mono text-mut">MAX_DRAWDOWN_PCT</span>{' '}
+          {tr('; Marge →')} <span className="font-mono text-mut">max_margin_usage_pct</span>.{' '}
+          {tr("Un seuil atteint ou dépassé passe la jauge en rouge et déclenche le kill-switch via RiskGuard. Quand le garde-fou bot est actif, les seuils historiques sont remplacés par le garde-fou bot (perte journalière, drawdown, SL consécutifs — réarmement auto au rollover UTC) et le garde-fou catastrophique compte (marge < seuil ou baisse d’équité ≥ seuil — réarmement manuel uniquement).")}
         </span>
       </div>
       {resetOpen && <ResetRiskModal onClose={() => setResetOpen(false)} />}

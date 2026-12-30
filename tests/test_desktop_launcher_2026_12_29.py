@@ -37,6 +37,7 @@ def _clean_env(monkeypatch):
         "RISK_STATE_PATH",
         "ML_MODEL_PATH",
         "API_HOST",
+        "MSB_UI_LANG",
     ):
         monkeypatch.delenv(key, raising=False)
 
@@ -291,3 +292,117 @@ def test_main_check_writes_json(tmp_path, monkeypatch):
     assert rc == (0 if payload["frontend_ok"] and payload["imports_ok"] else 1)
     # Le repertoire de travail ne doit pas fuiter hors du dossier de donnees de test.
     assert os.getcwd() == str((tmp_path / "data").resolve())
+
+
+# --------------------------------------------------------------------------- bilingue FR / EN + logo
+def test_normalize_lang_accepts_aliases():
+    assert launcher.normalize_lang("fr") == "fr"
+    assert launcher.normalize_lang("FR-fr") == "fr"
+    assert launcher.normalize_lang("french") == "fr"
+    assert launcher.normalize_lang("français") == "fr"
+    assert launcher.normalize_lang("en") == "en"
+    assert launcher.normalize_lang("en-US") == "en"
+    assert launcher.normalize_lang("english") == "en"
+    assert launcher.normalize_lang("de") is None
+    assert launcher.normalize_lang("") is None
+    assert launcher.normalize_lang(None) is None
+
+
+def test_language_file_roundtrip_and_no_overwrite(tmp_path):
+    assert launcher.read_language_file(tmp_path) is None
+    assert launcher.write_language_file(tmp_path, "en") is True
+    assert (tmp_path / "language.txt").read_text(encoding="utf-8") == "en\n"
+    assert launcher.read_language_file(tmp_path) == "en"
+    # overwrite=False (comportement installeur) : un choix existant n'est jamais ecrase
+    assert launcher.write_language_file(tmp_path, "fr", overwrite=False) is False
+    assert launcher.read_language_file(tmp_path) == "en"
+    assert launcher.write_language_file(tmp_path, "fr") is True
+    assert launcher.read_language_file(tmp_path) == "fr"
+    # langue invalide refusee
+    assert launcher.write_language_file(tmp_path, "de") is False
+    assert launcher.read_language_file(tmp_path) == "fr"
+    # fichier corrompu -> None (retour a la detection systeme)
+    (tmp_path / "language.txt").write_text("klingon\n", encoding="utf-8")
+    assert launcher.read_language_file(tmp_path) is None
+
+
+def test_resolve_ui_language_precedence(tmp_path):
+    # 1) --lang gagne sur tout
+    launcher.write_language_file(tmp_path, "en")
+    assert launcher.resolve_ui_language("fr", tmp_path, env={"MSB_UI_LANG": "en"}, system_lang="en") == "fr"
+    # 2) variable d'environnement MSB_UI_LANG
+    assert launcher.resolve_ui_language(None, tmp_path, env={"MSB_UI_LANG": "fr"}, system_lang="en") == "fr"
+    # 3) language.txt (ecrit par l'installeur / le bouton FR-EN)
+    assert launcher.resolve_ui_language(None, tmp_path, env={}, system_lang="fr") == "en"
+    # 4) langue systeme si aucun fichier
+    empty = tmp_path / "vide"
+    assert launcher.resolve_ui_language(None, empty, env={}, system_lang="en-US") == "en"
+    assert launcher.resolve_ui_language(None, empty, env={}, system_lang="fr-FR") == "fr"
+    # 5) defaut : langue de l'OS (fr ou en uniquement)
+    assert launcher.resolve_ui_language(None, None, env={}) in launcher.SUPPORTED_LANGS
+
+
+def test_dashboard_url_carries_language():
+    assert launcher.dashboard_url(8000) == "http://127.0.0.1:8000/"
+    assert launcher.dashboard_url(8000, "en") == "http://127.0.0.1:8000/?lang=en"
+    assert launcher.dashboard_url(8000, "fr-FR") == "http://127.0.0.1:8000/?lang=fr"
+    assert launcher.dashboard_url(8765, "xx") == "http://127.0.0.1:8765/"
+
+
+def test_ui_translations_fr_en_are_complete_and_consistent():
+    fr = launcher.TRANSLATIONS["fr"]
+    en = launcher.TRANSLATIONS["en"]
+    assert set(fr) == set(en)
+    assert len(fr) >= 20
+    assert all(fr[k].strip() for k in fr)
+    assert all(en[k].strip() for k in en)
+    # memes placeholders {x} dans les deux langues
+    import re
+
+    for key in fr:
+        assert set(re.findall(r"\{(\w+)\}", fr[key])) == set(re.findall(r"\{(\w+)\}", en[key])), key
+    # ui_text : substitution + repli
+    assert launcher.ui_text("en", "err_start", err="boom").endswith("boom")
+    assert "boom" in launcher.ui_text("fr", "err_start", err="boom")
+    assert launcher.ui_text("de", "btn_open") == fr["btn_open"]
+    assert launcher.ui_text("en", "btn_open") == en["btn_open"]
+    assert launcher.ui_text("en", "cle_inconnue") == "cle_inconnue"
+
+
+def test_parser_supports_lang_flag():
+    assert launcher.build_parser().parse_args([]).lang is None
+    args = launcher.build_parser().parse_args(["--lang", "en"])
+    assert args.lang == "en"
+    with pytest.raises(SystemExit):
+        launcher.build_parser().parse_args(["--lang", "de"])
+
+
+def test_installer_writes_language_and_uses_logo():
+    iss = (Path(launcher.__file__).resolve().parent / "installer.iss").read_text(encoding="utf-8")
+    assert 'MyAppVersion "1.1.0"' in iss
+    assert "SetupIconFile=assets\\logo.ico" in iss
+    assert "UninstallDisplayIcon" in iss
+    assert "language.txt" in iss
+    assert "ssPostInstall" in iss
+    assert "{language}" in iss
+    assert "UninstallShortcut" in iss
+    assert (Path(launcher.__file__).resolve().parent / "assets" / "logo.ico").is_file()
+
+
+def test_spec_embeds_logo_assets():
+    spec = (Path(launcher.__file__).resolve().parent / "marketsuperbot.spec").read_text(encoding="utf-8")
+    assert '"assets"' in spec
+    assert 'icon=str(ROOT / "desktop" / "assets" / "logo.ico")' in spec
+
+
+def test_check_reports_ui_language(tmp_path, monkeypatch):
+    import json
+
+    out = tmp_path / "check_en.json"
+    monkeypatch.delenv("MSB_FRONTEND_DIR", raising=False)
+    monkeypatch.chdir(os.getcwd())
+    launcher.main(["--check", "--lang", "en", "--data-dir", str(tmp_path / "data"), "--check-json", str(out)])
+    payload = json.loads(out.read_text(encoding="utf-8"))
+    assert payload["version"] == "1.1.0"
+    assert payload["ui_language"] == "en"
+    assert "assets_ok" in payload
