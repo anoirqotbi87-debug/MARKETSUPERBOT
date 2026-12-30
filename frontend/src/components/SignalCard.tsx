@@ -3,6 +3,7 @@ import { Brain, CheckCircle2, MinusCircle } from 'lucide-react';
 import { useTelemetryStore } from '@/store/useTelemetryStore';
 import { cn, formatUtcTime } from '@/lib/format';
 import { CollapsibleSection } from '@/components/CollapsibleSection';
+import { tf, tr } from '@/lib/i18n';
 
 export function SignalCard() {
   const signalsMap = useTelemetryStore((s) => s.signals);
@@ -40,14 +41,14 @@ export function SignalCard() {
   return (
     <CollapsibleSection
       id="cockpit-signal"
-      title="Signal ML"
+      title={tr('Signal ML')}
       icon={Brain}
       defaultOpen
       className="flex flex-col shrink-0"
       headerClassName="h-9 flex-nowrap"
       meta={
-        <span className="text-[10px] font-mono text-mut shrink-0" title="Seuil de confiance ML (config live)">
-          seuil {threshold !== null ? `${(threshold * 100).toFixed(0)}%` : '—'}
+        <span className="text-[10px] font-mono text-mut shrink-0" title={tr('Seuil de confiance ML (config live)')}>
+          {tr('seuil')} {threshold !== null ? `${(threshold * 100).toFixed(0)}%` : '—'}
         </span>
       }
       bodyClassName="p-2.5 space-y-2.5"
@@ -69,7 +70,7 @@ export function SignalCard() {
                 </div>
                 <span className="font-mono text-sm font-semibold tabular-nums text-txt">{(latest.confidence * 100).toFixed(1)}%</span>
               </div>
-              <div className="mt-2 h-1.5 rounded-full bg-white/[0.06] overflow-hidden relative" title="Confiance vs seuil">
+              <div className="mt-2 h-1.5 rounded-full bg-white/[0.06] overflow-hidden relative" title={tr('Confiance vs seuil')}>
                 <div
                   className={cn('h-full rounded-full transition-all duration-300', threshold !== null && latest.confidence >= threshold ? 'bg-ok' : 'bg-warn')}
                   style={{ width: `${Math.min(Math.max(latest.confidence, 0), 1) * 100}%` }}
@@ -82,15 +83,15 @@ export function SignalCard() {
                 {threshold !== null ? (
                   latest.confidence >= threshold ? (
                     <span className="inline-flex items-center gap-1 text-ok">
-                      <CheckCircle2 className="w-3 h-3" /> Au-dessus du seuil
+                      <CheckCircle2 className="w-3 h-3" /> {tr('Au-dessus du seuil')}
                     </span>
                   ) : (
                     <span className="inline-flex items-center gap-1 text-warn">
-                      <MinusCircle className="w-3 h-3" /> Sous le seuil
+                      <MinusCircle className="w-3 h-3" /> {tr('Sous le seuil')}
                     </span>
                   )
                 ) : (
-                  <span className="text-dim">Seuil non chargé</span>
+                  <span className="text-dim">{tr('Seuil non chargé')}</span>
                 )}
                 <span className="text-dim">
                   {latest.regime ? `${latest.regime} · ` : ''}
@@ -99,12 +100,12 @@ export function SignalCard() {
               </div>
             </>
           ) : (
-            <div className="text-[11px] text-dim py-1">Aucun signal BUY/SELL reçu dans le flux courant.</div>
+            <div className="text-[11px] text-dim py-1">{tr('Aucun signal BUY/SELL reçu dans le flux courant.')}</div>
           )}
         </div>
 
         <div className="space-y-1">
-          {rows.length === 0 && <div className="text-[10.5px] text-dim text-center py-1">En attente des signaux par symbole…</div>}
+          {rows.length === 0 && <div className="text-[10.5px] text-dim text-center py-1">{tr('En attente des signaux par symbole…')}</div>}
           {rows.map((row) => {
             const valid = row.signal !== 'NONE' && threshold !== null && row.confidence >= threshold;
             return (
@@ -116,7 +117,7 @@ export function SignalCard() {
                   'w-full flex items-center justify-between gap-2 rounded-md px-2 py-1 border text-[10.5px] font-mono transition-colors duration-150',
                   row.symbol === selectedSymbol ? 'border-acc/35 bg-acc/[0.06]' : 'border-transparent hover:bg-white/[0.03]'
                 )}
-                title={`${row.symbol}: ${row.signal} ${(row.confidence * 100).toFixed(1)}%${row.regime ? ` · régime ${row.regime}` : ''} · ${formatUtcTime(row.time * 1000)} UTC`}
+                title={`${row.symbol}: ${row.signal} ${(row.confidence * 100).toFixed(1)}%${row.regime ? ` · ${tf('régime {regime}', { regime: row.regime })}` : ''} · ${formatUtcTime(row.time * 1000)} UTC`}
               >
                 <span className="text-mut w-[74px] text-left truncate">{row.symbol}</span>
                 <span
@@ -140,9 +141,9 @@ export function SignalCard() {
 
         <div className="flex items-center justify-between text-[10px] font-mono text-dim border-t border-line pt-2">
           <span>
-            Moteur <span className={engineOff ? 'text-warn' : 'text-acc'}>{engineMode}</span>
+            {tr('Moteur')} <span className={engineOff ? 'text-warn' : 'text-acc'}>{engineMode}</span>
           </span>
-          <span>Mode {health?.execution_mode ?? '—'}</span>
+          <span>{tr('Mode')} {health?.execution_mode ?? '—'}</span>
         </div>
     </CollapsibleSection>
   );

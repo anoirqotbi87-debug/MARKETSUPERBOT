@@ -13,6 +13,7 @@ import {
 import { useTelemetryStore } from '@/store/useTelemetryStore';
 import type { LogEntry, LogFilter } from '@/types/telemetry';
 import { LEVEL_STYLES, cn, formatUtcTime, stableLogKeys } from '@/lib/format';
+import { tf, tr } from '@/lib/i18n';
 
 const FILTERS: Array<{ id: LogFilter; label: string }> = [
   { id: 'ALL', label: 'Tous' },
@@ -135,11 +136,11 @@ export function LogsView() {
             <Terminal className="w-4 h-4 text-acc shrink-0" />
             <h1 className="text-xs font-semibold uppercase tracking-wider whitespace-nowrap">Logs & Terminal</h1>
             <span className="text-[10px] font-mono text-mut whitespace-nowrap">
-              {filtered.length} / {source.length} ligne(s)
+              {tf('{shown} / {total} ligne(s)', { shown: filtered.length, total: source.length })}
             </span>
             {paused && (
               <span className="chip border-warn/40 bg-warn/10 text-warn font-mono text-[10px] whitespace-nowrap">
-                <Pause className="w-3 h-3" /> Flux figé
+                <Pause className="w-3 h-3" /> {tr('Flux figé')}
               </span>
             )}
           </div>
@@ -150,7 +151,7 @@ export function LogsView() {
               <input
                 value={logSearch}
                 onChange={(e) => setLogSearch(e.target.value)}
-                placeholder="Recherche instantanée…"
+                placeholder={tr('Recherche instantanée…')}
                 className="h-7 w-[170px] sm:w-[220px] rounded-md border border-line bg-panel pl-7 pr-2 text-[11px] font-mono text-txt placeholder:text-dim focus:outline-none focus:border-acc/50"
               />
             </div>
@@ -161,29 +162,29 @@ export function LogsView() {
                 'btn-ghost whitespace-nowrap',
                 paused ? 'border-warn/40 text-warn hover:text-warn hover:bg-warn/10' : ''
               )}
-              title={paused ? 'Reprendre le flux temps réel' : 'Figer la console (le flux continue en arrière-plan)'}
+              title={paused ? tr('Reprendre le flux temps réel') : tr('Figer la console (le flux continue en arrière-plan)')}
             >
               {paused ? <Play className="w-3.5 h-3.5" /> : <Pause className="w-3.5 h-3.5" />}
-              <span className="hidden sm:inline">{paused ? 'Reprendre' : 'Pause'}</span>
+              <span className="hidden sm:inline">{paused ? tr('Reprendre') : 'Pause'}</span>
             </button>
             <button
               type="button"
               onClick={() => setLogAutoScroll(!logAutoScroll)}
               className={cn('btn-ghost whitespace-nowrap', logAutoScroll ? 'border-acc/40 text-acc hover:text-acc hover:bg-acc/10' : '')}
-              title="Défilement automatique vers le dernier événement"
+              title={tr('Défilement automatique vers le dernier événement')}
             >
               <ArrowDownToLine className="w-3.5 h-3.5" />
               <span className="hidden lg:inline">Auto</span>
             </button>
-            <button type="button" onClick={handleClear} className="btn-ghost whitespace-nowrap" title="Effacer la console locale (le fichier bot.log n'est pas supprimé)">
+            <button type="button" onClick={handleClear} className="btn-ghost whitespace-nowrap" title={tr("Effacer la console locale (le fichier bot.log n'est pas supprimé)")}>
               <Trash2 className="w-3.5 h-3.5" />
               <span className="hidden sm:inline">Clear</span>
             </button>
-            <button type="button" onClick={exportJson} className="btn-ghost whitespace-nowrap" title="Exporter les lignes filtrées en JSON">
+            <button type="button" onClick={exportJson} className="btn-ghost whitespace-nowrap" title={tr('Exporter les lignes filtrées en JSON')}>
               <FileJson className="w-3.5 h-3.5" />
               <span className="hidden md:inline">JSON</span>
             </button>
-            <button type="button" onClick={exportTxt} className="btn-ghost whitespace-nowrap" title="Exporter les lignes filtrées en TXT">
+            <button type="button" onClick={exportTxt} className="btn-ghost whitespace-nowrap" title={tr('Exporter les lignes filtrées en TXT')}>
               <FileText className="w-3.5 h-3.5" />
               <span className="hidden md:inline">TXT</span>
             </button>
@@ -203,15 +204,15 @@ export function LogsView() {
                   'inline-flex items-center gap-1.5 h-6 px-2 rounded-md border text-[10.5px] font-mono transition-colors duration-150 whitespace-nowrap',
                   active ? 'border-acc/45 bg-acc/15 text-txt' : 'border-transparent text-mut hover:text-txt hover:bg-white/[0.04]'
                 )}
-                title={`Filtrer : ${f.label}`}
+                title={tf('Filtrer : {label}', { label: tr(f.label) })}
               >
-                {f.label}
+                {tr(f.label)}
                 <span className="text-[9.5px] text-dim tabular-nums">{count}</span>
               </button>
             );
           })}
           <span className="ml-auto hidden xl:inline text-[10px] text-dim whitespace-nowrap pr-1">
-            Source : événements provider + tail bot.log (bruit stale ticks / health kill_switch filtré) · horodatage UTC
+            {tr('Source : événements provider + tail bot.log (bruit stale ticks / health kill_switch filtré) · horodatage UTC')}
           </span>
         </div>
 
@@ -219,7 +220,7 @@ export function LogsView() {
           {chronological.length === 0 && (
             <div className="h-full min-h-[180px] flex flex-col items-center justify-center gap-1 text-dim">
               <Download className="w-6 h-6 opacity-30" />
-              <span className="text-[11px] font-sans">Aucune ligne ne correspond aux filtres.</span>
+              <span className="text-[11px] font-sans">{tr('Aucune ligne ne correspond aux filtres.')}</span>
             </div>
           )}
           {chronological.map((l, idx) => {
@@ -249,15 +250,15 @@ export function LogsView() {
 
         <footer className="shrink-0 px-3 h-7 flex items-center justify-between text-[10px] font-mono text-dim border-t border-line bg-panel/40">
           <span>
-            Filtre <span className="text-mut">{logFilter}</span>
+            {tr('Filtre')} <span className="text-mut">{logFilter}</span>
             {logSearch.trim() && (
               <>
-                {' '}· recherche <span className="text-acc">« {logSearch.trim()} »</span>
+                {' '}· {tr('recherche')} <span className="text-acc">« {logSearch.trim()} »</span>
               </>
             )}
           </span>
           <span>
-            {chronological.length} ligne(s) affichée(s) · max 1500 en mémoire
+            {tf('{n} ligne(s) affichée(s) · max 1500 en mémoire', { n: chronological.length })}
           </span>
         </footer>
       </div>

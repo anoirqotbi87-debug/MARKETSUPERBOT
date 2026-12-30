@@ -25,6 +25,13 @@ else:
         "frontend/dist/index.html introuvable : executez 'npm ci && npm run build' dans frontend/ avant PyInstaller."
     )
 
+# Logo de l'application (icone de fenetre Tk + icone .exe) : desktop/assets/logo.ico, logo-256.png...
+assets_dir = ROOT / "desktop" / "assets"
+if (assets_dir / "logo.ico").is_file():
+    datas.append((str(assets_dir), "assets"))
+else:
+    raise SystemExit("desktop/assets/logo.ico introuvable : logo de l'application manquant.")
+
 hiddenimports = list(collect_submodules("src"))
 hiddenimports += [
     # uvicorn charge ces modules dynamiquement (chaine d'import par nom)
@@ -94,6 +101,7 @@ exe = EXE(
     target_arch=None,
     codesign_identity=None,
     entitlements_file=None,
+    icon=str(ROOT / "desktop" / "assets" / "logo.ico"),
 )
 
 coll = COLLECT(

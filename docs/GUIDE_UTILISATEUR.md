@@ -20,6 +20,13 @@ Vous installez une application, vous connectez MetaTrader 5, vous choisissez un 
 3. Suivez l'assistant (Suivant → Installer → Terminer). Aucun droit administrateur n'est demandé.
    Un raccourci **MarketSuperBot** est créé sur le Bureau et dans le menu Démarrer.
 
+**Langue (Français / English).** L'installeur est disponible en français et en anglais : une petite
+fenêtre « Select Setup Language » s'ouvre au début, choisissez la langue. C'est ce choix qui sera
+appliqué à toute l'application (fenêtre du lanceur **et** dashboard). Vous pourrez en changer à tout
+moment avec les boutons **FR / EN** en haut de la fenêtre MarketSuperBot ou dans la barre latérale
+du dashboard ; le choix est mémorisé dans `%LOCALAPPDATA%\MarketSuperBot\language.txt`.
+Sans fichier de langue, le logiciel suit la langue de Windows (français → FR, toute autre → EN).
+
 Alternative sans installation : téléchargez `MarketSuperBot-Portable.zip`, décompressez-le où vous voulez
 et lancez `MarketSuperBot.exe` dans le dossier `MarketSuperBot`.
 
@@ -63,6 +70,7 @@ y compris vos positions manuelles) si :
 Tout est dans `%LOCALAPPDATA%\MarketSuperBot` (par défaut `C:\Users\<vous>\AppData\Local\MarketSuperBot`) :
 
 - `.env` : configuration générée par l'assistant, avec un jeton d'accès local aléatoire. **Ne le partagez pas.**
+- `language.txt` : langue choisie (`fr` ou `en`), partagée entre la fenêtre du lanceur et le dashboard.
 - `logs\bot.log` et `logs\launcher.log` : journaux utiles en cas de problème.
 - `runtime\` : état du risque et données du bot.
 

@@ -1,4 +1,5 @@
 import type { AccountSnapshot, BotConfigPayload, HealthResponse, ModifyLevelsRequest, ModifyLevelsResponse, PositionItem, SignalMarker, CandlePoint, SystemHealth } from '@/types/telemetry';
+import { getLang } from '@/lib/i18n';
 
 const API_BASE = '/api';
 
@@ -6,7 +7,11 @@ export function getApiAccessToken(): string | null {
   const stored = sessionStorage.getItem('apiAccessToken');
   if (stored && stored.trim().length >= 32) return stored;
   if (stored) sessionStorage.removeItem('apiAccessToken');
-  const entered = window.prompt('Enter the API access token configured in .env');
+  const entered = window.prompt(
+    getLang() === 'en'
+      ? 'Enter the API access token configured in .env'
+      : "Saisissez le jeton d'accès API configuré dans .env"
+  );
   const token = entered?.trim();
   if (!token) return null;
   sessionStorage.setItem('apiAccessToken', token);

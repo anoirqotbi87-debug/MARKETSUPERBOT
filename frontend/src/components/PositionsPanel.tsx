@@ -6,6 +6,7 @@ import type { PositionItem } from '@/types/telemetry';
 import { cn, formatDuration, formatPrice, formatSigned } from '@/lib/format';
 import { useValueFlash } from '@/hooks/useValueFlash';
 import { CollapsibleSection } from '@/components/CollapsibleSection';
+import { tf, tr } from '@/lib/i18n';
 
 type ConfirmState = { kind: 'one'; pos: PositionItem } | { kind: 'all' } | null;
 
@@ -49,14 +50,14 @@ export function PositionsPanel() {
     try {
       if (confirm.kind === 'one') {
         const res = await api.closePosition(confirm.pos.ticket);
-        if (res && res.ok === false) throw new Error('Clôture refusée par le backend');
+        if (res && res.ok === false) throw new Error(tr('Clôture refusée par le backend'));
       } else {
         const res = await api.closeAllPositions();
-        if (res && res.ok === false) throw new Error('Clôture globale partiellement ou totalement refusée');
+        if (res && res.ok === false) throw new Error(tr('Clôture globale partiellement ou totalement refusée'));
       }
       setConfirm(null);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Erreur de clôture');
+      setError(err instanceof Error ? err.message : tr('Erreur de clôture'));
     } finally {
       setBusy(false);
     }
@@ -66,7 +67,7 @@ export function PositionsPanel() {
     <>
       <CollapsibleSection
         id="cockpit-positions"
-        title="Positions"
+        title={tr('Positions')}
         icon={Briefcase}
         defaultOpen
         className="flex flex-col shrink-0"
@@ -75,7 +76,7 @@ export function PositionsPanel() {
         actions={
           <>
             {positions.length > 0 && (
-              <span className={cn('text-[10.5px] font-mono tabular-nums', totalRaw > 0 ? 'text-ok' : totalRaw < 0 ? 'text-bad' : 'text-mut')} title={`Total flottant ${formatSigned(totalRaw)} ${cur}`}>
+              <span className={cn('text-[10.5px] font-mono tabular-nums', totalRaw > 0 ? 'text-ok' : totalRaw < 0 ? 'text-bad' : 'text-mut')} title={tf('Total flottant {pnl} {cur}', { pnl: formatSigned(totalRaw), cur })}>
                 {formatSigned(totalRaw)} {cur}
               </span>
             )}
@@ -84,9 +85,9 @@ export function PositionsPanel() {
                 type="button"
                 onClick={() => setConfirm({ kind: 'all' })}
                 className="text-[10px] font-medium text-mut hover:text-bad transition-colors"
-                title="Tout clôturer (confirmation requise)"
+                title={tr('Tout clôturer (confirmation requise)')}
               >
-                Tout clôturer
+                {tr('Tout clôturer')}
               </button>
             )}
           </>
@@ -97,8 +98,8 @@ export function PositionsPanel() {
         <div className="max-h-[380px] xl:max-h-[420px] overflow-y-auto scrollbar-thin p-2 space-y-2">
         {positions.length === 0 && (
           <div className="py-6 text-center text-[11px] text-dim">
-            Aucune position ouverte.
-            {health?.bot_state === 'KILL_SWITCH_ACTIVE' && <div className="mt-1 text-bad/80">Kill-switch actif — nouvelles entrées bloquées.</div>}
+            {tr('Aucune position ouverte.')}
+            {health?.bot_state === 'KILL_SWITCH_ACTIVE' && <div className="mt-1 text-bad/80">{tr('Kill-switch actif — nouvelles entrées bloquées.')}</div>}
           </div>
         )}
         {positions.map((pos) => {
@@ -112,7 +113,7 @@ export function PositionsPanel() {
                 'group rounded-lg border bg-panel/60 p-2 cursor-pointer transition-colors duration-150',
                 active ? 'border-acc/45 bg-acc/[0.06]' : 'border-line hover:border-lineStrong'
               )}
-              title={`Cliquer pour afficher ${pos.symbol} sur le graphique`}
+              title={tf('Cliquer pour afficher {symbol} sur le graphique', { symbol: pos.symbol })}
             >
               <div className="flex items-start justify-between gap-2">
                 <div className="flex items-center gap-1.5 min-w-0">
@@ -136,7 +137,7 @@ export function PositionsPanel() {
                       setConfirm({ kind: 'one', pos });
                     }}
                     className="p-1 rounded text-dim hover:text-bad hover:bg-bad/10 transition-colors"
-                    title={`Clôturer #${pos.ticket}`}
+                    title={tf('Clôturer #{ticket}', { ticket: pos.ticket })}
                   >
                     <X className="w-3.5 h-3.5" />
                   </button>
@@ -145,19 +146,19 @@ export function PositionsPanel() {
 
               <div className="mt-1.5 grid grid-cols-2 gap-x-3 gap-y-0.5 text-[10px] font-mono">
                 <div className="flex items-center justify-between">
-                  <span className="text-dim">Ticket</span>
+                  <span className="text-dim">{tr('Ticket')}</span>
                   <span className="text-mut">#{pos.ticket}</span>
                 </div>
                 <div className="flex items-center justify-between">
-                  <span className="text-dim">Durée</span>
+                  <span className="text-dim">{tr('Durée')}</span>
                   <span className="text-mut">{formatDuration(pos.open_time)}</span>
                 </div>
                 <div className="flex items-center justify-between">
-                  <span className="text-dim">Entrée</span>
+                  <span className="text-dim">{tr('Entrée')}</span>
                   <span className="text-txt">{formatPrice(pos.open_price, pos.symbol)}</span>
                 </div>
                 <div className="flex items-center justify-between">
-                  <span className="text-dim">Actuel</span>
+                  <span className="text-dim">{tr('Actuel')}</span>
                   <span className="text-txt">{formatPrice(pos.current_price, pos.symbol)}</span>
                 </div>
               </div>
@@ -185,30 +186,30 @@ export function PositionsPanel() {
         <div className="fixed inset-0 z-[90] flex items-center justify-center bg-black/70 backdrop-blur-sm p-4" role="dialog" aria-modal="true">
           <div className="w-full max-w-sm rounded-xl border border-bad/40 bg-card shadow-2xl animate-view-in">
             <div className="flex items-center justify-between px-4 h-11 border-b border-line">
-              <h2 className="text-sm font-semibold text-bad">Confirmer la clôture</h2>
-              <button type="button" onClick={() => !busy && setConfirm(null)} className="text-mut hover:text-txt" title="Fermer">
+              <h2 className="text-sm font-semibold text-bad">{tr('Confirmer la clôture')}</h2>
+              <button type="button" onClick={() => !busy && setConfirm(null)} className="text-mut hover:text-txt" title={tr('Fermer')}>
                 <X className="w-4 h-4" />
               </button>
             </div>
             <div className="p-4 text-xs text-mut leading-relaxed space-y-2">
               {confirm.kind === 'one' ? (
                 <p>
-                  Clôturer la position <span className="font-mono text-txt">#{confirm.pos.ticket}</span>{' '}
+                  {tr('Clôturer la position')} <span className="font-mono text-txt">#{confirm.pos.ticket}</span>{' '}
                   <span className="font-mono text-txt">{confirm.pos.symbol}</span>{' '}
                   <span className={confirm.pos.side === 'BUY' ? 'text-ok font-mono' : 'text-bad font-mono'}>{confirm.pos.side}</span>{' '}
-                  <span className="font-mono text-txt">{confirm.pos.volume_lots.toFixed(2)} lot(s)</span> au marché ?
+                  <span className="font-mono text-txt">{confirm.pos.volume_lots.toFixed(2)} {tr('lot(s)')}</span> {tr('au marché ?')}
                 </p>
               ) : (
                 <p>
-                  Clôturer <span className="text-bad font-semibold">{positions.length} position(s) ouverte(s)</span> au marché ? Cette action est
-                  irréversible et envoie des ordres réels au broker.
+                  {tr('Clôturer')} <span className="text-bad font-semibold">{tf('{n} position(s) ouverte(s)', { n: positions.length })}</span>{' '}
+                  {tr('au marché ? Cette action est irréversible et envoie des ordres réels au broker.')}
                 </p>
               )}
-              <p className="text-[11px] text-dim">PnL flottant actuel : {formatSigned(confirm.kind === 'one' ? confirm.pos.profit_raw : totalRaw)} {cur}{isCent ? ` (${formatSigned(confirm.kind === 'one' ? confirm.pos.profit_standard : totalStd)} std)` : ''}.</p>
+              <p className="text-[11px] text-dim">{tr('PnL flottant actuel :')} {formatSigned(confirm.kind === 'one' ? confirm.pos.profit_raw : totalRaw)} {cur}{isCent ? ` (${formatSigned(confirm.kind === 'one' ? confirm.pos.profit_standard : totalStd)} std)` : ''}.</p>
             </div>
             <div className="flex items-center justify-end gap-2 px-4 py-3 border-t border-line">
               <button type="button" onClick={() => setConfirm(null)} className="btn-ghost" disabled={busy}>
-                Annuler
+                {tr('Annuler')}
               </button>
               <button
                 type="button"
@@ -217,7 +218,7 @@ export function PositionsPanel() {
                 className="inline-flex items-center gap-1.5 rounded-md px-3 h-8 text-xs font-semibold bg-bad text-white hover:bg-bad/90 disabled:opacity-40"
               >
                 {busy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <X className="w-3.5 h-3.5" />}
-                {busy ? 'En cours…' : 'Clôturer'}
+                {busy ? tr('En cours…') : tr('Clôturer')}
               </button>
             </div>
           </div>

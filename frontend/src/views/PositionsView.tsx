@@ -16,6 +16,7 @@ import {
 import { useTelemetryStore } from '@/store/useTelemetryStore';
 import type { PositionItem } from '@/types/telemetry';
 import { cn, formatDuration, formatPrice, formatSigned } from '@/lib/format';
+import { tf, tr } from '@/lib/i18n';
 import { CollapsibleSection, SectionControls } from '@/components/CollapsibleSection';
 
 const POSITIONS_SECTION_IDS = ['positions-summary', 'positions-detail'];
@@ -108,7 +109,7 @@ function PositionRow({
         'border-b border-line/50 last:border-b-0 transition-colors',
         active ? 'bg-acc/[0.07]' : 'hover:bg-white/[0.025]'
       )}
-      title={active ? 'Symbole affiché sur le Cockpit' : undefined}
+      title={active ? tr('Symbole affiché sur le Cockpit') : undefined}
     >
       <td className="px-2.5 py-2 whitespace-nowrap">
         <div className="flex items-center gap-2">
@@ -161,7 +162,7 @@ function PositionRow({
           title={`Magic number ${pos.magic_number}`}
         >
           {isBot ? <Bot className="w-3 h-3" /> : <Hand className="w-3 h-3" />}
-          {isBot ? 'Bot' : 'Manuel'}
+          {isBot ? 'Bot' : tr('Manuel')}
           <span className="font-mono text-[9px] text-dim">· {pos.magic_number}</span>
         </span>
       </td>
@@ -171,7 +172,7 @@ function PositionRow({
           type="button"
           onClick={onChart}
           className="inline-flex items-center gap-1 rounded border border-line px-1.5 h-6 text-[10px] text-mut hover:text-txt hover:border-lineStrong transition-colors"
-          title={`Afficher ${pos.symbol} sur le Cockpit`}
+          title={tf('Afficher {symbol} sur le Cockpit', { symbol: pos.symbol })}
         >
           <LineChart className="w-3 h-3" />
           Graph
@@ -280,7 +281,7 @@ export function PositionsView() {
         <div className="flex items-center gap-1.5 flex-wrap text-[10.5px] text-mut min-w-0">
           <span className="font-semibold uppercase tracking-wider text-dim">Positions</span>
           <span className="text-dim hidden sm:inline">·</span>
-          <span className="hidden sm:inline">Résumé, filtres et détail (lecture seule)</span>
+          <span className="hidden sm:inline">{tr('Résumé, filtres et détail (lecture seule)')}</span>
         </div>
         <SectionControls ids={POSITIONS_SECTION_IDS} />
       </div>
@@ -289,24 +290,24 @@ export function PositionsView() {
         id="positions-summary"
         headingLevel={1}
         icon={Briefcase}
-        title="Positions ouvertes"
+        title={tr('Positions ouvertes')}
         defaultOpen
         badge={<span className="chip font-mono text-[10px] text-mut shrink-0">{positions.length}</span>}
         meta={
           killActive ? (
             <span className="hidden sm:inline chip font-mono text-[10px] text-bad border-bad/35 bg-bad/10 shrink-0">
-              kill-switch actif · positions inchangées
+              {tr('kill-switch actif · positions inchangées')}
             </span>
           ) : undefined
         }
         actions={
           <>
-            <div className="inline-flex rounded-md border border-line overflow-hidden" role="group" aria-label="Filtrer par origine">
+            <div className="inline-flex rounded-md border border-line overflow-hidden" role="group" aria-label={tr('Filtrer par origine')}>
               {(
                 [
-                  { id: 'all', label: `Toutes (${positions.length})` },
-                  { id: 'bot', label: `Bot (${stats.botPos.length})` },
-                  { id: 'manual', label: `Manuel (${stats.manualPos.length})` },
+                  { id: 'all', label: tf('Toutes ({n})', { n: positions.length }) },
+                  { id: 'bot', label: tf('Bot ({n})', { n: stats.botPos.length }) },
+                  { id: 'manual', label: tf('Manuel ({n})', { n: stats.manualPos.length }) },
                 ] as { id: OriginFilter; label: string }[]
               ).map((opt) => (
                 <button
@@ -324,16 +325,16 @@ export function PositionsView() {
               ))}
             </div>
             <label className="hidden md:flex items-center gap-1 text-[10px] text-dim">
-              <span className="sr-only">Trier les positions</span>
+              <span className="sr-only">{tr('Trier les positions')}</span>
               <select
                 value={sort}
                 onChange={(e) => setSort(e.target.value as SortKey)}
                 className="h-7 rounded-md border border-line bg-panel px-1.5 text-[10.5px] text-txt outline-none focus:border-acc/60"
-                aria-label="Trier les positions"
+                aria-label={tr('Trier les positions')}
               >
                 {(Object.keys(SORT_LABELS) as SortKey[]).map((k) => (
                   <option key={k} value={k}>
-                    {SORT_LABELS[k]}
+                    {tr(SORT_LABELS[k])}
                   </option>
                 ))}
               </select>
@@ -343,70 +344,70 @@ export function PositionsView() {
         bodyClassName="p-3 grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-2"
       >
           <KpiCard
-            label="Positions ouvertes"
+            label={tr('Positions ouvertes')}
             value={String(positions.length)}
-            sub={`${stats.buys} achat · ${stats.sells} vente · ${stats.manualPos.length} manuel`}
+            sub={tf('{buys} achat · {sells} vente · {manual} manuel', { buys: stats.buys, sells: stats.sells, manual: stats.manualPos.length })}
             icon={Briefcase}
             tone="acc"
           />
           <KpiCard
-            label="PnL flottant total"
+            label={tr('PnL flottant total')}
             value={account ? fmtMoney(stats.totalRaw, cur) : formatSigned(stats.totalRaw)}
-            sub={isCent ? `${fmtMoney(stats.totalStd, 'std')} · ${stats.winners.length} gagnante(s) / ${stats.losers.length} perdante(s)` : `${stats.winners.length} gagnante(s) / ${stats.losers.length} perdante(s)`}
+            sub={`${isCent ? `${fmtMoney(stats.totalStd, 'std')} · ` : ''}${tf('{w} gagnante(s) / {l} perdante(s)', { w: stats.winners.length, l: stats.losers.length })}`}
             icon={stats.totalRaw >= 0 ? TrendingUp : TrendingDown}
             tone={totalTone}
-            hint="Somme du PnL flottant de toutes les positions ouvertes"
+            hint={tr('Somme du PnL flottant de toutes les positions ouvertes')}
           />
           <KpiCard
-            label="PnL Bot / Manuel"
+            label={tr('PnL Bot / Manuel')}
             value={`${formatSigned(stats.botPnl)} / ${formatSigned(stats.manualPnl)}`}
-            sub={`Bot ${stats.botPos.length} pos.${magic != null ? ` · magic ${magic}` : ''} · Manuel ${stats.manualPos.length} pos.`}
+            sub={tf('Bot {b} pos.{magic} · Manuel {m} pos.', { b: stats.botPos.length, magic: magic != null ? ` · magic ${magic}` : '', m: stats.manualPos.length })}
             icon={Bot}
             tone={stats.botPnl > 0 ? 'ok' : stats.botPnl < 0 ? 'bad' : 'neutral'}
-            hint="Répartition du PnL flottant entre les positions ouvertes par le bot (magic number) et les positions manuelles"
+            hint={tr('Répartition du PnL flottant entre les positions ouvertes par le bot (magic number) et les positions manuelles')}
           />
           <KpiCard
-            label="Exposition (lots)"
+            label={tr('Exposition (lots)')}
             value={stats.totalLots.toFixed(2)}
-            sub={`${stats.botPos.reduce((s, p) => s + p.volume_lots, 0).toFixed(2)} bot · ${stats.manualPos.reduce((s, p) => s + p.volume_lots, 0).toFixed(2)} manuel`}
+            sub={tf('{bot} bot · {manual} manuel', { bot: stats.botPos.reduce((s, p) => s + p.volume_lots, 0).toFixed(2), manual: stats.manualPos.reduce((s, p) => s + p.volume_lots, 0).toFixed(2) })}
             icon={Layers}
-            hint="Volume cumulé des positions ouvertes en lots"
+            hint={tr('Volume cumulé des positions ouvertes en lots')}
           />
           <KpiCard
-            label="Marge utilisée"
+            label={tr('Marge utilisée')}
             value={account ? `${account.margin_used_raw.toFixed(2)} ${cur}` : '—'}
             sub={
               account
-                ? `${marginUsage != null ? `${marginUsage.toFixed(2)}%` : '—'} · libre ${account.margin_free_raw.toFixed(2)} ${cur}`
-                : 'Compte indisponible'
+                ? tf('{usage} · libre {free} {cur}', { usage: marginUsage != null ? `${marginUsage.toFixed(2)}%` : '—', free: account.margin_free_raw.toFixed(2), cur })
+                : tr('Compte indisponible')
             }
             icon={Wallet}
             tone={marginUsage != null && config?.max_margin_usage_pct != null && marginUsage >= config.max_margin_usage_pct ? 'bad' : 'neutral'}
-            hint="Marge immobilisée par les positions ouvertes et marge libre restante"
+            hint={tr('Marge immobilisée par les positions ouvertes et marge libre restante')}
           />
           <KpiCard
-            label="Meilleur / pire trade"
+            label={tr('Meilleur / pire trade')}
             value={stats.best ? `${formatSigned(stats.best.profit_raw)}` : '—'}
             sub={
               stats.best && stats.worst
-                ? `Meilleur ${stats.best.symbol} · Pire ${stats.worst.symbol} ${formatSigned(stats.worst.profit_raw)}`
-                : 'Aucune position ouverte'
+                ? tf('Meilleur {b} · Pire {w} {pnl}', { b: stats.best.symbol, w: stats.worst.symbol, pnl: formatSigned(stats.worst.profit_raw) })
+                : tr('Aucune position ouverte')
             }
             icon={PieChart}
             tone={stats.best ? (stats.best.profit_raw >= 0 ? 'ok' : 'bad') : 'neutral'}
-            hint="Position avec le PnL flottant le plus élevé et la plus faible"
+            hint={tr('Position avec le PnL flottant le plus élevé et la plus faible')}
           />
           <KpiCard
-            label="SL / TP protégées"
+            label={tr('SL / TP protégées')}
             value={`${stats.slCount} SL · ${stats.tpCount} TP`}
             sub={
               stats.unprotected > 0
-                ? `${stats.unprotected} position(s) sans SL`
-                : 'Toutes les positions ont un SL'
+                ? tf('{n} position(s) sans SL', { n: stats.unprotected })
+                : tr('Toutes les positions ont un SL')
             }
             icon={ShieldCheck}
             tone={stats.unprotected > 0 ? 'warn' : 'ok'}
-            hint="Positions disposant d'un stop loss (SL) et d'un take profit (TP)"
+            hint={tr("Positions disposant d'un stop loss (SL) et d'un take profit (TP)")}
           />
         </CollapsibleSection>
 
@@ -414,27 +415,27 @@ export function PositionsView() {
         id="positions-detail"
         headingLevel={2}
         icon={Briefcase}
-        title="Détail des positions"
+        title={tr('Détail des positions')}
         defaultOpen
-        badge={<span className="text-[10px] font-mono text-mut">{visible.length} affichée(s)</span>}
+        badge={<span className="text-[10px] font-mono text-mut">{tf('{n} affichée(s)', { n: visible.length })}</span>}
         meta={
           <span className="text-[10px] text-dim hidden sm:inline">
-            Lecture seule — aucune position n'est modifiée depuis cet onglet
+            {tr("Lecture seule — aucune position n'est modifiée depuis cet onglet")}
           </span>
         }
       >
         {positions.length === 0 ? (
           <div className="py-10 text-center text-xs text-dim">
             <Briefcase className="w-6 h-6 mx-auto text-dim/60 mb-2" />
-            Aucune position ouverte pour le moment.
-            {killActive && <div className="mt-1 text-bad/80">Kill-switch actif — nouvelles entrées bloquées.</div>}
+            {tr('Aucune position ouverte pour le moment.')}
+            {killActive && <div className="mt-1 text-bad/80">{tr('Kill-switch actif — nouvelles entrées bloquées.')}</div>}
           </div>
         ) : visible.length === 0 ? (
           <div className="py-8 text-center text-xs text-dim">
-            Aucune position pour ce filtre.
+            {tr('Aucune position pour ce filtre.')}
             <div className="mt-2">
               <button type="button" onClick={() => setFilter('all')} className="btn-ghost">
-                Afficher toutes les positions
+                {tr('Afficher toutes les positions')}
               </button>
             </div>
           </div>
@@ -444,16 +445,16 @@ export function PositionsView() {
               <table className="w-full min-w-[860px] border-collapse text-left">
                 <thead className="sticky top-0 z-10">
                   <tr className="border-b border-line bg-card text-[9.5px] uppercase tracking-wider text-dim">
-                    <th className="px-2.5 py-1.5 font-semibold">Symbole / Ticket</th>
-                    <th className="px-2.5 py-1.5 font-semibold">Sens</th>
-                    <th className="px-2.5 py-1.5 font-semibold text-right">Volume</th>
-                    <th className="px-2.5 py-1.5 font-semibold text-right">Entrée</th>
-                    <th className="px-2.5 py-1.5 font-semibold text-right">Prix actuel</th>
-                    <th className="px-2.5 py-1.5 font-semibold text-right">PnL flottant</th>
-                    <th className="px-2.5 py-1.5 font-semibold text-right">SL / TP</th>
-                    <th className="px-2.5 py-1.5 font-semibold">Origine</th>
-                    <th className="px-2.5 py-1.5 font-semibold">Durée</th>
-                    <th className="px-2.5 py-1.5 font-semibold text-right">Cockpit</th>
+                    <th className="px-2.5 py-1.5 font-semibold">{tr('Symbole / Ticket')}</th>
+                    <th className="px-2.5 py-1.5 font-semibold">{tr('Sens')}</th>
+                    <th className="px-2.5 py-1.5 font-semibold text-right">{tr('Volume')}</th>
+                    <th className="px-2.5 py-1.5 font-semibold text-right">{tr('Entrée')}</th>
+                    <th className="px-2.5 py-1.5 font-semibold text-right">{tr('Prix actuel')}</th>
+                    <th className="px-2.5 py-1.5 font-semibold text-right">{tr('PnL flottant')}</th>
+                    <th className="px-2.5 py-1.5 font-semibold text-right">{tr('SL / TP')}</th>
+                    <th className="px-2.5 py-1.5 font-semibold">{tr('Origine')}</th>
+                    <th className="px-2.5 py-1.5 font-semibold">{tr('Durée')}</th>
+                    <th className="px-2.5 py-1.5 font-semibold text-right">{tr('Cockpit')}</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -503,7 +504,7 @@ export function PositionsView() {
                           )}
                         >
                           {isBot ? <Bot className="w-3 h-3" /> : <Hand className="w-3 h-3" />}
-                          {isBot ? 'Bot' : 'Manuel'} · {pos.magic_number}
+                          {isBot ? 'Bot' : tr('Manuel')} · {pos.magic_number}
                         </span>
                       </div>
                       <div className={cn('text-right font-mono shrink-0', pnlTone)}>
@@ -517,15 +518,15 @@ export function PositionsView() {
                         <span className="text-mut">#{pos.ticket}</span>
                       </div>
                       <div className="flex justify-between gap-2">
-                        <span className="text-dim">Durée</span>
+                        <span className="text-dim">{tr('Durée')}</span>
                         <span className="text-mut">{formatDuration(pos.open_time)}</span>
                       </div>
                       <div className="flex justify-between gap-2">
-                        <span className="text-dim">Entrée</span>
+                        <span className="text-dim">{tr('Entrée')}</span>
                         <span className="text-txt">{formatPrice(pos.open_price, pos.symbol)}</span>
                       </div>
                       <div className="flex justify-between gap-2">
-                        <span className="text-dim">Actuel</span>
+                        <span className="text-dim">{tr('Actuel')}</span>
                         <span className="text-txt">{formatPrice(pos.current_price, pos.symbol)}</span>
                       </div>
                       <div className="flex justify-between gap-2">
@@ -543,7 +544,7 @@ export function PositionsView() {
                         onClick={() => goChart(pos.symbol)}
                         className="inline-flex items-center gap-1 rounded border border-line px-2 h-7 text-[10.5px] text-mut hover:text-txt hover:border-lineStrong transition-colors"
                       >
-                        <LineChart className="w-3 h-3" /> Voir sur le graphique
+                        <LineChart className="w-3 h-3" /> {tr('Voir sur le graphique')}
                       </button>
                     </div>
                   </article>
@@ -556,8 +557,7 @@ export function PositionsView() {
 
       <div className="flex items-center gap-2 text-[10px] text-dim px-1">
         <Bot className="w-3.5 h-3.5 shrink-0" />
-        Les positions « Bot » portent le magic number configuré ({magic ?? '—'}) ; les autres sont considérées comme manuelles. PnL affiché en
-        devise du compte{isCent ? ' (cent) et en unités standard' : ''}. Aucune action de clôture n'est disponible depuis cet onglet.
+        {tf("Les positions « Bot » portent le magic number configuré ({magic}) ; les autres sont considérées comme manuelles. PnL affiché en devise du compte{suffix}. Aucune action de clôture n'est disponible depuis cet onglet.", { magic: String(magic ?? '—'), suffix: isCent ? tr(' (cent) et en unités standard') : '' })}
       </div>
     </div>
   );

@@ -20,6 +20,7 @@ import {
 import { useTelemetryStore } from '@/store/useTelemetryStore';
 import type { BotConfigPayload, LogEntry, ScanStatus } from '@/types/telemetry';
 import { LEVEL_STYLES, cn, formatLag, formatSigned, formatUtcDateTime, formatUtcTime } from '@/lib/format';
+import { tf, tr, useLang } from '@/lib/i18n';
 import { CollapsibleSection, SectionControls } from '@/components/CollapsibleSection';
 
 const EXEC_SECTION_IDS = ['exec-scanner', 'exec-pipeline', 'exec-monitoring', 'exec-plain', 'exec-events'];
@@ -125,19 +126,19 @@ const SCAN_STATUS_UI: Record<ScanStatus, { label: string; badge: string; icon: L
 };
 
 function reasonTitle(code: string): string {
-  return REASON_TITLES[code] ?? code;
+  return tr(REASON_TITLES[code] ?? code);
 }
 
 function reasonPlain(code: string): string {
-  return REASON_PLAIN[code] ?? REASON_PLAIN.unknown;
+  return tr(REASON_PLAIN[code] ?? REASON_PLAIN.unknown);
 }
 
 function agoLabel(tsSec: number): string {
   const diff = Math.max(0, Date.now() / 1000 - tsSec);
-  if (diff < 60) return `il y a ${Math.round(diff)} s`;
-  if (diff < 3600) return `il y a ${Math.round(diff / 60)} min`;
-  if (diff < 86400) return `il y a ${(diff / 3600).toFixed(1)} h`;
-  return `il y a ${Math.round(diff / 86400)} j`;
+  if (diff < 60) return tf('il y a {n} s', { n: Math.round(diff) });
+  if (diff < 3600) return tf('il y a {n} min', { n: Math.round(diff / 60) });
+  if (diff < 86400) return tf('il y a {n} h', { n: (diff / 3600).toFixed(1) });
+  return tf('il y a {n} j', { n: Math.round(diff / 86400) });
 }
 
 const STATUS_UI: Record<NodeStatus, { dot: string; border: string; text: string; label: string }> = {
@@ -188,6 +189,7 @@ function ddTone(value: number | null, limit: number | null): 'neutral' | 'ok' | 
 }
 
 export function ExecutionView() {
+  const lang = useLang();
   const health = useTelemetryStore((s) => s.health);
   const config = useTelemetryStore((s) => s.config);
   const account = useTelemetryStore((s) => s.account);
@@ -301,6 +303,7 @@ export function ExecutionView() {
   const live = health?.execution_mode === 'LIVE_MT5';
 
   const nodes = useMemo<PipelineNode[]>(() => {
+    void lang;
     const lastRiskLog = logs.find(
       (l) =>
         (l.level === 'RISK' || l.level === 'WARN' || l.level === 'ERROR') &&
@@ -323,26 +326,26 @@ export function ExecutionView() {
             ? 'warn'
             : 'ok';
     const tickReason = !health
-      ? 'Télémétrie non initialisée'
+      ? tr('Télémétrie non initialisée')
       : !health.mt5_connected
-        ? 'MT5 déconnecté — aucun tick reçu'
+        ? tr('MT5 déconnecté — aucun tick reçu')
         : cyclePaused
-          ? `Cycle en pause (${health.bot_state}) : les ticks ne sont plus rafraîchis, le lag affiché n'est pas une anomalie`
+          ? tf("Cycle en pause ({state}) : les ticks ne sont plus rafraîchis, le lag affiché n'est pas une anomalie", { state: health.bot_state })
           : health.tick_lag_ms > 5000
-            ? `Dernier tick vieux de ${formatLag(health.tick_lag_ms)} (marché possiblement fermé ou flux figé)`
-            : 'Flux de ticks actif';
+            ? tf('Dernier tick vieux de {lag} (marché possiblement fermé ou flux figé)', { lag: formatLag(health.tick_lag_ms) })
+            : tr('Flux de ticks actif');
 
     const exceeded = spreadRows.filter((r) => r.exceeded);
     const lagExceeded = Boolean(health && health.tick_lag_ms > 5000 && !cyclePaused);
     const filterStatus: NodeStatus = !health ? 'idle' : exceeded.length > 0 ? 'warn' : lagExceeded ? 'warn' : 'ok';
     const filterReason =
       exceeded.length > 0
-        ? `Spread au-dessus de la limite : ${exceeded.map((r) => `${r.symbol} ${r.spread}/${r.limit} pts`).join(', ')}`
+        ? tf('Spread au-dessus de la limite : {list}', { list: exceeded.map((r) => `${r.symbol} ${r.spread}/${r.limit} pts`).join(', ') })
         : lastSpreadLog
-          ? `${formatUtcTime(lastSpreadLog.timestamp)} UTC · ${lastSpreadLog.message}`
+          ? tf('{time} UTC · {msg}', { time: formatUtcTime(lastSpreadLog.timestamp), msg: lastSpreadLog.message })
           : lagExceeded
-            ? `Lag ${formatLag(health?.tick_lag_ms)} > 5 s (seuil de filtre lag non exposé par le backend)`
-            : 'Spreads sous les limites configurées';
+            ? tf('Lag {lag} > 5 s (seuil de filtre lag non exposé par le backend)', { lag: formatLag(health?.tick_lag_ms) })
+            : tr('Spreads sous les limites configurées');
 
     const scannedTotal = scanStats?.scanned ?? 0;
     const executedTotal = scanStats?.executed ?? 0;
@@ -350,30 +353,37 @@ export function ExecutionView() {
     const engineMode = config?.signal_engine_mode ?? '—';
     const engineOff = !config || engineMode === 'OFF';
     const signalStatus: NodeStatus = engineOff ? 'warn' : executedTotal > 0 ? 'ok' : 'idle';
+    const directionalPct = latestDirectional
+      ? latestDirectional.direction_proba !== null
+        ? tf('{p}% (seuil {t}%)', { p: (latestDirectional.direction_proba * 100).toFixed(1), t: (latestDirectional.threshold * 100).toFixed(0) })
+        : tf('confiance {p}%', { p: (latestDirectional.confidence * 100).toFixed(1) })
+      : '';
     const signalReason = engineOff
-      ? `Moteur de signaux ${engineMode} — aucun signal exploitable`
+      ? tf('Moteur de signaux {mode} — aucun signal exploitable', { mode: engineMode })
       : latestDirectional
-        ? `Dernier ${latestDirectional.side} ${latestDirectional.symbol} ${
-            latestDirectional.direction_proba !== null
-              ? `${(latestDirectional.direction_proba * 100).toFixed(1)}% (seuil ${(latestDirectional.threshold * 100).toFixed(0)}%)`
-              : `confiance ${(latestDirectional.confidence * 100).toFixed(1)}%`
-          } · ${SCAN_STATUS_UI[latestDirectional.status].label} (${latestDirectional.reason_code})`
+        ? tf('Dernier {side} {symbol} {pct} · {status} ({reason})', {
+            side: latestDirectional.side,
+            symbol: latestDirectional.symbol,
+            pct: directionalPct,
+            status: tr(SCAN_STATUS_UI[latestDirectional.status].label),
+            reason: latestDirectional.reason_code,
+          })
         : scannedTotal > 0
-          ? `${scannedTotal} évaluation(s) scannée(s), aucune direction retenue pour l’instant`
+          ? tf('{n} évaluation(s) scannée(s), aucune direction retenue pour l’instant', { n: scannedTotal })
           : lastSignalLog
-            ? `${formatUtcTime(lastSignalLog.timestamp)} UTC · ${lastSignalLog.message}`
-            : 'Aucun scan enregistré pour l’instant';
+            ? tf('{time} UTC · {msg}', { time: formatUtcTime(lastSignalLog.timestamp), msg: lastSignalLog.message })
+            : tr('Aucun scan enregistré pour l’instant');
 
     const riskStatus: NodeStatus = killActive ? 'bad' : health?.bot_state === 'PAUSED' ? 'warn' : riskGuardActive ? 'ok' : 'idle';
     const riskReason = killActive
       ? lastRiskLog
-        ? `${formatUtcTime(lastRiskLog.timestamp)} UTC · ${lastRiskLog.message}`
-        : 'Kill-switch actif'
+        ? tf('{time} UTC · {msg}', { time: formatUtcTime(lastRiskLog.timestamp), msg: lastRiskLog.message })
+        : tr('Kill-switch actif')
       : health?.bot_state === 'PAUSED'
-        ? 'Bot en pause — RiskGuard veille'
+        ? tr('Bot en pause — RiskGuard veille')
         : riskGuardActive
-          ? `Agents actifs : ${health?.active_agents.join(', ')}`
-          : 'RiskGuard non détecté dans les agents actifs';
+          ? tf('Agents actifs : {list}', { list: health?.active_agents.join(', ') })
+          : tr('RiskGuard non détecté dans les agents actifs');
 
     const orderStatus: NodeStatus = !health
       ? 'idle'
@@ -389,217 +399,226 @@ export function ExecutionView() {
                 ? 'warn'
                 : 'ok';
     const orderReason = !health
-      ? 'Télémétrie non initialisée'
+      ? tr('Télémétrie non initialisée')
       : !health.mt5_connected
-        ? 'MT5 déconnecté — ordres impossibles'
+        ? tr('MT5 déconnecté — ordres impossibles')
         : killActive
-          ? 'Nouvelles entrées bloquées par le kill-switch (positions existantes conservées)'
+          ? tr('Nouvelles entrées bloquées par le kill-switch (positions existantes conservées)')
           : !live
-            ? `Mode ${health.execution_mode} — pas d'ordre réel`
+            ? tf("Mode {mode} — pas d'ordre réel", { mode: health.execution_mode })
             : health.bot_state === 'PAUSED'
-              ? 'Bot en pause — entrées suspendues'
+              ? tr('Bot en pause — entrées suspendues')
               : !health.algo_trading_enabled
-                ? 'Algo trading désactivé côté terminal MT5/licence'
+                ? tr('Algo trading désactivé côté terminal MT5/licence')
                 : lastTradeLog
-                  ? `${formatUtcTime(lastTradeLog.timestamp)} UTC · ${lastTradeLog.message}`
-                  : 'Aucun événement TRADE dans le flux de logs courant';
+                  ? tf('{time} UTC · {msg}', { time: formatUtcTime(lastTradeLog.timestamp), msg: lastTradeLog.message })
+                  : tr('Aucun événement TRADE dans le flux de logs courant');
 
     const unprotected = positions.filter((p) => !(p.sl > 0) || !(p.tp > 0));
     const pendingCount = Object.keys(pendingLevels).length;
     const levelsStatus: NodeStatus = positions.length === 0 ? 'idle' : pendingCount > 0 ? 'warn' : unprotected.length > 0 ? 'warn' : 'ok';
     const levelsReason =
       positions.length === 0
-        ? 'Aucune position ouverte à protéger'
+        ? tr('Aucune position ouverte à protéger')
         : pendingCount > 0
-          ? `${pendingCount} modification(s) SL/TP en cours`
+          ? tf('{n} modification(s) SL/TP en cours', { n: pendingCount })
           : unprotected.length > 0
-            ? `${unprotected.length} position(s) sans SL et/ou TP : ${unprotected.map((p) => `#${p.ticket} ${p.symbol}`).join(', ')}`
-            : 'Toutes les positions ont SL et TP définis';
+            ? tf('{n} position(s) sans SL et/ou TP : {list}', { n: unprotected.length, list: unprotected.map((p) => `#${p.ticket} ${p.symbol}`).join(', ') })
+            : tr('Toutes les positions ont SL et TP définis');
 
     const tickPlain =
       tickStatus === 'idle'
         ? !health
-          ? 'En attente des premières données du bot.'
-          : 'Le bot est à l’arrêt (pause ou kill-switch) : il ne lit plus les nouveaux prix, c’est normal.'
+          ? tr('En attente des premières données du bot.')
+          : tr('Le bot est à l’arrêt (pause ou kill-switch) : il ne lit plus les nouveaux prix, c’est normal.')
         : tickStatus === 'bad'
-          ? 'Le bot ne reçoit plus les prix du courtier : rien ne peut être analysé.'
+          ? tr('Le bot ne reçoit plus les prix du courtier : rien ne peut être analysé.')
           : tickStatus === 'warn'
-            ? 'Les derniers prix reçus sont anciens : le marché est peut-être fermé ou le flux est figé.'
-            : 'Les prix arrivent régulièrement, le bot peut analyser le marché.';
+            ? tr('Les derniers prix reçus sont anciens : le marché est peut-être fermé ou le flux est figé.')
+            : tr('Les prix arrivent régulièrement, le bot peut analyser le marché.');
     const filterPlain =
       filterStatus === 'idle'
-        ? 'En attente des données de marché.'
+        ? tr('En attente des données de marché.')
         : exceeded.length > 0
-          ? 'Certains spreads sont trop larges : ces symboles sont écartés pour éviter de payer trop cher.'
+          ? tr('Certains spreads sont trop larges : ces symboles sont écartés pour éviter de payer trop cher.')
           : lagExceeded
-            ? 'Les prix sont trop anciens : le bot attend des données fraîches avant d’agir.'
-            : 'Les conditions de marché (spread et fraîcheur des prix) sont acceptables.';
+            ? tr('Les prix sont trop anciens : le bot attend des données fraîches avant d’agir.')
+            : tr('Les conditions de marché (spread et fraîcheur des prix) sont acceptables.');
     const signalPlain = engineOff
-      ? 'Le moteur de signaux est éteint : aucune décision d’achat ou de vente n’est prise.'
+      ? tr('Le moteur de signaux est éteint : aucune décision d’achat ou de vente n’est prise.')
       : latestDirectional
         ? latestDirectional.status === 'executed'
-          ? 'Un signal validé a été converti en ordre réel exécuté chez le courtier : le ticket et le prix sont visibles dans le scanner ci-dessous.'
-          : 'Un signal directionnel a été évalué mais n’a pas donné d’ordre : le motif exact (et sa traduction) est visible dans le scanner ci-dessous.'
+          ? tr('Un signal validé a été converti en ordre réel exécuté chez le courtier : le ticket et le prix sont visibles dans le scanner ci-dessous.')
+          : tr('Un signal directionnel a été évalué mais n’a pas donné d’ordre : le motif exact (et sa traduction) est visible dans le scanner ci-dessous.')
         : scannedTotal > 0
-          ? 'Le bot scanne le marché à chaque cycle, mais aucune direction d’achat ou de vente n’a été retenue pour l’instant (marché sans direction claire ou confiance insuffisante).'
-          : 'Aucune évaluation scannée pour l’instant : le bot remplit ce journal à chaque cycle d’analyse.';
+          ? tr('Le bot scanne le marché à chaque cycle, mais aucune direction d’achat ou de vente n’a été retenue pour l’instant (marché sans direction claire ou confiance insuffisante).')
+          : tr('Aucune évaluation scannée pour l’instant : le bot remplit ce journal à chaque cycle d’analyse.');
     const riskPlain = killActive
-      ? 'Le disjoncteur de sécurité est déclenché : les nouvelles entrées sont bloquées, les positions ouvertes ne sont pas touchées.'
+      ? tr('Le disjoncteur de sécurité est déclenché : les nouvelles entrées sont bloquées, les positions ouvertes ne sont pas touchées.')
       : health?.bot_state === 'PAUSED'
-        ? 'Le bot est en pause : il surveille mais n’ouvre pas de nouvelle position.'
+        ? tr('Le bot est en pause : il surveille mais n’ouvre pas de nouvelle position.')
         : riskGuardActive
-          ? 'Le garde-fou vérifie régulièrement que les pertes restent dans les limites : tout est normal.'
-          : 'Le garde-fou n’est pas détecté dans les agents actifs.';
+          ? tr('Le garde-fou vérifie régulièrement que les pertes restent dans les limites : tout est normal.')
+          : tr('Le garde-fou n’est pas détecté dans les agents actifs.');
     const orderPlain = !health
-      ? 'En attente des premières données du bot.'
+      ? tr('En attente des premières données du bot.')
       : !health.mt5_connected
-        ? 'Connexion au courtier coupée : impossible d’envoyer un ordre.'
+        ? tr('Connexion au courtier coupée : impossible d’envoyer un ordre.')
         : killActive
-          ? 'Le kill-switch empêche toute nouvelle entrée.'
+          ? tr('Le kill-switch empêche toute nouvelle entrée.')
           : !live
-            ? 'Le bot n’est pas en mode réel (LIVE_MT5) : il n’envoie pas d’ordre.'
+            ? tr('Le bot n’est pas en mode réel (LIVE_MT5) : il n’envoie pas d’ordre.')
             : health.bot_state === 'PAUSED'
-              ? 'Le bot est en pause : aucune nouvelle entrée.'
+              ? tr('Le bot est en pause : aucune nouvelle entrée.')
               : !health.algo_trading_enabled
-                ? 'Le trading automatique est désactivé dans MT5 : aucun ordre ne peut partir.'
+                ? tr('Le trading automatique est désactivé dans MT5 : aucun ordre ne peut partir.')
                 : lastTradeLog
-                  ? 'Le bot a déjà envoyé des ordres : voir le dernier événement ci-dessous.'
-                  : 'Aucun ordre envoyé récemment : le bot attend un signal valide.';
+                  ? tr('Le bot a déjà envoyé des ordres : voir le dernier événement ci-dessous.')
+                  : tr('Aucun ordre envoyé récemment : le bot attend un signal valide.');
     const levelsPlain =
       positions.length === 0
-        ? 'Aucune position ouverte à protéger pour le moment.'
+        ? tr('Aucune position ouverte à protéger pour le moment.')
         : pendingCount > 0
-          ? 'Une modification de stop loss / take profit est en cours d’application.'
+          ? tr('Une modification de stop loss / take profit est en cours d’application.')
           : unprotected.length > 0
-            ? 'Certaines positions n’ont pas de stop loss ou de take profit : à vérifier.'
-            : 'Toutes les positions ouvertes sont protégées par un stop loss et un take profit.';
+            ? tr('Certaines positions n’ont pas de stop loss ou de take profit : à vérifier.')
+            : tr('Toutes les positions ouvertes sont protégées par un stop loss et un take profit.');
 
     return [
       {
         id: 'tick',
-        title: 'Tick reçu',
-        subtitle: 'Flux MT5',
+        title: tr('Tick reçu'),
+        subtitle: tr('Flux MT5'),
         status: tickStatus,
-        metric: health ? (cyclePaused ? `ticks gelés (${health.bot_state === 'KILL_SWITCH_ACTIVE' ? 'kill-switch' : 'pause'}) · ping ${health.ping_ms} ms` : `lag ${formatLag(health.tick_lag_ms)} · ping ${health.ping_ms} ms`) : '—',
+        metric: health
+          ? cyclePaused
+            ? tf('ticks gelés ({state}) · ping {ping} ms', {
+                state: health.bot_state === 'KILL_SWITCH_ACTIVE' ? tr('kill-switch') : tr('pause'),
+                ping: health.ping_ms,
+              })
+            : tf('lag {lag} · ping {ping} ms', { lag: formatLag(health.tick_lag_ms), ping: health.ping_ms })
+          : '—',
         reason: tickReason,
         plain: tickPlain,
-        simple: 'Le bot reçoit-il les prix du marché en direct ?',
+        simple: tr('Le bot reçoit-il les prix du marché en direct ?'),
         icon: Radio,
       },
       {
         id: 'filter',
-        title: 'Filtre Spread / Lag',
-        subtitle: 'Contrôles pré-signal',
+        title: tr('Filtre Spread / Lag'),
+        subtitle: tr('Contrôles pré-signal'),
         status: filterStatus,
-        metric: config ? `limite ${config.max_spread_points} pts` : 'limite —',
+        metric: config ? tf('limite {n} pts', { n: config.max_spread_points }) : tr('limite —'),
         reason: filterReason,
         plain: filterPlain,
-        simple: 'Les conditions sont-elles assez bonnes pour trader sans payer trop cher ?',
+        simple: tr('Les conditions sont-elles assez bonnes pour trader sans payer trop cher ?'),
         icon: Filter,
       },
       {
         id: 'signal',
-        title: 'Signaux ML / Rules',
-        subtitle: `Moteur ${engineMode}`,
+        title: tr('Signaux ML / Rules'),
+        subtitle: tf('Moteur {mode}', { mode: engineMode }),
         status: signalStatus,
-        metric: scannedTotal > 0 ? `${executedTotal} exécuté(s) / ${scannedTotal} scanné(s)` : '0 scan',
+        metric: scannedTotal > 0 ? tf('{ex} exécuté(s) / {sc} scanné(s)', { ex: executedTotal, sc: scannedTotal }) : tr('0 scan'),
         reason: signalReason,
         plain: signalPlain,
-        simple: 'Le moteur d’analyse voit-il une opportunité d’achat ou de vente assez sûre ?',
+        simple: tr('Le moteur d’analyse voit-il une opportunité d’achat ou de vente assez sûre ?'),
         icon: Brain,
       },
       {
         id: 'risk',
         title: 'RiskGuard',
-        subtitle: `Cycle ~15 s · ${riskGuardActive ? 'agent actif' : 'agent absent'}`,
+        subtitle: tf('Cycle ~15 s · {agent}', { agent: riskGuardActive ? tr('agent actif') : tr('agent absent') }),
         status: riskStatus,
-        metric: account ? `DD max ${account.max_drawdown_pct.toFixed(2)}% · Daily ${account.daily_drawdown_pct.toFixed(2)}%` : '—',
+        metric: account ? tf('DD max {max}% · Daily {daily}%', { max: account.max_drawdown_pct.toFixed(2), daily: account.daily_drawdown_pct.toFixed(2) }) : '—',
         reason: riskReason,
         plain: riskPlain,
-        simple: 'Le garde-fou autorise-t-il le bot à prendre de nouveaux risques ?',
+        simple: tr('Le garde-fou autorise-t-il le bot à prendre de nouveaux risques ?'),
         icon: killActive ? ShieldAlert : ShieldCheck,
       },
       {
         id: 'order',
-        title: 'Ordre MT5',
+        title: tr('Ordre MT5'),
         subtitle: health?.execution_mode ?? '—',
         status: orderStatus,
-        metric: health ? `ping ${health.ping_ms} ms · ${positions.length} position(s)` : '—',
+        metric: health ? tf('ping {ping} ms · {n} position(s)', { ping: health.ping_ms, n: positions.length }) : '—',
         reason: orderReason,
         plain: orderPlain,
-        simple: 'Le bot peut-il envoyer un ordre réel au courtier et l’a-t-il déjà fait ?',
+        simple: tr('Le bot peut-il envoyer un ordre réel au courtier et l’a-t-il déjà fait ?'),
         icon: TrendingUp,
       },
       {
         id: 'levels',
         title: 'SL / TP / trailing',
-        subtitle: 'Protection des positions',
+        subtitle: tr('Protection des positions'),
         status: levelsStatus,
-        metric: positions.length > 0 ? `${positions.length - unprotected.length}/${positions.length} protégée(s)` : '0 position',
+        metric: positions.length > 0 ? tf('{p}/{n} protégée(s)', { p: positions.length - unprotected.length, n: positions.length }) : tr('0 position'),
         reason: levelsReason,
         plain: levelsPlain,
-        simple: 'Les positions ouvertes sont-elles protégées automatiquement (stop loss / take profit) ?',
+        simple: tr('Les positions ouvertes sont-elles protégées automatiquement (stop loss / take profit) ?'),
         icon: Activity,
       },
     ];
-  }, [health, config, account, positions, spreadRows, scanStats, scanRecords, threshold, logs, pendingLevels, killActive, live]);
+  }, [health, config, account, positions, spreadRows, scanStats, scanRecords, threshold, logs, pendingLevels, killActive, live, lang]);
 
   const blockers = useMemo<Array<{ key: string; title: string; detail: string }>>(() => {
+    void lang;
     const out: Array<{ key: string; title: string; detail: string }> = [];
     if (!health) {
       out.push({
         key: 'no-telemetry',
-        title: 'Données du bot indisponibles',
-        detail: 'Le dashboard n’a pas encore reçu l’état du bot (connexion WebSocket en cours). Réessayez dans quelques secondes.',
+        title: tr('Données du bot indisponibles'),
+        detail: tr('Le dashboard n’a pas encore reçu l’état du bot (connexion WebSocket en cours). Réessayez dans quelques secondes.'),
       });
       return out;
     }
     if (!health.mt5_connected) {
       out.push({
         key: 'mt5',
-        title: 'MT5 déconnecté',
-        detail: 'Le bot n’est plus connecté au courtier : il ne voit pas les prix et ne peut pas envoyer d’ordre.',
+        title: tr('MT5 déconnecté'),
+        detail: tr('Le bot n’est plus connecté au courtier : il ne voit pas les prix et ne peut pas envoyer d’ordre.'),
       });
     }
     if (killActive) {
       out.push({
         key: 'kill',
-        title: 'Kill-switch actif',
-        detail:
-          'Le disjoncteur de sécurité a bloqué toutes les nouvelles entrées (les positions ouvertes ne sont pas touchées). Vérifiez la cause sur la page Risk, réinitialisez les compteurs puis cliquez sur Start.',
+        title: tr('Kill-switch actif'),
+        detail: tr(
+          'Le disjoncteur de sécurité a bloqué toutes les nouvelles entrées (les positions ouvertes ne sont pas touchées). Vérifiez la cause sur la page Risk, réinitialisez les compteurs puis cliquez sur Start.'
+        ),
       });
     } else if (health.bot_state === 'PAUSED') {
       out.push({
         key: 'paused',
-        title: 'Bot en pause',
-        detail: 'Les nouvelles entrées sont suspendues. Cliquez sur Start en haut du dashboard pour les réautoriser.',
+        title: tr('Bot en pause'),
+        detail: tr('Les nouvelles entrées sont suspendues. Cliquez sur Start en haut du dashboard pour les réautoriser.'),
       });
     } else if (health.bot_state === 'DEGRADED') {
       out.push({
         key: 'degraded',
-        title: 'Mode dégradé',
-        detail: 'La connexion ou l’état interne du bot est instable : les nouvelles entrées peuvent être bloquées jusqu’au retour à la normale.',
+        title: tr('Mode dégradé'),
+        detail: tr('La connexion ou l’état interne du bot est instable : les nouvelles entrées peuvent être bloquées jusqu’au retour à la normale.'),
       });
     }
     if (health.bot_state === 'RUNNING' && !health.algo_trading_enabled) {
       out.push({
         key: 'algo',
-        title: 'Trading automatique désactivé',
-        detail: 'MT5 n’autorise pas les ordres automatiques (bouton Algo Trading) : le bot ne peut pas envoyer d’ordre.',
+        title: tr('Trading automatique désactivé'),
+        detail: tr('MT5 n’autorise pas les ordres automatiques (bouton Algo Trading) : le bot ne peut pas envoyer d’ordre.'),
       });
     }
     if (health.execution_mode !== 'LIVE_MT5') {
       out.push({
         key: 'mode',
-        title: `Mode ${health.execution_mode}`,
-        detail: 'Le bot n’est pas en exécution réelle LIVE_MT5 : il n’envoie pas d’ordre au courtier.',
+        title: tf('Mode {mode}', { mode: health.execution_mode }),
+        detail: tr('Le bot n’est pas en exécution réelle LIVE_MT5 : il n’envoie pas d’ordre au courtier.'),
       });
     }
     if (!config) {
       out.push({
         key: 'config',
-        title: 'Configuration non chargée',
-        detail: 'Les seuils et limites ne sont pas encore disponibles : impossible de vérifier les filtres.',
+        title: tr('Configuration non chargée'),
+        detail: tr('Les seuils et limites ne sont pas encore disponibles : impossible de vérifier les filtres.'),
       });
       return out;
     }
@@ -607,34 +626,34 @@ export function ExecutionView() {
     if (engineMode === 'OFF') {
       out.push({
         key: 'engine',
-        title: 'Moteur de signaux éteint',
-        detail: 'Le moteur ML/Rules est désactivé (OFF) : aucune opportunité d’achat ou de vente n’est calculée.',
+        title: tr('Moteur de signaux éteint'),
+        detail: tr('Le moteur ML/Rules est désactivé (OFF) : aucune opportunité d’achat ou de vente n’est calculée.'),
       });
     }
     const exceeded = spreadRows.filter((r) => r.exceeded);
     if (exceeded.length > 0) {
       out.push({
         key: 'spread',
-        title: `Spread trop large (${exceeded.length} symbole${exceeded.length > 1 ? 's' : ''})`,
-        detail: `Le coût d’entrée dépasse la limite sur ${exceeded
-          .map((r) => `${r.symbol} (${r.spread}/${r.limit} pts)`)
-          .join(', ')} : ces symboles sont ignorés tant que le spread reste élevé.`,
+        title: tf('Spread trop large ({n} symbole{s})', { n: exceeded.length, s: exceeded.length > 1 ? 's' : '' }),
+        detail: tf('Le coût d’entrée dépasse la limite sur {list} : ces symboles sont ignorés tant que le spread reste élevé.', {
+          list: exceeded.map((r) => `${r.symbol} (${r.spread}/${r.limit} pts)`).join(', '),
+        }),
       });
     }
     const cyclePaused = health.bot_state === 'PAUSED' || health.bot_state === 'KILL_SWITCH_ACTIVE';
     if (!cyclePaused && health.tick_lag_ms > 5000) {
       out.push({
         key: 'lag',
-        title: 'Prix trop anciens (lag)',
-        detail: `Le dernier tick reçu date de ${formatLag(health.tick_lag_ms)} : le marché est peut-être fermé ou le flux figé.`,
+        title: tr('Prix trop anciens (lag)'),
+        detail: tf('Le dernier tick reçu date de {lag} : le marché est peut-être fermé ou le flux figé.', { lag: formatLag(health.tick_lag_ms) }),
       });
     }
     if (engineMode !== 'OFF') {
       if (scanRecords.length === 0) {
         out.push({
           key: 'scan-empty',
-          title: 'Aucune évaluation scannée pour l’instant',
-          detail: 'Le scanner n’a encore reçu aucune décision du bot (premier cycle en cours ou bot arrêté). Le journal des décisions se remplit à chaque cycle d’analyse.',
+          title: tr('Aucune évaluation scannée pour l’instant'),
+          detail: tr('Le scanner n’a encore reçu aucune décision du bot (premier cycle en cours ou bot arrêté). Le journal des décisions se remplit à chaque cycle d’analyse.'),
         });
       } else {
         const nonExecuted = scanWindow.filter((r) => r.status !== 'executed');
@@ -646,16 +665,25 @@ export function ExecutionView() {
           const scanThreshold = scanRecords.find((r) => r.side)?.threshold ?? threshold;
           const thresholdText =
             topCode === 'ml_confidence_low' && scanThreshold !== null
-              ? ` Seuil de confiance configuré : ${(scanThreshold * 100).toFixed(0)}% (probabilité directionnelle du modèle ML).`
+              ? tf(' Seuil de confiance configuré : {p}% (probabilité directionnelle du modèle ML).', { p: (scanThreshold * 100).toFixed(0) })
               : '';
           out.push({
             key: 'scan',
-            title: `${reasonTitle(topCode)} (${topCount}/${scanWindow.length} derniers scans)`,
-            detail: `${reasonPlain(topCode)}${thresholdText} Motif technique : ${topCode}. ${
-              lastExec
-                ? `Dernier ordre réellement exécuté : ticket #${lastExec.ticket} ${lastExec.side} ${lastExec.symbol} ${lastExec.volume ?? '—'} lot(s), ${agoLabel(lastExec.ts)}.`
-                : 'Aucun ordre exécuté depuis le démarrage du suivi : chaque tentative et son motif réel sont visibles dans le Scanner ci-dessous.'
-            }`,
+            title: tf('{title} ({n}/{total} derniers scans)', { title: reasonTitle(topCode), n: topCount, total: scanWindow.length }),
+            detail: tf('{plain}{thr} Motif technique : {code}. {last}', {
+              plain: reasonPlain(topCode),
+              thr: thresholdText,
+              code: topCode,
+              last: lastExec
+                ? tf('Dernier ordre réellement exécuté : ticket #{ticket} {side} {symbol} {vol} lot(s), {ago}.', {
+                    ticket: lastExec.ticket,
+                    side: lastExec.side,
+                    symbol: lastExec.symbol,
+                    vol: lastExec.volume ?? '—',
+                    ago: agoLabel(lastExec.ts),
+                  })
+                : tr('Aucun ordre exécuté depuis le démarrage du suivi : chaque tentative et son motif réel sont visibles dans le Scanner ci-dessous.'),
+            }),
           });
         }
       }
@@ -664,70 +692,76 @@ export function ExecutionView() {
     if (positions.length >= maxPos) {
       out.push({
         key: 'maxpos',
-        title: 'Limite de positions atteinte',
-        detail: `${positions.length}/${maxPos} positions ouvertes : le bot ne peut pas en ouvrir davantage tant que certaines ne sont pas fermées.`,
+        title: tr('Limite de positions atteinte'),
+        detail: tf('{n}/{max} positions ouvertes : le bot ne peut pas en ouvrir davantage tant que certaines ne sont pas fermées.', { n: positions.length, max: maxPos }),
       });
     }
     const lots = positions.reduce((s, p) => s + p.volume_lots, 0);
     if (config.max_total_lots > 0 && lots >= config.max_total_lots) {
       out.push({
         key: 'lots',
-        title: 'Limite de lots atteinte',
-        detail: `${lots.toFixed(2)}/${config.max_total_lots} lots utilisés : l’exposition maximale est atteinte.`,
+        title: tr('Limite de lots atteinte'),
+        detail: tf('{lots}/{max} lots utilisés : l’exposition maximale est atteinte.', { lots: lots.toFixed(2), max: config.max_total_lots }),
       });
     }
     if (account && config.max_margin_usage_pct > 0 && account.margin_usage_pct >= config.max_margin_usage_pct) {
       out.push({
         key: 'margin',
-        title: 'Limite de marge atteinte',
-        detail: `${account.margin_usage_pct.toFixed(2)}% de la marge utilisée (plafond ${config.max_margin_usage_pct.toFixed(1)}%) : le bot évite d’ouvrir de nouvelles positions.`,
+        title: tr('Limite de marge atteinte'),
+        detail: tf('{used}% de la marge utilisée (plafond {cap}%) : le bot évite d’ouvrir de nouvelles positions.', {
+          used: account.margin_usage_pct.toFixed(2),
+          cap: config.max_margin_usage_pct.toFixed(1),
+        }),
       });
     }
     return out;
-  }, [health, config, killActive, spreadRows, scanRecords, scanStats, scanWindow, threshold, positions, account]);
+  }, [health, config, killActive, spreadRows, scanRecords, scanStats, scanWindow, threshold, positions, account, lang]);
 
   const summary = useMemo<{ title: string; text: string; tone: 'ok' | 'warn' | 'bad' | 'idle' }>(() => {
+    void lang;
     if (!health) {
       return {
-        title: 'Connexion au bot en cours…',
-        text: 'Le dashboard attend les premières données du bot. Patientez quelques secondes.',
+        title: tr('Connexion au bot en cours…'),
+        text: tr('Le dashboard attend les premières données du bot. Patientez quelques secondes.'),
         tone: 'idle',
       };
     }
     if (killActive) {
       return {
-        title: 'Le bot est à l’arrêt d’urgence (kill-switch)',
-        text: 'Aucune nouvelle position ne sera ouverte. Les positions déjà ouvertes restent chez le courtier et ne sont ni fermées ni modifiées automatiquement. Pour reprendre : vérifiez la cause sur la page Risk, remettez les compteurs à zéro puis cliquez sur Start.',
+        title: tr('Le bot est à l’arrêt d’urgence (kill-switch)'),
+        text: tr(
+          'Aucune nouvelle position ne sera ouverte. Les positions déjà ouvertes restent chez le courtier et ne sont ni fermées ni modifiées automatiquement. Pour reprendre : vérifiez la cause sur la page Risk, remettez les compteurs à zéro puis cliquez sur Start.'
+        ),
         tone: 'bad',
       };
     }
     if (health.bot_state === 'PAUSED') {
       return {
-        title: 'Le bot est en pause',
-        text: 'Il continue de surveiller le marché et de protéger les positions existantes, mais n’ouvre aucune nouvelle position. Cliquez sur Start pour reprendre les entrées.',
+        title: tr('Le bot est en pause'),
+        text: tr('Il continue de surveiller le marché et de protéger les positions existantes, mais n’ouvre aucune nouvelle position. Cliquez sur Start pour reprendre les entrées.'),
         tone: 'warn',
       };
     }
     if (health.bot_state === 'DEGRADED') {
       return {
-        title: 'Le bot est en mode dégradé',
-        text: 'La connexion ou l’état interne est instable : les nouvelles entrées peuvent être bloquées jusqu’au retour à la normale.',
+        title: tr('Le bot est en mode dégradé'),
+        text: tr('La connexion ou l’état interne est instable : les nouvelles entrées peuvent être bloquées jusqu’au retour à la normale.'),
         tone: 'bad',
       };
     }
     if (blockers.length === 0) {
       return {
-        title: 'Le bot est en marche et prêt à trader',
-        text: 'Toutes les étapes de la chaîne sont au vert : le bot ouvrira une position dès qu’un signal valide passera les filtres et le RiskGuard.',
+        title: tr('Le bot est en marche et prêt à trader'),
+        text: tr('Toutes les étapes de la chaîne sont au vert : le bot ouvrira une position dès qu’un signal valide passera les filtres et le RiskGuard.'),
         tone: 'ok',
       };
     }
     return {
-      title: 'Le bot est en marche, mais un point empêche une nouvelle entrée',
-      text: `${blockers.length} point(s) de blocage détecté(s) ci-dessous. Le bot continue de surveiller le marché et agira dès que ces conditions seront levées.`,
+      title: tr('Le bot est en marche, mais un point empêche une nouvelle entrée'),
+      text: tf('{n} point(s) de blocage détecté(s) ci-dessous. Le bot continue de surveiller le marché et agira dès que ces conditions seront levées.', { n: blockers.length }),
       tone: 'warn',
     };
-  }, [health, killActive, blockers]);
+  }, [health, killActive, blockers, lang]);
 
   const lastError = logs.find((l) => l.level === 'ERROR');
 
@@ -766,7 +800,7 @@ export function ExecutionView() {
         <div className="flex items-center gap-1.5 flex-wrap text-[10.5px] text-mut min-w-0">
           <span className="font-semibold uppercase tracking-wider text-dim">Analyse &amp; Exécution</span>
           <span className="text-dim hidden sm:inline">·</span>
-          <span className="hidden sm:inline">Décisions réelles du scanner, chaîne d’exécution et monitoring des positions</span>
+          <span className="hidden sm:inline">{tr('Décisions réelles du scanner, chaîne d’exécution et monitoring des positions')}</span>
         </div>
         <SectionControls ids={EXEC_SECTION_IDS} />
       </div>
@@ -776,7 +810,7 @@ export function ExecutionView() {
         id="exec-scanner"
         headingLevel={1}
         icon={ListFilter}
-        title="Scanner — décisions réelles : exécuté / rejeté / bloqué / échoué"
+        title={tr('Scanner — décisions réelles : exécuté / rejeté / bloqué / échoué')}
         defaultOpen
         badge={
           <span className="text-[10px] font-mono text-mut">
@@ -785,8 +819,8 @@ export function ExecutionView() {
         }
         actions={
           <>
-            <select value={scanSymbol} onChange={(e) => setScanSymbol(e.target.value)} className="select-dark h-6 text-[10.5px] font-mono" title="Filtrer par symbole">
-              <option value="ALL">Tous symboles</option>
+            <select value={scanSymbol} onChange={(e) => setScanSymbol(e.target.value)} className="select-dark h-6 text-[10.5px] font-mono" title={tr('Filtrer par symbole')}>
+              <option value="ALL">{tr('Tous symboles')}</option>
               {scanSymbols.map((s) => (
                 <option key={s} value={s}>
                   {s}
@@ -810,7 +844,7 @@ export function ExecutionView() {
                     scanStatus === val ? 'border-acc/50 bg-acc/15 text-acc' : 'border-line bg-panel text-mut hover:text-txt'
                   )}
                 >
-                  {label}
+                  {tr(label)}
                 </button>
               ))}
             </div>
@@ -828,7 +862,7 @@ export function ExecutionView() {
             { key: 'failed', label: 'Échoués', value: scanTotals.failed, cls: 'text-bad' },
           ].map((k) => (
             <div key={k.key} className="rounded-lg border border-line bg-panel/60 px-2.5 py-2">
-              <div className="text-[9.5px] uppercase tracking-wider text-dim leading-tight">{k.label}</div>
+              <div className="text-[9.5px] uppercase tracking-wider text-dim leading-tight">{tr(k.label)}</div>
               <div className={cn('mt-1 text-lg font-semibold tabular-nums font-mono', k.cls)}>{k.value}</div>
             </div>
           ))}
@@ -842,16 +876,15 @@ export function ExecutionView() {
         >
           {scanStats?.last_execution ? (
             <span>
-              <span className="text-ok font-semibold">Dernier ordre réellement exécuté :</span> ticket{' '}
-              <span className="font-mono text-ok">#{scanStats.last_execution.ticket}</span> · {scanStats.last_execution.side} {scanStats.last_execution.symbol} ·
-              volume <span className="font-mono">{scanStats.last_execution.volume ?? '—'}</span> · prix{' '}
+              <span className="text-ok font-semibold">{tr('Dernier ordre réellement exécuté :')}</span> {tr('ticket')}{' '}
+              <span className="font-mono text-ok">#{scanStats.last_execution.ticket}</span> · {scanStats.last_execution.side} {scanStats.last_execution.symbol} ·{' '}
+              {tr('volume')} <span className="font-mono">{scanStats.last_execution.volume ?? '—'}</span> · {tr('prix')}{' '}
               <span className="font-mono">{scanStats.last_execution.price ?? '—'}</span> · {formatUtcDateTime(scanStats.last_execution.ts * 1000)} (
-              {agoLabel(scanStats.last_execution.ts)}) — position ouverte chez le courtier.
+              {agoLabel(scanStats.last_execution.ts)}) — {tr('position ouverte chez le courtier.')}
             </span>
           ) : (
             <span>
-              Aucun ordre exécuté depuis le démarrage du suivi : chaque cycle est journalisé ci-dessous avec son motif réel (rejeté / bloqué / échoué), et
-              chaque exécution éventuelle fera apparaître son ticket, son volume et son prix.
+              {tr('Aucun ordre exécuté depuis le démarrage du suivi : chaque cycle est journalisé ci-dessous avec son motif réel (rejeté / bloqué / échoué), et chaque exécution éventuelle fera apparaître son ticket, son volume et son prix.')}
             </span>
           )}
         </div>
@@ -859,7 +892,7 @@ export function ExecutionView() {
         {topScanReasons.length > 0 && (
           <div className="rounded-lg border border-line bg-panel/50 p-2.5">
             <div className="text-[10px] font-semibold uppercase tracking-wider text-dim mb-1.5">
-              Principaux motifs sur les {scanWindow.length} derniers scans (hors exécutés)
+              {tf('Principaux motifs sur les {n} derniers scans (hors exécutés)', { n: scanWindow.length })}
             </div>
             <div className="space-y-1.5">
               {topScanReasons.map((r) => (
@@ -886,16 +919,16 @@ export function ExecutionView() {
           <table className="w-full min-w-[980px] text-[11px]">
             <thead className="sticky top-0 z-10 bg-card">
               <tr className="text-[9.5px] uppercase tracking-wider text-dim border-b border-line bg-card">
-                <th className="text-left font-medium px-3 py-1.5">Heure UTC</th>
-                <th className="text-left font-medium px-2 py-1.5">Symbole</th>
-                <th className="text-left font-medium px-2 py-1.5">Sens</th>
-                <th className="text-right font-medium px-2 py-1.5" title="Probabilité directionnelle du modèle ML face au seuil configuré">
-                  Proba ML / seuil
+                <th className="text-left font-medium px-3 py-1.5">{tr('Heure UTC')}</th>
+                <th className="text-left font-medium px-2 py-1.5">{tr('Symbole')}</th>
+                <th className="text-left font-medium px-2 py-1.5">{tr('Sens')}</th>
+                <th className="text-right font-medium px-2 py-1.5" title={tr('Probabilité directionnelle du modèle ML face au seuil configuré')}>
+                  {tr('Proba ML / seuil')}
                 </th>
-                <th className="text-left font-medium px-2 py-1.5">Statut</th>
-                <th className="text-left font-medium px-2 py-1.5">Motif (code + traduction)</th>
-                <th className="text-left font-medium px-2 py-1.5">Détail technique</th>
-                <th className="text-left font-medium px-2 py-1.5">Ticket / volume / prix</th>
+                <th className="text-left font-medium px-2 py-1.5">{tr('Statut')}</th>
+                <th className="text-left font-medium px-2 py-1.5">{tr('Motif (code + traduction)')}</th>
+                <th className="text-left font-medium px-2 py-1.5">{tr('Détail technique')}</th>
+                <th className="text-left font-medium px-2 py-1.5">{tr('Ticket / volume / prix')}</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-line/60">
@@ -903,8 +936,8 @@ export function ExecutionView() {
                 <tr>
                   <td colSpan={8} className="px-3 py-4 text-center text-dim font-sans">
                     {scanRecords.length === 0
-                      ? 'Aucune évaluation enregistrée par le scanner pour l’instant : le bot remplit ce journal à chaque cycle d’analyse (toutes les 5 s environ).'
-                      : 'Aucune décision ne correspond aux filtres sélectionnés.'}
+                      ? tr('Aucune évaluation enregistrée par le scanner pour l’instant : le bot remplit ce journal à chaque cycle d’analyse (toutes les 5 s environ).')
+                      : tr('Aucune décision ne correspond aux filtres sélectionnés.')}
                   </td>
                 </tr>
               )}
@@ -943,7 +976,7 @@ export function ExecutionView() {
                     <td className="px-2 py-1.5 whitespace-nowrap">
                       <span className={cn('inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[9.5px] font-semibold', st.badge)}>
                         <StIcon className="w-3 h-3" />
-                        {st.label}
+                        {tr(st.label)}
                       </span>
                     </td>
                     <td className="px-2 py-1.5 min-w-[220px]">
@@ -975,9 +1008,7 @@ export function ExecutionView() {
         </div>
 
         <div className="text-[9.5px] text-dim leading-relaxed">
-          Source temps réel : journal structuré du backend (GET /api/scanner + topic WebSocket « scan »), mis à jour à chaque cycle d’analyse. « Exécuté » = ordre
-          accepté et rempli chez le courtier (ticket/volume/prix réels) ; « Rejeté » = signal ou règle de risque refusé avant envoi ; « Bloqué » = règle d’attente
-          (cooldown, réconciliation, une entrée par bougie, pause) ; « Échoué » = tentative d’ordre en erreur ou issue incertaine.
+          {tr('Source temps réel : journal structuré du backend (GET /api/scanner + topic WebSocket « scan »), mis à jour à chaque cycle d’analyse. « Exécuté » = ordre accepté et rempli chez le courtier (ticket/volume/prix réels) ; « Rejeté » = signal ou règle de risque refusé avant envoi ; « Bloqué » = règle d’attente (cooldown, réconciliation, une entrée par bougie, pause) ; « Échoué » = tentative d’ordre en erreur ou issue incertaine.')}
         </div>
       </CollapsibleSection>
 
@@ -986,9 +1017,9 @@ export function ExecutionView() {
         id="exec-pipeline"
         headingLevel={2}
         icon={Activity}
-        title="Chaîne d'exécution — pipeline de décision"
+        title={tr("Chaîne d'exécution — pipeline de décision")}
         defaultOpen
-        meta={<span className="text-[10px] font-mono text-dim hidden lg:inline">Statuts dérivés de /api/state, /api/config, ticks WS et logs streamés</span>}
+        meta={<span className="text-[10px] font-mono text-dim hidden lg:inline">{tr('Statuts dérivés de /api/state, /api/config, ticks WS et logs streamés')}</span>}
         bodyClassName="p-3"
       >
         <div className="grid grid-cols-2 lg:grid-cols-3 2xl:grid-cols-6 gap-2">
@@ -1023,7 +1054,7 @@ export function ExecutionView() {
                   className="mt-1.5 rounded-md border border-line/70 bg-white/[0.025] px-1.5 py-1 text-[10px] text-txt/85 leading-snug"
                   title={node.plain}
                 >
-                  <span className="text-acc font-medium">En clair : </span>
+                  <span className="text-acc font-medium">{tr('En clair :')} </span>
                   {node.plain}
                 </div>
                 <div className="mt-1.5 inline-flex items-center gap-1 text-[9px] font-mono">
@@ -1034,7 +1065,7 @@ export function ExecutionView() {
                   ) : (
                     <XCircle className={cn('w-3 h-3', ui.text)} />
                   )}
-                  <span className={ui.text}>{ui.label}</span>
+                  <span className={ui.text}>{tr(ui.label)}</span>
                 </div>
               </div>
             );
@@ -1043,9 +1074,9 @@ export function ExecutionView() {
 
         <div className="mt-3 grid grid-cols-1 lg:grid-cols-2 gap-3">
           <div className="rounded-lg border border-line bg-panel/50 p-2.5">
-            <div className="text-[10px] font-semibold uppercase tracking-wider text-dim mb-1.5">Spreads courants vs limites</div>
+            <div className="text-[10px] font-semibold uppercase tracking-wider text-dim mb-1.5">{tr('Spreads courants vs limites')}</div>
             <div className="flex flex-wrap gap-1.5">
-              {spreadRows.length === 0 && <span className="text-[10.5px] text-dim">Aucun tick spread reçu.</span>}
+              {spreadRows.length === 0 && <span className="text-[10.5px] text-dim">{tr('Aucun tick spread reçu.')}</span>}
               {spreadRows.map((r) => (
                 <span
                   key={r.symbol}
@@ -1053,7 +1084,11 @@ export function ExecutionView() {
                     'inline-flex items-center gap-1 rounded-md border px-2 py-1 text-[10px] font-mono',
                     r.exceeded ? 'border-bad/40 bg-bad/10 text-bad' : r.spread === null ? 'border-line text-dim' : 'border-line bg-card/60 text-mut'
                   )}
-                  title={`${r.symbol} : spread ${r.spread ?? '—'} pts${r.limit !== null ? ` / limite ${r.limit} pts` : ''}`}
+                  title={tf('{symbol} : spread {spread} pts{limit}', {
+                    symbol: r.symbol,
+                    spread: r.spread ?? '—',
+                    limit: r.limit !== null ? tf(' / limite {n} pts', { n: r.limit }) : '',
+                  })}
                 >
                   <span className="text-txt">{r.symbol}</span>
                   <span className="tabular-nums">{r.spread !== null ? `${r.spread} pts` : '—'}</span>
@@ -1063,24 +1098,27 @@ export function ExecutionView() {
             </div>
           </div>
           <div className="rounded-lg border border-line bg-panel/50 p-2.5">
-            <div className="text-[10px] font-semibold uppercase tracking-wider text-dim mb-1.5">Dernière erreur / rejet journalisé</div>
+            <div className="text-[10px] font-semibold uppercase tracking-wider text-dim mb-1.5">{tr('Dernière erreur / rejet journalisé')}</div>
             {lastError ? (
               <div className="text-[10.5px] font-mono text-bad/90 break-words">
                 <span className="text-dim">{formatUtcDateTime(lastError.timestamp)}</span> · {lastError.source} — {lastError.message}
               </div>
             ) : (
-              <div className="text-[10.5px] text-dim">Aucune ligne ERROR dans les logs chargés.</div>
+              <div className="text-[10.5px] text-dim">{tr('Aucune ligne ERROR dans les logs chargés.')}</div>
             )}
           </div>
         </div>
 
         <div className="mt-3 rounded-lg border border-acc/25 bg-acc/[0.05] px-2.5 py-1.5 text-[10.5px] text-mut leading-relaxed">
-          <span className="text-acc font-medium">Traçabilité des décisions :</span> chaque évaluation de symbole est enregistrée par le backend avec son issue
-          réelle — <span className="text-ok">exécuté</span> (ticket, volume et prix du courtier), <span className="text-warn">rejeté</span> (signal ou règle de
-          risque), <span className="text-orange-400">bloqué</span> (cooldown, réconciliation, une entrée par bougie, pause) ou <span className="text-bad">échoué</span>{' '}
-          (erreur/issue incertaine). Elle est exposée par <span className="font-mono">GET /api/scanner</span> et les topics WebSocket{' '}
-          <span className="font-mono">scanner</span> / <span className="font-mono">scan</span>, puis affichée dans le Scanner ci-dessus. La latence de bout en bout
-          de l’envoi d’ordre (aller-retour réseau au tick près) et l’état du trailing restent, eux, non exposés par l’API.
+          <span className="text-acc font-medium">{tr('Traçabilité des décisions :')}</span>{' '}
+          {tr('chaque évaluation de symbole est enregistrée par le backend avec son issue réelle —')}{' '}
+          <span className="text-ok">{tr('exécuté')}</span> {tr('(ticket, volume et prix du courtier),')}{' '}
+          <span className="text-warn">{tr('rejeté')}</span> {tr('(signal ou règle de risque),')}{' '}
+          <span className="text-orange-400">{tr('bloqué')}</span> {tr('(cooldown, réconciliation, une entrée par bougie, pause) ou')}{' '}
+          <span className="text-bad">{tr('échoué')}</span>{' '}
+          {tr('(erreur/issue incertaine). Elle est exposée par')} <span className="font-mono">GET /api/scanner</span> {tr('et les topics WebSocket')}{' '}
+          <span className="font-mono">scanner</span> / <span className="font-mono">scan</span>
+          {tr(', puis affichée dans le Scanner ci-dessus. La latence de bout en bout de l’envoi d’ordre (aller-retour réseau au tick près) et l’état du trailing restent, eux, non exposés par l’API.')}
         </div>
       </CollapsibleSection>
 
@@ -1089,7 +1127,7 @@ export function ExecutionView() {
         id="exec-monitoring"
         headingLevel={2}
         icon={Briefcase}
-        title="Monitoring & gestion — état du bot, risque et positions"
+        title={tr('Monitoring & gestion — état du bot, risque et positions')}
         defaultOpen
         badge={
           <span
@@ -1097,10 +1135,12 @@ export function ExecutionView() {
               'chip font-mono text-[10px]',
               positions.length > 0 && unprotectedPositions.length > 0 ? 'text-warn border-warn/30 bg-warn/10' : 'text-mut'
             )}
-            title="Positions ouvertes et protection SL/TP"
+            title={tr('Positions ouvertes et protection SL/TP')}
           >
-            {positions.length} position(s)
-            {positions.length > 0 ? ` · ${positions.length - unprotectedPositions.length}/${positions.length} protégée(s)` : ''}
+            {tf('{n} position(s)', { n: positions.length })}
+            {positions.length > 0
+              ? ` · ${tf('{p}/{n} protégée(s)', { p: positions.length - unprotectedPositions.length, n: positions.length })}`
+              : ''}
           </span>
         }
         actions={
@@ -1109,7 +1149,7 @@ export function ExecutionView() {
               type="button"
               onClick={() => setActiveView('positions')}
               className="btn-ghost h-6 px-2 text-[10.5px]"
-              title="Ouvrir la page Positions (filtres, tri, détail)"
+              title={tr('Ouvrir la page Positions (filtres, tri, détail)')}
             >
               Positions <ArrowRight className="w-3 h-3" />
             </button>
@@ -1117,7 +1157,7 @@ export function ExecutionView() {
               type="button"
               onClick={() => setActiveView('cockpit')}
               className="btn-ghost h-6 px-2 text-[10.5px]"
-              title="Ouvrir le Cockpit (graphique + panneau Positions pour clôturer / gérer)"
+              title={tr('Ouvrir le Cockpit (graphique + panneau Positions pour clôturer / gérer)')}
             >
               Cockpit <ArrowRight className="w-3 h-3" />
             </button>
@@ -1125,7 +1165,7 @@ export function ExecutionView() {
               type="button"
               onClick={() => setActiveView('risk')}
               className="btn-ghost h-6 px-2 text-[10.5px]"
-              title="Ouvrir Risk Management (jauges, réinitialisation des compteurs)"
+              title={tr('Ouvrir Risk Management (jauges, réinitialisation des compteurs)')}
             >
               Risk <ArrowRight className="w-3 h-3" />
             </button>
@@ -1161,7 +1201,7 @@ export function ExecutionView() {
               >
                 {summary.title}
               </div>
-              <span className={cn('chip font-mono text-[10px]', stateChipCls)} title={`État du bot : ${health?.bot_state ?? 'inconnu'}`}>
+              <span className={cn('chip font-mono text-[10px]', stateChipCls)} title={tf('État du bot : {state}', { state: health?.bot_state ?? tr('inconnu') })}>
                 <span
                   className={cn(
                     'w-1.5 h-1.5 rounded-full',
@@ -1177,26 +1217,25 @@ export function ExecutionView() {
             </div>
             <p className="mt-1 text-[11.5px] text-txt/85 leading-relaxed">{summary.text}</p>
             <div className="mt-2 flex items-center gap-1.5 flex-wrap text-[10px] font-mono text-mut">
-              <span className="chip text-[10px] font-mono">Mode {health?.execution_mode ?? '—'}</span>
+              <span className="chip text-[10px] font-mono">{tr('Mode')} {health?.execution_mode ?? '—'}</span>
               {killActive && (
-                <span className="chip text-[10px] font-mono text-bad border-bad/35 bg-bad/10">Kill-switch actif — entrées bloquées, positions inchangées</span>
+                <span className="chip text-[10px] font-mono text-bad border-bad/35 bg-bad/10">{tr('Kill-switch actif — entrées bloquées, positions inchangées')}</span>
               )}
               {health && !health.algo_trading_enabled && (
-                <span className="chip text-[10px] font-mono text-warn border-warn/30 bg-warn/10">Algo trading MT5 désactivé</span>
+                <span className="chip text-[10px] font-mono text-warn border-warn/30 bg-warn/10">{tr('Algo trading MT5 désactivé')}</span>
               )}
             </div>
           </div>
 
           <div className="rounded-lg border border-line bg-panel/50 p-3">
             <h3 className="text-[10px] font-semibold uppercase tracking-wider text-dim">
-              Pourquoi le bot n’ouvre-t-il pas de nouvelle position en ce moment ?
+              {tr('Pourquoi le bot n’ouvre-t-il pas de nouvelle position en ce moment ?')}
             </h3>
             {blockers.length === 0 ? (
               <div className="mt-2 flex items-start gap-2 rounded-md border border-ok/30 bg-ok/[0.06] p-2.5 text-[11px] text-txt/90 leading-relaxed">
                 <CheckCircle2 className="w-4 h-4 text-ok shrink-0 mt-0.5" />
                 <span>
-                  Rien ne bloque actuellement : le bot est autorisé à ouvrir une position dès qu’un signal valide apparaît. S’il n’ouvre rien,
-                  c’est simplement que les conditions de marché ou le niveau de confiance ne sont pas encore réunis.
+                  {tr('Rien ne bloque actuellement : le bot est autorisé à ouvrir une position dès qu’un signal valide apparaît. S’il n’ouvre rien, c’est simplement que les conditions de marché ou le niveau de confiance ne sont pas encore réunis.')}
                 </span>
               </div>
             ) : (
@@ -1217,63 +1256,63 @@ export function ExecutionView() {
 
         <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-2">
           <MonitorTile
-            label="Équité"
+            label={tr('Équité')}
             value={account ? `${account.equity_raw.toFixed(2)} ${account.currency}` : '—'}
-            sub={account ? `Balance ${account.balance_raw.toFixed(2)} ${account.currency}` : 'Compte indisponible'}
+            sub={account ? `${tr('Balance')} ${account.balance_raw.toFixed(2)} ${account.currency}` : tr('Compte indisponible')}
             tone="acc"
-            title="Équité et balance réelles du compte"
+            title={tr('Équité et balance réelles du compte')}
           />
           <MonitorTile
-            label="PnL flottant"
+            label={tr('PnL flottant')}
             value={account ? `${formatSigned(floatingPnl)} ${account.currency}` : formatSigned(floatingPnl)}
-            sub={`${positions.length} pos. · ${totalLots.toFixed(2)} lot(s)`}
+            sub={tf('{n} pos. · {lots} lot(s)', { n: positions.length, lots: totalLots.toFixed(2) })}
             tone={floatingPnl > 0 ? 'ok' : floatingPnl < 0 ? 'bad' : 'neutral'}
-            title="Somme du PnL flottant des positions ouvertes"
+            title={tr('Somme du PnL flottant des positions ouvertes')}
           />
           <MonitorTile
-            label="PnL jour"
+            label={tr('PnL jour')}
             value={account ? `${formatSigned(account.daily_pnl_raw)} ${account.currency}` : '—'}
             sub={account ? `${formatSigned(account.daily_pnl_standard)} std` : '—'}
             tone={account ? (account.daily_pnl_raw > 0 ? 'ok' : account.daily_pnl_raw < 0 ? 'bad' : 'neutral') : 'neutral'}
-            title="Variation depuis l'ancrage de début de journée (UTC)"
+            title={tr("Variation depuis l'ancrage de début de journée (UTC)")}
           />
           <MonitorTile
             label="Daily DD"
             value={dailyDd !== null ? `${dailyDd.toFixed(2)}%` : '—'}
             sub={
               dailyDd === 0 && account && account.daily_pnl_raw > 0
-                ? `Seuil ${dailyThreshold !== null ? `${dailyThreshold.toFixed(1)}%` : '—'} · équité > départ`
-                : `Seuil ${dailyThreshold !== null ? `${dailyThreshold.toFixed(1)}%` : '—'}`
+                ? tf('Seuil {thr} · équité > départ', { thr: dailyThreshold !== null ? `${dailyThreshold.toFixed(1)}%` : '—' })
+                : tf('Seuil {thr}', { thr: dailyThreshold !== null ? `${dailyThreshold.toFixed(1)}%` : '—' })
             }
             tone={ddTone(dailyDd, dailyThreshold)}
-            title="Daily DD = perte depuis l'équité de début de journée (UTC) vs MAX_DAILY_LOSS_PCT. Reste à 0 % tant que l'équité est au-dessus du départ ; le Max DD, lui, se mesure depuis le pic intrajournalier."
+            title={tr("Daily DD = perte depuis l'équité de début de journée (UTC) vs MAX_DAILY_LOSS_PCT. Reste à 0 % tant que l'équité est au-dessus du départ ; le Max DD, lui, se mesure depuis le pic intrajournalier.")}
           />
           <MonitorTile
-            label="Drawdown max"
+            label={tr('Drawdown max')}
             value={maxDd !== null ? `${maxDd.toFixed(2)}%` : '—'}
-            sub={`Seuil ${maxThreshold !== null ? `${maxThreshold.toFixed(1)}%` : '—'}`}
+            sub={tf('Seuil {thr}', { thr: maxThreshold !== null ? `${maxThreshold.toFixed(1)}%` : '—' })}
             tone={ddTone(maxDd, maxThreshold)}
-            title="Max DD = drawdown peak-to-valley depuis le pic d'équité intrajournalier vs MAX_DRAWDOWN_PCT"
+            title={tr("Max DD = drawdown peak-to-valley depuis le pic d'équité intrajournalier vs MAX_DRAWDOWN_PCT")}
           />
           <MonitorTile
-            label="Marge utilisée"
+            label={tr('Marge utilisée')}
             value={marginUsage !== null ? `${marginUsage.toFixed(2)}%` : '—'}
-            sub={`Seuil ${marginThreshold !== null ? `${marginThreshold.toFixed(1)}%` : '—'}`}
+            sub={tf('Seuil {thr}', { thr: marginThreshold !== null ? `${marginThreshold.toFixed(1)}%` : '—' })}
             tone={ddTone(marginUsage, marginThreshold)}
-            title="Usage de marge vs max_margin_usage_pct"
+            title={tr('Usage de marge vs max_margin_usage_pct')}
           />
         </div>
 
         <div className="rounded-lg border border-line bg-panel/50 overflow-hidden">
           <div className="flex items-center justify-between gap-2 flex-wrap px-2.5 py-2 border-b border-line/70">
             <div className="flex items-center gap-1.5 flex-wrap">
-              <span className="text-[10px] font-semibold uppercase tracking-wider text-dim">Positions ouvertes — gestion rapide</span>
+              <span className="text-[10px] font-semibold uppercase tracking-wider text-dim">{tr('Positions ouvertes — gestion rapide')}</span>
               <span className="font-mono text-[10.5px] text-mut">
-                {positions.length} pos. · {totalLots.toFixed(2)} lot(s)
+                {tf('{n} pos. · {lots} lot(s)', { n: positions.length, lots: totalLots.toFixed(2) })}
               </span>
               {unprotectedPositions.length > 0 && (
                 <span className="chip font-mono text-[10px] text-warn border-warn/30 bg-warn/10" title={unprotectedPositions.map((p) => `#${p.ticket} ${p.symbol}`).join(', ')}>
-                  {unprotectedPositions.length} sans SL et/ou TP
+                  {tf('{n} sans SL et/ou TP', { n: unprotectedPositions.length })}
                 </span>
               )}
             </div>
@@ -1281,24 +1320,24 @@ export function ExecutionView() {
               type="button"
               onClick={() => setActiveView('cockpit')}
               className="btn-ghost h-6 px-2 text-[10.5px]"
-              title="Clôturer une position depuis le panneau Positions du Cockpit"
+              title={tr('Clôturer une position depuis le panneau Positions du Cockpit')}
             >
-              Gérer / clôturer sur le Cockpit <ArrowRight className="w-3 h-3" />
+              {tr('Gérer / clôturer sur le Cockpit')} <ArrowRight className="w-3 h-3" />
             </button>
           </div>
           {positions.length === 0 ? (
-            <div className="px-3 py-4 text-center text-[11px] text-dim">Aucune position ouverte pour le moment.</div>
+            <div className="px-3 py-4 text-center text-[11px] text-dim">{tr('Aucune position ouverte pour le moment.')}</div>
           ) : (
             <div className="overflow-x-auto scrollbar-thin">
               <table className="w-full min-w-[640px] text-[11px]">
                 <thead>
                   <tr className="text-[9.5px] uppercase tracking-wider text-dim border-b border-line bg-panel/40">
-                    <th className="text-left font-medium px-2.5 py-1.5">Symbole / ticket</th>
-                    <th className="text-left font-medium px-2 py-1.5">Sens</th>
-                    <th className="text-right font-medium px-2 py-1.5">Volume</th>
-                    <th className="text-right font-medium px-2 py-1.5">PnL flottant</th>
-                    <th className="text-left font-medium px-2 py-1.5">Protection SL / TP</th>
-                    <th className="text-right font-medium px-2 py-1.5">Graphique</th>
+                    <th className="text-left font-medium px-2.5 py-1.5">{tr('Symbole / ticket')}</th>
+                    <th className="text-left font-medium px-2 py-1.5">{tr('Sens')}</th>
+                    <th className="text-right font-medium px-2 py-1.5">{tr('Volume')}</th>
+                    <th className="text-right font-medium px-2 py-1.5">{tr('PnL flottant')}</th>
+                    <th className="text-left font-medium px-2 py-1.5">{tr('Protection SL / TP')}</th>
+                    <th className="text-right font-medium px-2 py-1.5">{tr('Graphique')}</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-line/60 font-mono">
@@ -1308,7 +1347,7 @@ export function ExecutionView() {
                         <span className="text-[11px] font-semibold text-txt">{pos.symbol}</span>
                         <span className="ml-1.5 text-[9.5px] text-dim">
                           #{pos.ticket}
-                          {isBotPos(pos) ? '' : ' · manuel'}
+                          {isBotPos(pos) ? '' : ` · ${tr('manuel')}`}
                         </span>
                       </td>
                       <td className="px-2 py-1.5">
@@ -1335,7 +1374,7 @@ export function ExecutionView() {
                           <span className="text-[10px] text-ok">SL + TP</span>
                         ) : (
                           <span className="text-[10px] text-warn">
-                            {pos.sl > 0 ? 'TP manquant' : pos.tp > 0 ? 'SL manquant' : 'SL + TP manquants'}
+                            {pos.sl > 0 ? tr('TP manquant') : pos.tp > 0 ? tr('SL manquant') : tr('SL + TP manquants')}
                           </span>
                         )}
                       </td>
@@ -1344,7 +1383,7 @@ export function ExecutionView() {
                           type="button"
                           onClick={() => goChart(pos.symbol)}
                           className="inline-flex items-center gap-1 rounded border border-line px-1.5 h-6 text-[10px] text-mut hover:text-txt hover:border-lineStrong transition-colors font-sans"
-                          title={`Afficher ${pos.symbol} sur le Cockpit`}
+                          title={tf('Afficher {symbol} sur le Cockpit', { symbol: pos.symbol })}
                         >
                           <LineChart className="w-3 h-3" /> Graph
                         </button>
@@ -1355,9 +1394,9 @@ export function ExecutionView() {
               </table>
               {positions.length > quickPositions.length && (
                 <div className="px-2.5 py-1.5 text-[10px] text-dim border-t border-line/60">
-                  + {positions.length - quickPositions.length} autre(s) position(s) (les 6 plus fortes variations de PnL sont affichées) —{' '}
+                  {tf('+ {n} autre(s) position(s) (les 6 plus fortes variations de PnL sont affichées) —', { n: positions.length - quickPositions.length })}{' '}
                   <button type="button" className="text-acc hover:underline" onClick={() => setActiveView('positions')}>
-                    voir toutes les positions
+                    {tr('voir toutes les positions')}
                   </button>
                   .
                 </div>
@@ -1372,13 +1411,13 @@ export function ExecutionView() {
         id="exec-plain"
         headingLevel={2}
         icon={Lightbulb}
-        title="En clair — comprendre ce que fait le bot"
+        title={tr('En clair — comprendre ce que fait le bot')}
         defaultOpen={false}
-        meta={<span className="text-[10px] text-dim hidden sm:inline">Explications simples, sans jargon</span>}
+        meta={<span className="text-[10px] text-dim hidden sm:inline">{tr('Explications simples, sans jargon')}</span>}
         bodyClassName="p-3 space-y-3"
       >
         <div className="rounded-lg border border-line bg-panel/50 p-3">
-          <h3 className="text-[10px] font-semibold uppercase tracking-wider text-dim">Les 6 étapes, expliquées simplement</h3>
+          <h3 className="text-[10px] font-semibold uppercase tracking-wider text-dim">{tr('Les 6 étapes, expliquées simplement')}</h3>
           <ol className="mt-2 grid grid-cols-1 lg:grid-cols-2 gap-1.5">
             {nodes.map((node, idx) => {
               const ui = STATUS_UI[node.status];
@@ -1390,7 +1429,7 @@ export function ExecutionView() {
                   <div className="min-w-0">
                     <div className="flex items-center gap-1.5 flex-wrap">
                       <span className="text-[11px] font-semibold text-txt">{node.title}</span>
-                      <span className={cn('text-[9px] font-mono', ui.text)}>{ui.label}</span>
+                      <span className={cn('text-[9px] font-mono', ui.text)}>{tr(ui.label)}</span>
                     </div>
                     <div className="text-[10.5px] text-mut leading-snug">{node.simple}</div>
                     <div className="text-[10.5px] text-txt/80 leading-snug">{node.plain}</div>
@@ -1403,13 +1442,13 @@ export function ExecutionView() {
 
         <div className="rounded-lg border border-line bg-panel/50 p-3">
           <h3 className="text-[10px] font-semibold uppercase tracking-wider text-dim">
-            Raisons de rejet courantes — traduites en mots simples
+            {tr('Raisons de rejet courantes — traduites en mots simples')}
           </h3>
           <div className="mt-2 grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-1.5">
             {REJECTION_GLOSSARY.map((item) => (
               <div key={item.code} className="rounded-md border border-line/70 bg-card/40 px-2 py-1.5">
                 <div className="font-mono text-[9.5px] text-acc/90">{item.code}</div>
-                <div className="mt-0.5 text-[10.5px] text-txt/85 leading-snug">{item.plain}</div>
+                <div className="mt-0.5 text-[10.5px] text-txt/85 leading-snug">{tr(item.plain)}</div>
               </div>
             ))}
           </div>
@@ -1421,7 +1460,7 @@ export function ExecutionView() {
         id="exec-events"
         headingLevel={2}
         icon={Search}
-        title="Trades exécutés & événements RiskGuard"
+        title={tr('Trades exécutés & événements RiskGuard')}
         defaultOpen={false}
         badge={<span className="text-[10px] font-mono text-mut">{eventRows.length}</span>}
         actions={
@@ -1430,7 +1469,7 @@ export function ExecutionView() {
               value={eventType}
               onChange={(e) => setEventType(e.target.value as 'ALL' | 'TRADE' | 'RISK' | 'ERROR')}
               className="select-dark h-6 text-[10.5px] font-mono"
-              title="Type d'événement"
+              title={tr("Type d'événement")}
             >
               <option value="ALL">TRADE + RISK + ERROR</option>
               <option value="TRADE">TRADE</option>
@@ -1440,13 +1479,13 @@ export function ExecutionView() {
             <input
               value={eventSymbol}
               onChange={(e) => setEventSymbol(e.target.value)}
-              placeholder="Symbole (ex. BTCUSDc)"
+              placeholder={tr('Symbole (ex. BTCUSDc)')}
               className="h-6 w-[140px] rounded-md border border-line bg-panel px-2 text-[10.5px] font-mono text-txt placeholder:text-dim focus:outline-none focus:border-acc/50"
             />
             <input
               value={eventSearch}
               onChange={(e) => setEventSearch(e.target.value)}
-              placeholder="Recherche…"
+              placeholder={tr('Recherche…')}
               className="h-6 w-[130px] rounded-md border border-line bg-panel px-2 text-[10.5px] font-mono text-txt placeholder:text-dim focus:outline-none focus:border-acc/50"
             />
           </>
@@ -1456,18 +1495,17 @@ export function ExecutionView() {
           <table className="w-full text-[11px]">
             <thead className="sticky top-0 bg-card z-10">
               <tr className="text-[9.5px] uppercase tracking-wider text-dim border-b border-line">
-                <th className="text-left font-medium px-3 py-1.5">Heure UTC</th>
-                <th className="text-left font-medium px-2 py-1.5">Niveau</th>
-                <th className="text-left font-medium px-2 py-1.5">Source</th>
-                <th className="text-left font-medium px-2 py-1.5">Message</th>
+                <th className="text-left font-medium px-3 py-1.5">{tr('Heure UTC')}</th>
+                <th className="text-left font-medium px-2 py-1.5">{tr('Niveau')}</th>
+                <th className="text-left font-medium px-2 py-1.5">{tr('Source')}</th>
+                <th className="text-left font-medium px-2 py-1.5">{tr('Message')}</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-line/60 font-mono">
               {eventRows.length === 0 && (
                 <tr>
                   <td colSpan={4} className="px-3 py-4 text-center text-dim font-sans">
-                    Aucun événement TRADE/RISK/ERROR dans les logs chargés. Le journal structuré des décisions (exécuté / rejeté / bloqué / échoué, avec ticket
-                    et prix) est disponible dans le Scanner ci-dessus.
+                    {tr('Aucun événement TRADE/RISK/ERROR dans les logs chargés. Le journal structuré des décisions (exécuté / rejeté / bloqué / échoué, avec ticket et prix) est disponible dans le Scanner ci-dessus.')}
                   </td>
                 </tr>
               )}

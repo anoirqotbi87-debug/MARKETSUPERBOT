@@ -3,8 +3,25 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1" />
-  <title>MARKETSUPERBOT — Exness Real Cent Dashboard</title>
-  <link rel="icon" href="data:,">
+  <title>MARKETSUPERBOT — Dashboard Exness Real Cent</title>
+  <link rel="icon" href="/favicon.ico" sizes="any" />
+  <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png" />
+  <link rel="icon" type="image/png" sizes="16x16" href="/favicon-16.png" />
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+  <script>
+    // Applique la langue choisie (?lang=fr|en > localStorage > navigateur) avant le premier rendu.
+    (function () {
+      try {
+        var q = new URLSearchParams(window.location.search).get('lang');
+        var v = q || window.localStorage.getItem('msb.lang') || navigator.language || '';
+        if (!q && /^(fr|en)/i.test(v)) v = v;
+        if (/^en/i.test(v)) document.documentElement.lang = 'en';
+        else if (/^fr/i.test(v)) document.documentElement.lang = 'fr';
+      } catch (e) {
+        /* ignore */
+      }
+    })();
+  </script>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">

@@ -28,6 +28,7 @@ import {
   type Timeframe,
 } from '@/types/telemetry';
 import { cn, formatPrice, specFor } from '@/lib/format';
+import { tf, tr } from '@/lib/i18n';
 import { useValueFlash } from '@/hooks/useValueFlash';
 
 const TF_SECONDS: Record<Timeframe, number> = { M1: 60, M5: 300, M15: 900, H1: 3600, H4: 14400, D1: 86400 };
@@ -434,10 +435,10 @@ export function ChartPanel() {
         });
         if (!res.ok) {
           const rb = res.rollback_to ?? { sl: prevSl, tp: prevTp };
-          rollbackLevels(drag.ticket, rb.sl ?? prevSl, rb.tp ?? prevTp, `${res.error_code ?? 'REJECTED'}: ${res.message || 'Modification rejetée'}`);
+          rollbackLevels(drag.ticket, rb.sl ?? prevSl, rb.tp ?? prevTp, `${res.error_code ?? 'REJECTED'}: ${res.message || tr('Modification rejetée')}`);
         }
       } catch (err) {
-        rollbackLevels(drag.ticket, prevSl, prevTp, err instanceof Error ? err.message : 'Erreur modification SL/TP');
+        rollbackLevels(drag.ticket, prevSl, prevTp, err instanceof Error ? err.message : tr('Erreur modification SL/TP'));
       }
     };
     const onDown = (e: MouseEvent) => {
@@ -501,7 +502,7 @@ export function ChartPanel() {
             value={selectedSymbol}
             onChange={(e) => setSelectedSymbol(e.target.value)}
             className="select-dark font-mono font-semibold text-txt min-w-[92px]"
-            title="Symbole"
+            title={tr('Symbole')}
           >
             {availableSymbols.map((s) => (
               <option key={s} value={s}>
@@ -513,7 +514,7 @@ export function ChartPanel() {
             value={selectedTimeframe}
             onChange={(e) => setSelectedTimeframe(e.target.value as Timeframe)}
             className="select-dark font-mono"
-            title={`Timeframe (données serveur : ${config?.timeframe ?? 'M5'})`}
+            title={tf('Timeframe (données serveur : {tf})', { tf: config?.timeframe ?? 'M5' })}
           >
             {TIMEFRAMES.map((tf) => (
               <option key={tf} value={tf}>
@@ -522,15 +523,15 @@ export function ChartPanel() {
             ))}
           </select>
           {config?.timeframe && selectedTimeframe !== config.timeframe && (
-            <span className="hidden xl:inline text-[9.5px] font-mono text-warn/80 whitespace-nowrap" title="Le backend ne fournit que le timeframe configuré">
-              flux {config.timeframe}
+            <span className="hidden xl:inline text-[9.5px] font-mono text-warn/80 whitespace-nowrap" title={tr('Le backend ne fournit que le timeframe configuré')}>
+              {tf('flux {tf}', { tf: config.timeframe })}
             </span>
           )}
           <div className="w-px h-4 bg-line mx-0.5" />
           <button
             type="button"
             onClick={() => setChartType('candles')}
-            title="Chandeliers"
+            title={tr('Chandeliers')}
             className={cn('h-7 px-1.5 rounded-md transition-colors duration-150', chartType === 'candles' ? 'bg-acc/15 text-acc' : 'text-mut hover:text-txt hover:bg-white/[0.05]')}
           >
             <CandlestickChart className="w-4 h-4" />
@@ -538,7 +539,7 @@ export function ChartPanel() {
           <button
             type="button"
             onClick={() => setChartType('equity')}
-            title="Courbe d'équité"
+            title={tr("Courbe d'équité")}
             className={cn('h-7 px-1.5 rounded-md transition-colors duration-150', chartType === 'equity' ? 'bg-acc/15 text-acc' : 'text-mut hover:text-txt hover:bg-white/[0.05]')}
           >
             <LineChart className="w-4 h-4" />
@@ -547,7 +548,7 @@ export function ChartPanel() {
           <button
             type="button"
             onClick={() => setShowMlMarkers(!showMlMarkers)}
-            title="Indicateur : marqueurs de signaux ML"
+            title={tr('Indicateur : marqueurs de signaux ML')}
             className={cn(
               'h-6 px-2 rounded-md border text-[10px] font-mono transition-colors duration-150',
               showMlMarkers ? 'border-acc/40 bg-acc/10 text-acc' : 'border-line text-dim hover:text-mut'
@@ -558,7 +559,7 @@ export function ChartPanel() {
           <button
             type="button"
             onClick={() => setShowVolume(!showVolume)}
-            title="Indicateur : volume"
+            title={tr('Indicateur : volume')}
             className={cn(
               'h-6 px-2 rounded-md border text-[10px] font-mono transition-colors duration-150',
               showVolume ? 'border-acc/40 bg-acc/10 text-acc' : 'border-line text-dim hover:text-mut'
@@ -571,7 +572,7 @@ export function ChartPanel() {
         <div className="flex items-center gap-2.5 shrink-0">
           <span
             className={cn('hidden md:inline-flex items-center gap-1 text-[11px] font-mono whitespace-nowrap', spreadExceeded ? 'text-bad' : 'text-mut')}
-            title={spreadLimit !== null ? `Spread courant vs limite ${spreadLimit} pts` : 'Spread courant'}
+            title={spreadLimit !== null ? tf('Spread courant vs limite {limit} pts', { limit: spreadLimit }) : tr('Spread courant')}
           >
             Spread <span className={spreadExceeded ? 'text-bad font-semibold' : 'text-acc'}>{spreadPts !== null ? `${spreadPts} pts` : '—'}</span>
             {spreadLimit !== null && <span className="text-dim">/ {spreadLimit}</span>}
@@ -583,7 +584,7 @@ export function ChartPanel() {
               priceFlash === 'up' && 'animate-flash-up',
               priceFlash === 'down' && 'animate-flash-down'
             )}
-            title={`Dernier prix ${selectedSymbol}`}
+            title={tf('Dernier prix {symbol}', { symbol: selectedSymbol })}
           >
             {currentPrice ? formatPrice(currentPrice, selectedSymbol) : '—'}
             <span className="text-[10px] font-normal opacity-80">
@@ -595,7 +596,7 @@ export function ChartPanel() {
             type="button"
             onClick={toggleRightPanel}
             className="p-1 rounded-md hover:bg-white/[0.06] text-mut hover:text-txt transition-colors hidden md:inline-flex"
-            title={rightPanelOpen ? 'Rétracter le panneau droit' : 'Déployer le panneau droit'}
+            title={rightPanelOpen ? tr('Rétracter le panneau droit') : tr('Déployer le panneau droit')}
           >
             {rightPanelOpen ? <PanelRightClose className="w-4 h-4" /> : <PanelRightOpen className="w-4 h-4" />}
           </button>
@@ -603,7 +604,7 @@ export function ChartPanel() {
             type="button"
             onClick={() => setIsFullscreen(true)}
             className="p-1 rounded-md hover:bg-white/[0.06] text-mut hover:text-txt transition-colors"
-            title="Plein écran"
+            title={tr('Plein écran')}
           >
             <Maximize2 className="w-4 h-4" />
           </button>
@@ -617,7 +618,7 @@ export function ChartPanel() {
       )}
       {symbolPositions.length > 0 && !lastLevelsError && (
         <div className="shrink-0 px-3 h-5 flex items-center text-[10px] text-dim border-b border-line bg-card/25">
-          Glissez les lignes SL/TP (rouge/vert) pour modifier les niveaux — rollback automatique en cas de rejet.
+          {tr('Glissez les lignes SL/TP (rouge/vert) pour modifier les niveaux — rollback automatique en cas de rejet.')}
         </div>
       )}
 
@@ -625,7 +626,7 @@ export function ChartPanel() {
         <div
           ref={containerRef}
           className={cn('absolute inset-0', isFullscreen && 'fixed inset-0 z-[70] bg-bg')}
-          title="Graphique Lightweight Charts — glissez les lignes SL/TP pour les modifier"
+          title={tr('Graphique Lightweight Charts — glissez les lignes SL/TP pour les modifier')}
         />
 
         {lastCandle && (
@@ -635,7 +636,7 @@ export function ChartPanel() {
               <span className="font-semibold text-txt">{selectedSymbol}</span>
               <span className="text-dim">·</span>
               <span>{config?.timeframe ?? selectedTimeframe}</span>
-              {chartType === 'equity' && <span className="text-acc">· ÉQUITÉ</span>}
+              {chartType === 'equity' && <span className="text-acc">· {tr('ÉQUITÉ')}</span>}
             </div>
             {chartType === 'candles' && (
               <div className="mt-1 flex items-center gap-2 text-[10px] font-mono leading-none">
@@ -657,17 +658,17 @@ export function ChartPanel() {
             type="button"
             onClick={() => setIsFullscreen(false)}
             className="absolute top-2 right-2 z-[75] h-8 px-2.5 rounded-md border border-line bg-card/90 text-mut hover:text-txt text-xs inline-flex items-center gap-1.5"
-            title="Quitter le plein écran (Échap)"
+            title={tr('Quitter le plein écran (Échap)')}
           >
-            <Minimize2 className="w-4 h-4" /> Quitter
+            <Minimize2 className="w-4 h-4" /> {tr('Quitter')}
           </button>
         )}
 
         {symbolCandles.length === 0 && (
           <div className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-1.5 pointer-events-none text-mut">
             <CandlestickChart className="w-8 h-8 opacity-30" />
-            <p className="text-xs font-medium">En attente des bougies {selectedSymbol}…</p>
-            <p className="text-[10px] text-dim font-mono">Flux MT5 · timeframe configuré {config?.timeframe ?? 'M5'}</p>
+            <p className="text-xs font-medium">{tf('En attente des bougies {symbol}…', { symbol: selectedSymbol })}</p>
+            <p className="text-[10px] text-dim font-mono">{tf('Flux MT5 · timeframe configuré {tf}', { tf: config?.timeframe ?? 'M5' })}</p>
           </div>
         )}
 
@@ -679,9 +680,9 @@ export function ChartPanel() {
             <div className="text-acc font-semibold">
               {dragPreview.kind.toUpperCase()} #{dragPreview.ticket} → {dragPreview.price.toFixed(spec.digits)}
             </div>
-            <div className="text-bad">Perte estimée : {fmtMoney(dragPreview.impact.estimated_loss_raw)}</div>
-            <div className="text-ok">Profit estimé : {fmtMoney(dragPreview.impact.estimated_profit_raw)}</div>
-            <div className="text-mut mt-0.5">Relâchez pour confirmer</div>
+            <div className="text-bad">{tr('Perte estimée :')} {fmtMoney(dragPreview.impact.estimated_loss_raw)}</div>
+            <div className="text-ok">{tr('Profit estimé :')} {fmtMoney(dragPreview.impact.estimated_profit_raw)}</div>
+            <div className="text-mut mt-0.5">{tr('Relâchez pour confirmer')}</div>
           </div>
         )}
       </div>

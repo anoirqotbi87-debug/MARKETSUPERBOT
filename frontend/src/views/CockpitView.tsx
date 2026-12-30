@@ -5,6 +5,7 @@ import { SignalCard } from '@/components/SignalCard';
 import { ActivityFeed } from '@/components/ActivityFeed';
 import { useTelemetryStore } from '@/store/useTelemetryStore';
 import { cn } from '@/lib/format';
+import { tr } from '@/lib/i18n';
 
 export function CockpitView() {
   const rightPanelOpen = useTelemetryStore((s) => s.rightPanelOpen);
@@ -23,7 +24,7 @@ export function CockpitView() {
               'shrink-0 flex flex-col gap-2 p-2 border-t md:border-t-0 md:border-l border-line bg-panel/40 md:h-full md:overflow-y-auto scrollbar-thin',
               'md:w-[300px] lg:w-[320px] xl:w-[344px]'
             )}
-            aria-label="Panneau positions, signaux et activité"
+            aria-label={tr('Panneau positions, signaux et activité')}
           >
             <PositionsPanel />
             <SignalCard />
