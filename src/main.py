@@ -143,24 +143,85 @@ class BotOrchestrator:
             elif overlay and evaluated_side == "SELL":
                 direction_proba = 1.0 - proba
             threshold = float(getattr(self.s, "ml_threshold", 0.62) or 0.62)
+            spread_points = int(getattr(signal, "spread_points", 0) or 0)
+            confidence = float(getattr(signal, "confidence", 0.0) or 0.0)
+            scan_detail = detail or reason
             scanner.record(
                 symbol=symbol,
                 status=status,
                 reason_code=reason_code,
                 side=evaluated_side,
-                detail=detail or reason,
-                confidence=float(getattr(signal, "confidence", 0.0) or 0.0),
+                detail=scan_detail,
+                confidence=confidence,
                 proba=proba,
                 direction_proba=direction_proba,
                 threshold=threshold,
-                spread_points=int(getattr(signal, "spread_points", 0) or 0),
+                spread_points=spread_points,
                 ticket=ticket,
                 volume=volume,
                 price=price,
                 ts=ts,
             )
+            self._log_decision(
+                symbol,
+                status=status,
+                reason_code=reason_code,
+                side=evaluated_side,
+                detail=scan_detail,
+                spread_points=spread_points,
+                confidence=confidence,
+                ts=ts,
+            )
         except Exception as e:  # pragma: no cover - le scanner ne doit jamais casser le trading
             log.debug("scan record failed %s: %s", symbol, e)
+
+    def _decision_bar_bucket(self, now_ts: float) -> int:
+        """Numero de bougie (timeframe courante) a laquelle appartient cet instant."""
+        step = self._timeframe_seconds(getattr(self.s, "timeframe", "M5"))
+        return int(float(now_ts) // max(1, step))
+
+    def _log_decision(
+        self,
+        symbol: str,
+        *,
+        status: str,
+        reason_code: str,
+        side: str | None,
+        detail: str,
+        spread_points: int,
+        confidence: float,
+        ts: float | None = None,
+    ) -> None:
+        """Ecrit dans bot.log une ligne de decision par symbole et par bougie.
+
+        Le cycle reevalue la meme bougie M5 toutes les ~5 s : sans deduplication le
+        journal serait noye. Une nouvelle ligne n'est emise que si la bougie (bucket
+        de la timeframe) ou le verdict (status/reason_code/side) change pour le symbole.
+        Le journal ne doit jamais perturber le cycle de trading.
+        """
+        try:
+            now_ts = float(ts) if ts is not None else time.time()
+            key = (self._decision_bar_bucket(now_ts), str(status), str(reason_code), side or None)
+            state = getattr(self, "_decision_log_state", None)
+            if state is None:
+                state = {}
+                self._decision_log_state = state
+            if state.get(symbol) == key:
+                return
+            state[symbol] = key
+            clean_detail = " ".join(str(detail or "").split())[:400]
+            log.info(
+                "decision %s status=%s reason=%s side=%s spread=%dpts conf=%.2f detail=%s",
+                symbol,
+                status,
+                reason_code,
+                side or "-",
+                int(spread_points or 0),
+                float(confidence or 0.0),
+                clean_detail,
+            )
+        except Exception as e:  # pragma: no cover - le journal ne doit jamais casser le trading
+            log.debug("decision log failed %s: %s", symbol, e)
 
     @staticmethod
     def _timeframe_seconds(timeframe: str) -> int:

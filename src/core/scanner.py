@@ -63,6 +63,8 @@ def classify_strategy_reason(reason: str | None) -> str:
         return "h1_trend_conflict"
     if "outside_session" in text:
         return "outside_session"
+    if "spread_cost_too_high" in text or "spread_cost_unavailable" in text:
+        return "spread_cost_too_high"
     for prefix, code in _STRATEGY_PREFIX_CODES:
         if text.startswith(prefix):
             return code

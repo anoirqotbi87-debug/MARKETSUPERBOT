@@ -81,6 +81,10 @@ class Settings(BaseSettings):
     signal_h1_trend_filter: bool = False
     signal_session_start_hour: int = Field(default=0, ge=0, le=23)
     signal_session_end_hour: int = Field(default=24, ge=0, le=24)
+    # Filtre de cout relatif : n'accepter une entree que si le spread courant reste
+    # sous ce pourcentage de l'ATR(14) de la bougie evaluee (ex. 15 = spread <= 15 %
+    # de l'ATR). 0 = filtre desactive (comportement par defaut inchange).
+    signal_max_spread_atr_pct: float = Field(default=0.0, ge=0.0, le=100.0)
     one_entry_per_symbol_per_bar: bool = True
     loss_cooldown_minutes: int = Field(default=15, ge=0, le=1440)
     reconcile_block_minutes: int = Field(default=15, ge=0, le=1440)
