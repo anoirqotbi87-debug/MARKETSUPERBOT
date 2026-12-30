@@ -1,0 +1,387 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>MarketSuperBot — Bot de trading MetaTrader 5 pour Windows</title>
+  <meta name="description" content="MarketSuperBot : installez en un clic sur Windows un bot de trading MetaTrader 5 piloté depuis un dashboard local. Simulation ou compte réel, choisi à chaque lancement.">
+  <meta name="theme-color" content="#090c10">
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="MarketSuperBot — Bot de trading MetaTrader 5 pour Windows">
+  <meta property="og:description" content="Assistant de démarrage, dashboard local, garde-fous intégrés. Simulation ou compte réel MT5, choisi à chaque lancement.">
+  <meta property="og:image" content="assets/logo-256.png">
+  <link rel="icon" href="assets/favicon.ico" sizes="any">
+  <link rel="icon" type="image/png" href="assets/logo-64.png">
+  <link rel="apple-touch-icon" href="assets/logo-256.png">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <a class="skip-link" href="#main" data-i18n="a11y.skip">Aller au contenu</a>
+
+  <!-- ============================================================ navigation -->
+  <header class="nav">
+    <div class="container nav-inner">
+      <a class="brand" href="#top" aria-label="MarketSuperBot">
+        <img src="assets/logo-64.png" alt="" width="30" height="30">
+        <span>MARKETSUPERBOT</span>
+      </a>
+      <nav class="nav-links" aria-label="Navigation principale">
+        <a href="#features" data-i18n="nav.features">Fonctionnalités</a>
+        <a href="#how" data-i18n="nav.how">Installation</a>
+        <a href="#security" data-i18n="nav.security">Sécurité</a>
+        <a href="#faq" data-i18n="nav.faq">FAQ</a>
+      </nav>
+      <div class="nav-actions">
+        <div class="lang-switch" role="group" aria-label="Langue / Language">
+          <button type="button" data-lang="fr" aria-pressed="true" lang="fr">FR</button>
+          <button type="button" data-lang="en" aria-pressed="false" lang="en">EN</button>
+        </div>
+        <a class="btn btn-primary btn-sm" href="https://github.com/anoirqotbi87-debug/marketsuperbot-site/releases/latest/download/MarketSuperBot-Setup.exe" data-i18n="nav.cta">Télécharger</a>
+      </div>
+    </div>
+  </header>
+
+  <main id="main">
+    <!-- ============================================================ hero -->
+    <section class="hero" id="top">
+      <canvas id="market-canvas" aria-hidden="true"></canvas>
+      <div class="container hero-grid">
+        <div>
+          <span class="badge"><span class="pulse-dot" aria-hidden="true"></span><span data-i18n="hero.badge">Windows 10/11 · Français / English</span></span>
+          <h1>
+            <span>MarketSuperBot</span>
+            <span class="grad" data-i18n="hero.title_grad">Le trading automatisé, sous votre contrôle.</span>
+          </h1>
+          <p class="tagline" data-i18n-html="hero.tagline">Votre bot de trading <strong>MetaTrader 5</strong>, piloté depuis un <strong>dashboard local</strong>.</p>
+          <p class="lead" data-i18n="hero.lead">Installez en un clic sur Windows, connectez votre terminal MT5 et choisissez à chaque lancement : simulation ou compte réel. Rien ne démarre sans votre clic.</p>
+          <div class="hero-cta">
+            <a class="btn btn-primary" href="https://github.com/anoirqotbi87-debug/marketsuperbot-site/releases/latest/download/MarketSuperBot-Setup.exe">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 21h14"/></svg>
+              <span data-i18n="hero.cta_primary">Télécharger l'installateur</span>
+            </a>
+            <a class="btn btn-ghost" href="https://github.com/anoirqotbi87-debug/marketsuperbot-site/releases/latest/download/MarketSuperBot-Portable.zip">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 8v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8"/><path d="M1 3h22v5H1z"/><path d="M10 12h4"/></svg>
+              <span data-i18n="hero.cta_secondary">Version portable (.zip)</span>
+            </a>
+          </div>
+          <p class="hero-note" data-i18n="hero.note">Gratuit · Sans droits administrateur · Désinstallation propre · Aucun mot de passe stocké</p>
+          <ul class="hero-chips">
+            <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z"/></svg><span data-i18n="hero.chip1">100 % local · 127.0.0.1</span></li>
+            <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="10" width="16" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg><span data-i18n="hero.chip2">Session MT5 déjà ouverte</span></li>
+            <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18"/><path d="M12 3a15 15 0 0 1 0 18a15 15 0 0 1 0-18Z"/></svg><span data-i18n="hero.chip3">FR / EN</span></li>
+            <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 5 5 9-10"/></svg><span data-i18n="hero.chip4">Simulation ou réel, à chaque lancement</span></li>
+          </ul>
+        </div>
+
+        <!-- Maquette fidèle de la fenêtre de démarrage (v1.2.0) -->
+        <div class="launcher" role="img" aria-label="Aperçu de la fenêtre de démarrage MarketSuperBot">
+          <div class="launcher-inner">
+            <div class="launcher-head">
+              <img src="assets/logo-64.png" alt="" width="30" height="30">
+              <div>
+                <div class="launcher-title">MARKETSUPERBOT</div>
+                <div class="launcher-sub" data-i18n="mock.subtitle">Assistant de démarrage — aucune ligne de commande, aucun code.</div>
+              </div>
+              <div class="launcher-lang" aria-hidden="true"><span class="on">FR</span><span>EN</span></div>
+            </div>
+            <div class="launcher-q" data-i18n="mock.q">Que voulez-vous faire ?</div>
+            <ul class="launcher-steps">
+              <li data-i18n="mock.step1">1. Ouvrez MetaTrader 5 et connectez-vous à votre compte (Exness ou autre).</li>
+              <li data-i18n="mock.step2">2. Choisissez le mode ci-dessous. C'est tout.</li>
+            </ul>
+            <div class="mock-card sim">
+              <span class="mock-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M7 5.5v13a1 1 0 0 0 1.52.85l10.5-6.5a1 1 0 0 0 0-1.7L8.52 4.65A1 1 0 0 0 7 5.5Z"/></svg></span>
+              <div class="mock-body">
+                <div class="mock-title" data-i18n="mock.sim_title">Démarrer en simulation</div>
+                <div class="mock-desc" data-i18n="mock.sim_desc">Aucun argent réel, aucun terminal MT5 requis : le bot simule avec des données factices.</div>
+              </div>
+              <div class="mock-side">
+                <span class="mock-chip" data-i18n="mock.sim_chip">RECOMMANDÉ</span>
+                <svg class="mock-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
+              </div>
+            </div>
+            <div class="mock-card real">
+              <span class="mock-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 4v3"/><path d="M7 17v3"/><rect x="5" y="7" width="4" height="10" rx="1"/><path d="M15 3v4"/><path d="M15 15v6"/><rect x="13" y="7" width="4" height="8" rx="1"/><path d="M20 5v2"/><rect x="19" y="7" width="2" height="5" rx="0.8"/></svg></span>
+              <div class="mock-body">
+                <div class="mock-title" data-i18n="mock.real_title">Démarrer avec mon compte MT5 connecté</div>
+                <div class="mock-desc" data-i18n="mock.real_desc">Le bot lit le compte déjà connecté dans MetaTrader 5 sur ce PC. Aucun mot de passe n'est demandé ni enregistré.</div>
+              </div>
+              <div class="mock-side">
+                <span class="mock-chip" data-i18n="mock.real_chip">RÉEL</span>
+                <svg class="mock-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
+              </div>
+            </div>
+            <p class="launcher-note" data-i18n="mock.note">Le mode est toujours demandé à chaque lancement — rien ne démarre automatiquement.</p>
+            <div class="launcher-foot">
+              <span data-i18n="mock.foot_left">100 % local · 127.0.0.1 · aucun mot de passe stocké</span>
+              <span class="ver">MarketSuperBot v1.2.0</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============================================================ ticker -->
+    <div class="ticker" aria-hidden="true">
+      <div class="ticker-track" id="ticker-track">
+        <span class="ticker-label" data-i18n="ticker.label">Marchés suivis via MetaTrader 5</span>
+        <span class="ticker-symbol"><i></i>EURUSD</span>
+        <span class="ticker-symbol"><i></i>GBPUSD</span>
+        <span class="ticker-symbol"><i></i>USDJPY</span>
+        <span class="ticker-symbol"><i></i>AUDUSD</span>
+        <span class="ticker-symbol"><i></i>EURJPY</span>
+        <span class="ticker-symbol"><i></i>GBPJPY</span>
+        <span class="ticker-symbol"><i></i>AUDJPY</span>
+        <span class="ticker-symbol"><i></i>XAUUSD</span>
+        <span class="ticker-symbol"><i></i>BTCUSD</span>
+      </div>
+    </div>
+
+    <!-- ============================================================ comment ça marche -->
+    <section id="how">
+      <div class="container">
+        <div class="section-head reveal">
+          <p class="eyebrow" data-i18n="how.eyebrow">Installation en 3 étapes</p>
+          <h2 data-i18n="how.title">De l'installation au premier démarrage</h2>
+          <p data-i18n="how.sub">Aucune ligne de commande, aucun code : un assistant graphique vous guide du téléchargement au choix du mode.</p>
+        </div>
+        <div class="steps">
+          <article class="step reveal">
+            <div class="step-num">01</div>
+            <h3 data-i18n="how.s1_title">Téléchargez et lancez l'installateur</h3>
+            <p data-i18n-html="how.s1_text">Double-cliquez sur <code>MarketSuperBot-Setup.exe</code>, choisissez la langue (Français ou English), puis suivez l'assistant. Un raccourci est créé sur le Bureau et dans le menu Démarrer.</p>
+          </article>
+          <article class="step reveal">
+            <div class="step-num">02</div>
+            <h3 data-i18n="how.s2_title">Connectez MetaTrader 5</h3>
+            <p data-i18n-html="how.s2_text">Pour le mode réel uniquement : ouvrez <strong>MetaTrader 5</strong> et connectez-vous à votre compte, puis laissez-le ouvert. Le bot utilise la session MT5 déjà active — aucun mot de passe ne lui est transmis.</p>
+          </article>
+          <article class="step reveal">
+            <div class="step-num">03</div>
+            <h3 data-i18n="how.s3_title">Choisissez votre mode</h3>
+            <p data-i18n-html="how.s3_text">La fenêtre MarketSuperBot s'ouvre : <strong>Simulation</strong> ou <strong>Compte réel MT5</strong> (confirmation demandée). Le dashboard s'affiche ensuite dans votre navigateur sur <code>http://127.0.0.1:8000/</code>.</p>
+          </article>
+        </div>
+        <div class="callout reveal">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z"/><path d="M12 8v4"/><path d="M12 16h.01"/></svg>
+          <div><strong data-i18n="how.sm_title">Windows affiche un avertissement SmartScreen ?</strong> <span data-i18n-html="how.sm_text">C'est normal : l'exécutable n'est pas signé par un certificat payant. Cliquez sur <strong>Informations complémentaires</strong> puis <strong>Exécuter quand même</strong>.</span></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============================================================ fonctionnalités -->
+    <section id="features">
+      <div class="container">
+        <div class="section-head reveal">
+          <p class="eyebrow" data-i18n="feat.eyebrow">Fonctionnalités</p>
+          <h2 data-i18n="feat.title">Pensé pour trader avec méthode</h2>
+          <p data-i18n="feat.sub">Un lanceur clair, un dashboard local complet et des garde-fous qui travaillent pour vous.</p>
+        </div>
+        <div class="features">
+          <article class="feature reveal">
+            <div class="feature-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3 4 7v6c0 5 3.5 7.5 8 8 4.5-.5 8-3 8-8V7l-8-4Z"/><path d="m9 12 2 2 4-4"/></svg></div>
+            <h3 data-i18n="feat.f1_title">Choix du mode à chaque lancement</h3>
+            <p data-i18n="feat.f1_text">La fenêtre de démarrage demande toujours Simulation ou Compte réel MT5. Le mode réel exige un clic explicite et une confirmation ; rien ne démarre automatiquement.</p>
+          </article>
+          <article class="feature reveal">
+            <div class="feature-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 3v18h18"/><path d="m7 14 4-4 3 3 5-6"/></svg></div>
+            <h3 data-i18n="feat.f2_title">Dashboard local en temps réel</h3>
+            <p data-i18n-html="feat.f2_text">Compte, positions, scanner de marchés, décisions et réglages dans votre navigateur, servis uniquement sur <code>127.0.0.1</code>. Thème sombre, bilingue FR / EN.</p>
+          </article>
+          <article class="feature reveal">
+            <div class="feature-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="10" width="16" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg></div>
+            <h3 data-i18n="feat.f3_title">Garde-fous intégrés</h3>
+            <p data-i18n="feat.f3_text">Plafonds de risque et de lots, pertes journalières, drawdown, kill-switch : le bot cesse de prendre de nouvelles entrées et ne ferme ni ne modifie jamais vos positions.</p>
+          </article>
+          <article class="feature reveal">
+            <div class="feature-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2v20"/><path d="M17 6H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/></svg></div>
+            <h3 data-i18n="feat.f4_title">Vos positions restent les vôtres</h3>
+            <p data-i18n="feat.f4_text">Le bot gère uniquement ses propres ordres. Vos positions manuelles et celles ouvertes hors du bot restent intactes : vous gardez la main sur MetaTrader 5.</p>
+          </article>
+          <article class="feature reveal">
+            <div class="feature-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z"/><path d="M14 2v6h6"/><path d="M8 13h8"/><path d="M8 17h5"/></svg></div>
+            <h3 data-i18n="feat.f5_title">Journal de décisions lisible</h3>
+            <p data-i18n-html="feat.f5_text">Chaque symbole évalué est tracé dans <code>logs/bot.log</code> : rejet, blocage ou exécution, avec le motif. De quoi comprendre et affiner vos réglages.</p>
+          </article>
+          <article class="feature reveal">
+            <div class="feature-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18"/><path d="M12 3a15 15 0 0 1 0 18a15 15 0 0 1 0-18Z"/></svg></div>
+            <h3 data-i18n="feat.f6_title">Bilingue et mémorisé</h3>
+            <p data-i18n="feat.f6_text">Français ou English : votre choix s'applique à l'installeur, à la fenêtre de démarrage et au dashboard. L'interface reprend le thème sombre du dashboard.</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============================================================ sécurité / données -->
+    <section id="security">
+      <div class="container privacy">
+        <div class="reveal">
+          <div class="section-head" style="margin-bottom:20px">
+            <p class="eyebrow" data-i18n="sec.eyebrow">Vos données</p>
+            <h2 data-i18n="sec.title">Tout reste sur votre PC</h2>
+            <p data-i18n="sec.sub">Pas de compte en ligne, pas de serveur distant : le bot et le dashboard tournent en local sur votre machine Windows.</p>
+          </div>
+          <ul class="privacy-list">
+            <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 5 5 9-10"/></svg><span data-i18n-html="sec.p1"><strong>Aucun mot de passe MT5</strong> n'est demandé ni stocké : le bot lit la session MetaTrader 5 déjà ouverte.</span></li>
+            <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 5 5 9-10"/></svg><span data-i18n-html="sec.p2">Le dashboard n'écoute que sur <code>127.0.0.1</code> ; il n'est pas accessible depuis Internet.</span></li>
+            <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 5 5 9-10"/></svg><span data-i18n-html="sec.p3">La configuration est générée localement dans <code>%LOCALAPPDATA%\MarketSuperBot</code> (fichier <code>.env</code> à ne pas partager).</span></li>
+            <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 5 5 9-10"/></svg><span data-i18n-html="sec.p4">La désinstallation se fait par Windows (Applications → MarketSuperBot). Le dossier de données est conservé, supprimable à tout moment.</span></li>
+          </ul>
+        </div>
+        <div class="terminal-card reveal" aria-hidden="true">
+          <div class="terminal-bar"><i></i><i></i><i></i><span>MarketSuperBot.exe --check</span></div>
+          <div class="terminal-body">
+            <div><span class="dim">$</span> <span class="acc">MarketSuperBot.exe</span> --check --check-json</div>
+            <div><span class="ok">app</span>: MarketSuperBot</div>
+            <div><span class="ok">version</span>: 1.2.0</div>
+            <div><span class="ok">assets_ok</span>: true <span class="dim">·</span> <span class="ok">background_ok</span>: true</div>
+            <div><span class="ok">frontend_ok</span>: true</div>
+            <div><span class="warn">listen</span>: http://127.0.0.1:8000 <span class="dim">(local uniquement)</span></div>
+            <div><span class="dim">&gt;</span> <span data-i18n="sec.term_end">prêt — choix du mode en attente dans la fenêtre</span><span class="caret"></span></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============================================================ téléchargement -->
+    <section id="download">
+      <div class="container">
+        <div class="section-head reveal">
+          <p class="eyebrow" data-i18n="dl.eyebrow">Téléchargement</p>
+          <h2 data-i18n="dl.title">Installer MarketSuperBot</h2>
+          <p data-i18n="dl.sub">Fichiers publiés dans les Releases GitHub de ce site. Vérifiez l'empreinte SHA-256 après téléchargement.</p>
+        </div>
+        <div class="downloads">
+          <article class="dl-card primary reveal">
+            <span class="dl-tag" data-i18n="dl.tag_rec">Recommandé</span>
+            <h3 data-i18n="dl.setup_title">Installateur Windows</h3>
+            <div class="dl-file">MarketSuperBot-Setup.exe</div>
+            <p data-i18n="dl.setup_desc">Installation par utilisateur, sans droits administrateur. Assistant bilingue FR / EN, raccourci Bureau et menu Démarrer, désinstalleur propre.</p>
+            <a class="btn btn-primary" href="https://github.com/anoirqotbi87-debug/marketsuperbot-site/releases/latest/download/MarketSuperBot-Setup.exe">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 21h14"/></svg>
+              <span data-i18n="dl.setup_btn">Télécharger l'installateur</span>
+            </a>
+          </article>
+          <article class="dl-card reveal">
+            <span class="dl-tag" data-i18n="dl.tag_port">Portable</span>
+            <h3 data-i18n="dl.zip_title">Version portable</h3>
+            <div class="dl-file">MarketSuperBot-Portable.zip</div>
+            <p data-i18n="dl.zip_desc">Décompressez, ouvrez le dossier MarketSuperBot-Portable et lancez MarketSuperBot.exe. Aucune installation, mêmes données que la version installée.</p>
+            <a class="btn btn-ghost" href="https://github.com/anoirqotbi87-debug/marketsuperbot-site/releases/latest/download/MarketSuperBot-Portable.zip">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 21h14"/></svg>
+              <span data-i18n="dl.zip_btn">Télécharger le .zip</span>
+            </a>
+          </article>
+          <article class="dl-card reveal">
+            <span class="dl-tag">SHA-256</span>
+            <h3 data-i18n="dl.sha_title">Empreintes de contrôle</h3>
+            <div class="dl-file">SHA256SUMS.txt</div>
+            <p data-i18n-html="dl.sha_desc">Comparez l'empreinte de votre fichier avec celle publiée. Sous Windows : <code>certutil -hashfile MarketSuperBot-Setup.exe SHA256</code>.</p>
+            <a class="btn btn-ghost" href="https://github.com/anoirqotbi87-debug/marketsuperbot-site/releases/latest/download/SHA256SUMS.txt">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 21h14"/></svg>
+              <span data-i18n="dl.sha_btn">Voir les empreintes</span>
+            </a>
+          </article>
+        </div>
+        <div class="dl-foot reveal">
+          <a href="https://github.com/anoirqotbi87-debug/marketsuperbot-site/releases" data-i18n="dl.more">Toutes les versions publiées →</a>
+          <a href="https://github.com/anoirqotbi87-debug/marketsuperbot-site/blob/main/GUIDE_INSTALLATION_FR-EN.md" data-i18n="dl.guide">Guide d'installation complet (FR / EN) →</a>
+          <span class="mono" data-i18n="dl.note">Les liens « latest » pointent toujours vers la dernière version publiée.</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============================================================ FAQ -->
+    <section id="faq">
+      <div class="container">
+        <div class="section-head reveal">
+          <p class="eyebrow" data-i18n="faq.eyebrow">Questions fréquentes</p>
+          <h2 data-i18n="faq.title">Tout ce qu'il faut savoir avant d'installer</h2>
+        </div>
+        <div class="faq">
+          <details class="reveal">
+            <summary><span data-i18n="faq.q1">Windows affiche « Windows a protégé votre ordinateur », que faire ?</span><span class="plus" aria-hidden="true"></span></summary>
+            <div class="answer"><p data-i18n-html="faq.a1">L'exécutable n'est pas signé par un certificat payant, Windows affiche donc un avertissement SmartScreen. Cliquez sur <strong>Informations complémentaires</strong>, puis <strong>Exécuter quand même</strong>. Vous pouvez vérifier l'empreinte SHA-256 du fichier avant de le lancer.</p></div>
+          </details>
+          <details class="reveal">
+            <summary><span data-i18n="faq.q2">Faut-il un compte MetaTrader 5 pour utiliser le bot ?</span><span class="plus" aria-hidden="true"></span></summary>
+            <div class="answer"><p data-i18n="faq.a2">Pour le mode Simulation, non : le bot fonctionne avec des données factices. Pour le mode Compte réel, oui : ouvrez MetaTrader 5, connectez-vous à votre compte et laissez le terminal ouvert. Le bot utilise cette session, sans jamais demander ni stocker votre mot de passe.</p></div>
+          </details>
+          <details class="reveal">
+            <summary><span data-i18n="faq.q3">Le bot peut-il démarrer tout seul en mode réel ?</span><span class="plus" aria-hidden="true"></span></summary>
+            <div class="answer"><p data-i18n="faq.a3">Non. À chaque lancement, la fenêtre MarketSuperBot demande de choisir Simulation ou Compte réel MT5. Le mode réel n'est lancé que par un clic explicite suivi d'une confirmation. Sans fenêtre (--no-gui), le lanceur démarre en simulation par défaut.</p></div>
+          </details>
+          <details class="reveal">
+            <summary><span data-i18n="faq.q4">Où sont stockées mes données ? Sont-elles envoyées en ligne ?</span><span class="plus" aria-hidden="true"></span></summary>
+            <div class="answer"><p data-i18n-html="faq.a4">Tout reste sur votre PC, dans <code>%LOCALAPPDATA%\MarketSuperBot</code> : configuration (<code>.env</code>), langue (<code>language.txt</code>), journaux (<code>logs\</code>) et données d'exécution (<code>runtime\</code>). Le dashboard n'écoute que sur <code>127.0.0.1</code> et n'est pas accessible depuis Internet. Ne partagez jamais votre fichier <code>.env</code>.</p></div>
+          </details>
+          <details class="reveal">
+            <summary><span data-i18n="faq.q5">Puis-je l'utiliser sans installer (version portable) ?</span><span class="plus" aria-hidden="true"></span></summary>
+            <div class="answer"><p data-i18n-html="faq.a5">Oui. Décompressez <code>MarketSuperBot-Portable.zip</code> (clic droit → Extraire tout), ouvrez le dossier <code>MarketSuperBot-Portable</code> et double-cliquez sur <code>MarketSuperBot.exe</code>. Le premier démarrage peut prendre 1 à 2 minutes (analyse antivirus). La version portable partage le même dossier de données que la version installée.</p></div>
+          </details>
+          <details class="reveal">
+            <summary><span data-i18n="faq.q6">Comment désinstaller MarketSuperBot ?</span><span class="plus" aria-hidden="true"></span></summary>
+            <div class="answer"><p data-i18n-html="faq.a6">Paramètres Windows → Applications → MarketSuperBot → Désinstaller. Vos données dans <code>%LOCALAPPDATA%\MarketSuperBot</code> sont conservées ; supprimez ce dossier pour tout effacer.</p></div>
+          </details>
+          <details class="reveal">
+            <summary><span data-i18n="faq.q7">Quelles versions de Windows sont prises en charge ?</span><span class="plus" aria-hidden="true"></span></summary>
+            <div class="answer"><p data-i18n="faq.a7">Windows 10 et Windows 11 (64 bits), avec MetaTrader 5 installé pour le mode réel. Aucune configuration Python ou Node.js n'est nécessaire : l'installateur contient tout le nécessaire.</p></div>
+          </details>
+          <details class="reveal">
+            <summary><span data-i18n="faq.q8">Le bot peut-il tourner sur Vercel ou un serveur cloud ?</span><span class="plus" aria-hidden="true"></span></summary>
+            <div class="answer"><p data-i18n="faq.a8">Non. MetaTrader 5 est un terminal Windows local : le bot doit tourner sur votre PC. Cette vitrine est un site statique, hébergé en ligne et aussi importable dans Vercel, mais elle ne sert qu'à présenter et télécharger l'application.</p></div>
+          </details>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============================================================ avertissement -->
+    <section class="risk" aria-labelledby="risk-title">
+      <div class="container">
+        <div class="risk-box reveal">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0Z"/><path d="M12 9v4"/><path d="M12 17h.01"/></svg>
+          <div>
+            <h2 id="risk-title" data-i18n="risk.title">Avertissement sur les risques</h2>
+            <p data-i18n="risk.text">Le trading comporte un risque de perte en capital. Les performances passées ne préjugent pas des résultats futurs. MarketSuperBot est un outil d'automatisation : vous restez responsable de son utilisation, de vos réglages et des ordres passés sur votre compte. Testez d'abord en mode simulation.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- ============================================================ footer -->
+  <footer>
+    <div class="container">
+      <div class="footer-grid">
+        <div class="footer-about">
+          <div class="footer-brand"><img src="assets/logo-64.png" alt="" width="28" height="28"><span>MARKETSUPERBOT</span></div>
+          <p data-i18n="footer.about">Bot de trading MetaTrader 5 pour Windows, avec assistant de démarrage, dashboard local et garde-fous intégrés.</p>
+        </div>
+        <div class="footer-col">
+          <h4 data-i18n="footer.col1">Application</h4>
+          <ul>
+            <li><a href="https://github.com/anoirqotbi87-debug/marketsuperbot-site/releases/latest/download/MarketSuperBot-Setup.exe" data-i18n="footer.l1">Installateur Windows</a></li>
+            <li><a href="https://github.com/anoirqotbi87-debug/marketsuperbot-site/releases/latest/download/MarketSuperBot-Portable.zip" data-i18n="footer.l2">Version portable (.zip)</a></li>
+            <li><a href="https://github.com/anoirqotbi87-debug/marketsuperbot-site/releases/latest/download/SHA256SUMS.txt" data-i18n="footer.l3">Empreintes SHA-256</a></li>
+            <li><a href="https://github.com/anoirqotbi87-debug/marketsuperbot-site/releases" data-i18n="footer.l4">Toutes les versions</a></li>
+          </ul>
+        </div>
+        <div class="footer-col">
+          <h4 data-i18n="footer.col2">Aide</h4>
+          <ul>
+            <li><a href="#how" data-i18n="footer.h1">Installation</a></li>
+            <li><a href="#faq" data-i18n="footer.h2">FAQ</a></li>
+            <li><a href="https://github.com/anoirqotbi87-debug/marketsuperbot-site/blob/main/GUIDE_INSTALLATION_FR-EN.md" data-i18n="footer.h3">Guide complet FR / EN</a></li>
+          </ul>
+        </div>
+      </div>
+      <div class="footer-bottom">
+        <span data-i18n="footer.rights">© 2026 MarketSuperBot. Tous droits réservés.</span>
+        <span data-i18n="footer.made">Conçu pour Windows 10/11 et MetaTrader 5 · FR / EN</span>
+      </div>
+    </div>
+  </footer>
+
+  <script src="app.js" defer></script>
+</body>
+</html>
