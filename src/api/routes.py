@@ -37,6 +37,7 @@ from src.api.schemas import (
     ImpactEstimate,
 )
 from src.api.provider import TelemetryProvider, MockExnessCentStream
+from src.api.kpi import build_kpi_snapshot
 from src.core.asset_class import calibration_table
 from src.core.scanner import empty_scanner_snapshot
 from src.api.auth import configured_api_token, require_api_token, token_matches
@@ -252,6 +253,12 @@ async def get_state() -> dict[str, Any]:
         "equity_curve": list(_provider._equity_curve) if hasattr(_provider, "_equity_curve") else [],
         "scanner": _safe_scanner_snapshot(_provider, limit=300),
     }
+
+
+@router.get("/api/kpi", dependencies=[Depends(require_api_token)])
+async def get_kpi() -> dict[str, Any]:
+    """Instantane KPI lecture seule pour le widget du lanceur (aucune ecriture, aucun ordre)."""
+    return await build_kpi_snapshot(_provider)
 
 
 def _safe_scanner_snapshot(provider, limit: int = 200) -> dict[str, Any]:
@@ -585,6 +592,24 @@ class RealTelemetryProvider(TelemetryProvider):
     def get_symbols(self) -> list[str]:
         raw_symbols = getattr(self._settings, "symbol_list", None) or []
         return [self._symbol_with_suffix(sym) for sym in raw_symbols]
+
+    def get_bot_magic(self) -> int:
+        try:
+            return int(getattr(self._settings, "magic_number", 0) or 0)
+        except (TypeError, ValueError):
+            return 0
+
+    async def get_history_deals(self, days: int = 30) -> list | None:
+        broker = getattr(self._orchestrator, "broker", None)
+        history = getattr(broker, "history_deals", None)
+        if not callable(history):
+            return None
+        result = await history(days=max(1, int(days)))
+        return list(result) if result is not None else []
+
+    @property
+    def kpi_source(self) -> str:
+        return "real"
 
     def _emit_log_entry(self, entry: LogEntry) -> None:
         self._logs.insert(0, entry)

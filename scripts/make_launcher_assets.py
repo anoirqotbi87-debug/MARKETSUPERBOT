@@ -1,8 +1,8 @@
 """Genere les images d'arriere-plan du lanceur MarketSuperBot (theme du dashboard).
 
-Sortie : ``desktop/assets/launcher_bg.png`` (740 x 540) — degrade sombre + halos
+Sortie : ``desktop/assets/launcher_bg.png`` (420 x 760, widget vertical) — degrade sombre + halos
 bleu/vert discret + grille fine + logo en filigrane (faible opacite). L'interface du
-lanceur (Tk Canvas) dessine ses elements animes (bougies, ligne, particules) par-dessus.
+lanceur (Tk Canvas) dessine ses elements animes par-dessus.
 
 Usage : python scripts/make_launcher_assets.py
 """
@@ -15,7 +15,7 @@ from PIL import Image, ImageFilter
 
 ROOT = Path(__file__).resolve().parents[1]
 ASSETS = ROOT / "desktop" / "assets"
-W, H = 740, 540
+W, H = 420, 760
 
 # Memes couleurs que le dashboard (frontend/src/index.css).
 BG_TOP = (10, 13, 18)
@@ -38,9 +38,9 @@ def _build_base() -> np.ndarray:
         a = np.clip(1.0 - d, 0.0, 1.0) ** 2.1 * strength
         img = img + a[..., None] * np.array(color, dtype=np.float32) * 0.55
 
-    glow(110.0, 20.0, 430.0, ACCENT_BLUE, 0.30)
-    glow(690.0, 520.0, 400.0, ACCENT_GREEN, 0.22)
-    glow(620.0, 80.0, 260.0, ACCENT_BLUE, 0.10)
+    glow(372.0, 0.0, 360.0, ACCENT_BLUE, 0.22)
+    glow(-10.0, 780.0, 320.0, ACCENT_GREEN, 0.18)
+    glow(360.0, 120.0, 240.0, ACCENT_BLUE, 0.08)
 
     # Grille fine (6 px d'ecart) facon terminal de trading.
     for x in range(0, W, 46):
@@ -58,7 +58,7 @@ def _build_base() -> np.ndarray:
 
 def _logo_watermark() -> Image.Image:
     logo = Image.open(ASSETS / "logo.png").convert("RGBA")
-    size = 420
+    size = 260
     logo = logo.resize((size, size), Image.LANCZOS)
     r, g, b, a = logo.split()
     a = a.point(lambda v: int(v * LOGO_OPACITY))
@@ -71,7 +71,10 @@ def build_background(out_path: Path | None = None) -> Path:
     out = out_path or (ASSETS / "launcher_bg.png")
     base = Image.fromarray(_build_base(), "RGB").convert("RGBA")
     mark = _logo_watermark()
-    base.alpha_composite(mark, (W - 420 + 70, H - 420 + 60))
+    mark_size = 260
+    mx = (W - mark_size) // 2
+    my = int(H * 0.46) - mark_size // 2
+    base.alpha_composite(mark, (mx, my))
     rgb = base.convert("RGB")
     rgb.save(out, format="PNG", optimize=True)
     return out

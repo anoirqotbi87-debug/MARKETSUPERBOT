@@ -1,12 +1,14 @@
-"""Lanceur Windows de MarketSuperBot (installation « double-clic », sans code).
+"""Lanceur Windows de MarketSuperBot — widget vertical 420x760 (concept A).
 
 Ce script est l'entrypoint de l'application packagée (PyInstaller). Il :
 1. choisit le dossier de données utilisateur (%LOCALAPPDATA%\\MarketSuperBot) ;
-2. a chaque lancement, affiche l'assistant minimal : Simulation ou Compte réel MT5
+2. a chaque lancement, affiche le widget : Simulation ou Compte réel MT5
    (aucun demarrage automatique : le mode est toujours choisi par l'utilisateur) ;
 3. génère un fichier .env sans secret (jeton API aléatoire, garde-fous actifs) ;
 4. démarre le serveur local sur 127.0.0.1 uniquement et ouvre le dashboard ;
-5. affiche une petite fenêtre avec l'état et un bouton Arrêter.
+5. affiche en temps réel les KPI du bot (GET /api/kpi, lecture seule, jeton Bearer
+   lu dans .env) : winrate, Sharpe 30 j, drawdown max, positions ouvertes et courbe
+   d'équité — plus les actions Ouvrir le dashboard / Changer de mode / Quitter.
 
 Options utiles (tests / support) :
   --check                 vérifie le bundle (dashboard présent, imports OK) puis quitte
@@ -30,7 +32,6 @@ import json
 import logging
 import math
 import os
-import random
 import secrets
 import socket
 import sys
@@ -42,9 +43,10 @@ import webbrowser
 from pathlib import Path
 
 APP_NAME = "MarketSuperBot"
-APP_VERSION = "1.2.0"
+APP_VERSION = "1.3.0"
 DEFAULT_PORT = 8000
 HEALTH_TIMEOUT_S = 180.0
+KPI_POLL_S = 1.2
 ENV_FILE_NAME = ".env"
 LANG_FILE_NAME = "language.txt"
 LAUNCH_MODE_KEY = "MSB_LAUNCH_MODE"
@@ -183,6 +185,48 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "chip_live": "RÉEL",
         "no_autostart_note": "Le mode est toujours demandé à chaque lancement — rien ne démarre automatiquement.",
         "footer_local": "100 % local · 127.0.0.1 · aucun mot de passe stocké",
+        # --- widget KPI v1.3 (concept A)
+        "hdr_sub": "Widget v1.3 · local",
+        "pin_tip": "Épingler au premier plan",
+        "kpi_kicker_idle": "AUCUNE SESSION ACTIVE",
+        "idle_sub": "Choisissez un mode ci-dessous pour démarrer le bot.",
+        "kpi_kicker_real": "COMPTE RÉEL MT5",
+        "kpi_kicker_sim": "SIMULATION · AUCUN ORDRE RÉEL",
+        "kpi_status_online": "En ligne · MT5 connecté",
+        "kpi_status_online_sim": "En ligne · simulation",
+        "kpi_status_mt5_off": "En ligne · MT5 non connecté",
+        "kpi_status_paused": "Bot en pause",
+        "kpi_status_degraded": "MT5 non connecté · bot en attente",
+        "kpi_status_killed": "Kill-switch actif · trading arrêté",
+        "kpi_day_pnl": "P&L du jour {pnl}",
+        "kpi_cent_prefix": "Compte cent · ",
+        "kpi_reading": "Lecture des KPI…",
+        "kpi_ago": "il y a {s} s",
+        "kpi_ago_wait": "—",
+        "tile_winrate": "WINRATE",
+        "tile_sharpe": "SHARPE (30 J)",
+        "tile_drawdown": "DRAWDOWN MAX",
+        "tile_positions": "POSITIONS OUVERTES",
+        "tile_waiting": "en attente de session",
+        "kpi_no_deals": "pas encore de clôture",
+        "kpi_winrate_sub": "{w} W · {l} L · bot",
+        "kpi_sharpe_sub": "ratio · {n} j actifs",
+        "kpi_sharpe_min": "min. 5 jours actifs",
+        "kpi_dd_sub": "jour {day} % · lim. {limit} %",
+        "kpi_pos_sub": "bot {bot} · manuel {manual}",
+        "kpi_equity_label": "ÉQUITÉ · 30 DERNIÈRES MINUTES",
+        "kpi_live": "● temps réel",
+        "kpi_range": "plage {a} → {b} {cur}",
+        "kpi_last": "dernier relevé il y a {s} s",
+        "kpi_empty_equity": "Le graphique d'équité et les KPI s'animeront dès le démarrage.",
+        "kpi_no_data": "—",
+        "mode_sim_title": "Simulation",
+        "mode_sim_sub": "Argent fictif · sans MT5",
+        "mode_real_title": "Compte réel",
+        "mode_real_sub": "MT5 connecté · ordres réels",
+        "close_note": "Fermer cette fenêtre arrête le bot.",
+        "starting_sub": "Le dashboard va s'ouvrir dans votre navigateur.",
+        "timeout_sub": "Vérifiez {log} puis relancez.",
     },
     "en": {
         "subtitle": "Startup wizard — no command line, no code.",
@@ -242,6 +286,48 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "chip_live": "LIVE",
         "no_autostart_note": "The mode is always requested at every launch — nothing starts automatically.",
         "footer_local": "100% local · 127.0.0.1 · no password stored",
+        # --- KPI widget v1.3 (concept A)
+        "hdr_sub": "v1.3 widget · local",
+        "pin_tip": "Pin on top",
+        "kpi_kicker_idle": "NO ACTIVE SESSION",
+        "idle_sub": "Choose a mode below to start the bot.",
+        "kpi_kicker_real": "LIVE MT5 ACCOUNT",
+        "kpi_kicker_sim": "SIMULATION · NO REAL ORDER",
+        "kpi_status_online": "Online · MT5 connected",
+        "kpi_status_online_sim": "Online · simulation",
+        "kpi_status_mt5_off": "Online · MT5 not connected",
+        "kpi_status_paused": "Bot paused",
+        "kpi_status_degraded": "MT5 not connected · bot waiting",
+        "kpi_status_killed": "Kill-switch active · trading stopped",
+        "kpi_day_pnl": "Today's P&L {pnl}",
+        "kpi_cent_prefix": "Cent account · ",
+        "kpi_reading": "Reading KPIs…",
+        "kpi_ago": "{s}s ago",
+        "kpi_ago_wait": "—",
+        "tile_winrate": "WINRATE",
+        "tile_sharpe": "SHARPE (30D)",
+        "tile_drawdown": "MAX DRAWDOWN",
+        "tile_positions": "OPEN POSITIONS",
+        "tile_waiting": "waiting for session",
+        "kpi_no_deals": "no close yet",
+        "kpi_winrate_sub": "{w} W · {l} L · bot",
+        "kpi_sharpe_sub": "ratio · {n} active d",
+        "kpi_sharpe_min": "min. 5 active days",
+        "kpi_dd_sub": "day {day}% · lim. {limit}%",
+        "kpi_pos_sub": "bot {bot} · manual {manual}",
+        "kpi_equity_label": "EQUITY · LAST 30 MINUTES",
+        "kpi_live": "● live",
+        "kpi_range": "range {a} → {b} {cur}",
+        "kpi_last": "last reading {s}s ago",
+        "kpi_empty_equity": "The equity chart and KPIs will animate once started.",
+        "kpi_no_data": "—",
+        "mode_sim_title": "Simulation",
+        "mode_sim_sub": "Fake money · no MT5",
+        "mode_real_title": "Live account",
+        "mode_real_sub": "MT5 connected · real orders",
+        "close_note": "Closing this window stops the bot.",
+        "starting_sub": "The dashboard will open in your browser.",
+        "timeout_sub": "Check {log} and restart.",
     },
 }
 
@@ -641,8 +727,52 @@ THEME = {
     "warn": "#F59E0B",
     "acc": "#3B82F6",
 }
-LAUNCHER_W, LAUNCHER_H = 740, 540
+LAUNCHER_W, LAUNCHER_H = 420, 760
 ANIM_MS = 50
+PAD = 16
+RIGHT = LAUNCHER_W - PAD
+TILE_H = 88
+TILE_Y1 = 140
+TILE_Y2 = TILE_Y1 + TILE_H          # 228
+ROW2_Y = TILE_Y2 + 9                 # 237
+EQ_Y1, EQ_Y2 = 335, 654
+CH = (28.0, 388.0, 392.0, 624.0)      # carte equite : zone du graphique (x1, y1, x2, y2)
+COL1 = (16.0, 205.5)
+COL2 = (214.5, 404.0)
+
+# Palettes de la carte statut (bord, fond, barre/pulse, kicker, halo).
+_STATUS_STYLES = {
+    "real": {"border": "#5A4218", "fill": "#1A150E", "accent": "#FBBF24", "kicker": "#FBBF24", "ring": "#6B5120"},
+    "sim": {"border": "#1D4A3F", "fill": "#0D1A17", "accent": "#34D399", "kicker": "#34D399", "ring": "#1F5A4C"},
+    "idle": {"border": "#1A2230", "fill": "#10151D", "accent": "#5B6676", "kicker": "#8B98A9", "ring": "#2B3545"},
+    "killed": {"border": "#5B2330", "fill": "#1A1013", "accent": "#F87171", "kicker": "#F87171", "ring": "#6B2A36"},
+}
+_TILE_COLORS = {"winrate": "#34D399", "sharpe": "#60A5FA", "dd": "#FBBF24", "pos": "#60A5FA"}
+
+# Icones vectorielles 24x24 (memes traces que les maquettes du concept A).
+_ICONS: dict[str, dict[str, list]] = {
+    "open": {"strokes": [
+        [(14, 4), (20, 4), (20, 10)],
+        [(20, 4), (11, 13)],
+        [(10, 4), (5, 4), (4, 5), (4, 19), (5, 20), (19, 20), (20, 19), (20, 14)],
+    ]},
+    "swap": {"strokes": [
+        [(4, 8), (19, 8)],
+        [(16, 5), (19, 8), (16, 11)],
+        [(20, 16), (5, 16)],
+        [(8, 13), (5, 16), (8, 19)],
+    ]},
+    "power": {"strokes": [[(12, 3), (12, 12)]], "arcs": [((4, 5, 20, 21), 135, 270)]},
+    "pin": {"strokes": [
+        [(12, 17), (12, 22)],
+        [(8, 3), (16, 3), (14.5, 10), (17.5, 13), (17.5, 15), (6.5, 15), (6.5, 13), (9.5, 10), (8, 3)],
+    ]},
+    "play": {"fills": [[(7, 4), (20, 12), (7, 20)]]},
+    "candles": {
+        "strokes": [[(7, 4), (7, 9)], [(7, 15), (7, 20)], [(17, 3), (17, 8)], [(17, 14), (17, 20)]],
+        "fills": [[(5, 9), (9, 9), (9, 15), (5, 15)], [(15, 8), (19, 8), (19, 14), (15, 14)]],
+    },
+}
 
 
 def hex_to_rgb(color: str) -> tuple[int, int, int]:
@@ -701,6 +831,8 @@ def _button_style(**overrides: str) -> dict[str, str]:
         "title_hover": "#FFFFFF",
         "hint": THEME["mut"],
         "hint_hover": "#C7D2DE",
+        "sub": THEME["mut"],
+        "sub_hover": "#C7D2DE",
         "accent": THEME["acc"],
         "accent_hover": THEME["acc"],
         "icon_bg": THEME["panel"],
@@ -712,124 +844,113 @@ def _button_style(**overrides: str) -> dict[str, str]:
     return style
 
 
-def _gen_candles(seed: int = 7, count: int = 72) -> list[tuple[float, float, float, float]]:
-    """Serie de bougies normalisees (open, high, low, close dans 0..1), deterministe."""
-    rng = random.Random(seed)
-    price = 0.0
-    raw: list[tuple[float, float, float, float]] = []
-    for _ in range(count):
-        drift = rng.uniform(-0.55, 0.62)
-        open_ = price
-        close = price + drift
-        high = max(open_, close) + rng.uniform(0.0, 0.35)
-        low = min(open_, close) - rng.uniform(0.0, 0.35)
-        raw.append((open_, high, low, close))
-        price = close
-    lo = min(c[2] for c in raw)
-    hi = max(c[1] for c in raw)
-    span = max(hi - lo, 1e-6)
-    return [((o - lo) / span, (h - lo) / span, (l - lo) / span, (cl - lo) / span) for o, h, l, cl in raw]
+def _font(family: str, px: int, weight: str | None = None) -> tuple:
+    """Police Tk en pixels (taille negative = pixels, independante du DPI)."""
+    base: tuple = (family, -abs(int(px)))
+    return base + (weight,) if weight else base
 
 
-class _LauncherFx:
-    """Animation « trading » du fond : bougies qui defilent, ligne de prix, particules."""
+def _measure_text(font: tuple, text: str) -> float:
+    """Largeur du texte pour une police Tk (heuristique de repli hors Tk)."""
+    try:
+        from tkinter import font as tkfont
 
-    STEP_PX = 13
-    SPEED = 0.45
-    BODY_W = 7
+        weight = font[2] if len(font) > 2 else "normal"
+        return float(tkfont.Font(family=font[0], size=font[1], weight=weight).measure(str(text)))
+    except Exception:
+        size = abs(int(font[1])) if len(font) > 1 else 10
+        return len(str(text)) * size * 0.62
 
-    def __init__(self, canvas, x1: float, x2: float, base_y: float, height: float, *, seed: int = 7):
-        self.canvas = canvas
-        self.x1, self.x2 = float(x1), float(x2)
-        self.base_y = float(base_y)
-        self.height = float(height)
-        self.offset = 0.0
-        self.tick_count = 0
-        self.candles = _gen_candles(seed=seed, count=72)
-        self.count = max(4, int((self.x2 - self.x1) // self.STEP_PX) + 2)
-        self.body_up, self.wick_up = "#16564A", "#1F6E5E"
-        self.body_down, self.wick_down = "#55262D", "#70343E"
-        self.line_color, self.dot_color, self.halo_color = "#1F4B85", "#3B82F6", "#173459"
-        tags = ("fx",)
-        c = canvas
-        rng = random.Random(seed + 101)
-        self.particles: list[list[float | int]] = []
-        for _ in range(16):
-            x = self.x1 + rng.random() * (self.x2 - self.x1)
-            y = base_y - rng.random() * (height + 26)
-            r = rng.choice((1.0, 1.0, 1.5, 2.0))
-            color = rng.choice(("#182A44", "#16332E", "#1B2334"))
-            item = c.create_oval(x - r, y - r, x + r, y + r, fill=color, outline="", tags=tags)
-            self.particles.append([x, y, -0.06 - rng.random() * 0.16, r, item])
-        self.wicks: list[int] = []
-        self.bodies: list[int] = []
-        for _ in range(self.count):
-            self.wicks.append(c.create_line(0, 0, 0, 0, width=1, fill=self.wick_up, tags=tags, state="hidden"))
-            self.bodies.append(c.create_rectangle(0, 0, 0, 0, width=0, fill=self.body_up, outline="", tags=tags, state="hidden"))
-        self.line = c.create_line(0, 0, 0, 0, fill=self.line_color, width=2, tags=tags, state="hidden")
-        self.halo = c.create_oval(0, 0, 0, 0, fill=self.halo_color, outline="", tags=tags, state="hidden")
-        self.dot = c.create_oval(0, 0, 0, 0, fill=self.dot_color, outline="", tags=tags, state="hidden")
 
-    def step(self) -> None:
-        self.tick_count += 1
-        self.offset = (self.offset + self.SPEED) % self.STEP_PX
-        c = self.canvas
-        n = len(self.candles)
-        line_points: list[float] = []
-        dot_xy: tuple[float, float] | None = None
-        for idx in range(self.count):
-            wick = self.wicks[idx]
-            body = self.bodies[idx]
-            x = self.x1 + idx * self.STEP_PX - self.offset
-            cx = x + self.STEP_PX / 2.0
-            if x + self.STEP_PX < self.x1 or cx > self.x2:
-                c.itemconfigure(wick, state="hidden")
-                c.itemconfigure(body, state="hidden")
-                continue
-            o, h, l, cl = self.candles[idx % n]
-            up = cl >= o
-            top = self.base_y - h * self.height
-            bot = self.base_y - l * self.height
-            c.coords(wick, cx, top, cx, bot)
-            c.itemconfigure(wick, fill=self.wick_up if up else self.wick_down, state="normal")
-            yo = self.base_y - o * self.height
-            yc = self.base_y - cl * self.height
-            y_top, y_bot = (yo, yc) if yo <= yc else (yc, yo)
-            if y_bot - y_top < 2.0:
-                y_bot = y_top + 2.0
-            c.coords(body, cx - self.BODY_W / 2.0, y_top, cx + self.BODY_W / 2.0, y_bot)
-            c.itemconfigure(body, fill=self.body_up if up else self.body_down, state="normal")
-            if cx >= self.x1:
-                line_points += [cx, yc]
-                dot_xy = (cx, yc)
-        if len(line_points) >= 4:
-            c.coords(self.line, *line_points)
-            c.itemconfigure(self.line, state="normal")
-        else:
-            c.itemconfigure(self.line, state="hidden")
-        if dot_xy is not None:
-            dx, dy = dot_xy
-            dx = min(dx, self.x2 - 10.0)
-            c.coords(self.dot, dx - 3, dy - 3, dx + 3, dy + 3)
-            c.coords(self.halo, dx - 7, dy - 7, dx + 7, dy + 7)
-            c.itemconfigure(self.dot, state="normal")
-            c.itemconfigure(self.halo, state="normal")
-        span = max(1.0, self.x2 - self.x1)
-        top_limit = self.base_y - self.height - 30.0
-        for p in self.particles:
-            p[0] = float(p[0]) - 0.12
-            p[1] = float(p[1]) + float(p[2])
-            if p[1] < top_limit:
-                p[1] = self.base_y + 4.0
-                p[0] = self.x1 + (float(p[0]) * 7.3 % span)
-            if p[0] < self.x1:
-                p[0] = self.x2
-            r = float(p[3])
-            c.coords(int(p[4]), float(p[0]) - r, float(p[1]) - r, float(p[0]) + r, float(p[1]) + r)
+def _fit_text(font: tuple, text: str, max_width: float) -> str:
+    """Tronque un texte avec « … » s'il depasse max_width."""
+    text = str(text)
+    if _measure_text(font, text) <= max_width or len(text) <= 1:
+        return text
+    cut = text
+    while len(cut) > 1 and _measure_text(font, cut + "…") > max_width:
+        cut = cut[:-1]
+    return cut.rstrip() + "…"
+
+
+def format_number(value, decimals: int = 2) -> str:
+    """Format francais : virgule decimale, espace fine insecable pour les milliers (« 1 048,92 »)."""
+    try:
+        num = float(value)
+    except (TypeError, ValueError):
+        return "—"
+    if not math.isfinite(num):
+        return "—"
+    sign = "−" if num < 0 else ""
+    s = f"{abs(num):,.{max(0, int(decimals))}f}"
+    return sign + s.replace(",", "\u202f").replace(".", ",")
+
+
+def _status_colors(key: str) -> dict[str, str]:
+    return _STATUS_STYLES.get(str(key), _STATUS_STYLES["idle"])
+
+
+def _draw_icon(canvas, name: str, cx: float, cy: float, size: float, color: str, tags, width: float = 1.8) -> list[int]:
+    """Dessine une icone vectorielle _ICONS centree sur (cx, cy) ; retourne les ids Tk crees."""
+    spec = _ICONS.get(str(name))
+    items: list[int] = []
+    if not spec:
+        return items
+    scale = float(size) / 24.0
+
+    def pt(x: float, y: float) -> tuple[float, float]:
+        return (cx + (float(x) - 12.0) * scale, cy + (float(y) - 12.0) * scale)
+
+    for stroke in spec.get("strokes", []):
+        coords: list[float] = []
+        for x, y in stroke:
+            px_, py_ = pt(x, y)
+            coords += [px_, py_]
+        items.append(canvas.create_line(*coords, fill=color, width=width, capstyle="round", joinstyle="round", tags=tags))
+    for fill_pts in spec.get("fills", []):
+        coords = []
+        for x, y in fill_pts:
+            px_, py_ = pt(x, y)
+            coords += [px_, py_]
+        items.append(canvas.create_polygon(*coords, fill=color, outline="", tags=tags))
+    for bbox, start, extent in spec.get("arcs", []):
+        bx1, by1 = pt(bbox[0], bbox[1])
+        bx2, by2 = pt(bbox[2], bbox[3])
+        items.append(canvas.create_arc(bx1, by1, bx2, by2, start=start, extent=extent, style="arc", outline=color, width=width, tags=tags))
+    return items
+
+
+def _fetch_kpi(port: int, token: str, timeout: float = 2.0) -> dict | None:
+    """GET http://127.0.0.1:<port>/api/kpi (Bearer). Retourne le dict JSON ou None. Ne leve jamais."""
+    if not token:
+        return None
+    request = urllib.request.Request(
+        f"http://127.0.0.1:{int(port)}/api/kpi",
+        headers={"Authorization": f"Bearer {token}", "Accept": "application/json"},
+        method="GET",
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as resp:
+            if getattr(resp, "status", 200) != 200:
+                return None
+            payload = json.loads(resp.read().decode("utf-8"))
+    except (urllib.error.URLError, OSError, ValueError):
+        return None
+    return payload if isinstance(payload, dict) else None
+
+
+def _read_api_token(data_dir: Path) -> str | None:
+    """Lit API_ACCESS_TOKEN dans data_dir/.env (jamais journalise, jamais affiche)."""
+    try:
+        text = (Path(data_dir) / ENV_FILE_NAME).read_text(encoding="utf-8")
+    except OSError:
+        return None
+    token = _read_env_value(text, "API_ACCESS_TOKEN")
+    return token if valid_token(token) else None
 
 
 class _CanvasButton:
-    """Bouton ou carte moderne dessine sur un Canvas Tk (coins arrondis, survol anime)."""
+    """Bouton moderne dessine sur un Canvas Tk (coins arrondis, survol anime, icone vectorielle)."""
 
     def __init__(self, canvas, box, command, style, *, radius: float = 12, content: dict | None = None):
         self.canvas = canvas
@@ -838,14 +959,17 @@ class _CanvasButton:
         self.style = style
         self.radius = radius
         self.content = content or {}
-        self.kind = str(self.content.get("kind", "button"))
+        self.kind = str(self.content.get("kind", "text"))
         self.level = 0.0
         self.target = 0.0
         self.pressed = False
         self.enabled = True
         self._tag = f"btn{id(self)}"
+        self._tip_tag = f"tip{id(self)}"
+        self._tip_visible = False
         self.items: dict[str, int] = {}
-        self._accent_parts: list[int] = []
+        self._icon_items: list[int] = []
+        self._icon_box_bounds: tuple[float, float, float, float] | None = None
         self._build()
         self._bind()
         self.apply()
@@ -858,8 +982,12 @@ class _CanvasButton:
             rounded_rect_points(self.x1, self.y1, self.x2, self.y2, self.radius),
             fill=self.style["fill"], outline=self.style["outline"], width=1, tags=tags,
         )
-        if self.kind == "card":
-            self._build_card(tags)
+        if self.kind == "mode":
+            self._build_mode(tags)
+        elif self.kind == "primary":
+            self._build_primary(tags)
+        elif self.kind == "icon":
+            self._build_icon(tags)
         else:
             self.items["text"] = c.create_text(
                 (self.x1 + self.x2) / 2.0, (self.y1 + self.y2) / 2.0,
@@ -867,70 +995,112 @@ class _CanvasButton:
                 font=self.content.get("font", ("Segoe UI", 10, "bold")), tags=tags,
             )
 
-    def _build_card(self, tags: tuple[str, ...]) -> None:
+    def _build_icon(self, tags: tuple[str, ...]) -> None:
+        size = float(self.content.get("size", 14))
+        cx, cy = (self.x1 + self.x2) / 2.0, (self.y1 + self.y2) / 2.0
+        self._icon_items = _draw_icon(
+            self.canvas, str(self.content.get("icon", "pin")), cx, cy, size, self.style["text"], tags, width=1.7,
+        )
+
+    def _build_primary(self, tags: tuple[str, ...]) -> None:
+        c = self.canvas
+        size = float(self.content.get("size", 14))
+        text = str(self.content.get("text", ""))
+        font = self.content.get("font", ("Segoe UI", 10, "bold"))
+        cx, cy = (self.x1 + self.x2) / 2.0, (self.y1 + self.y2) / 2.0
+        icon_name = str(self.content.get("icon", ""))
+        label_w = _measure_text(font, text)
+        gap = 9.0
+        total = (size + gap if icon_name else 0.0) + label_w
+        left = cx - total / 2.0
+        if icon_name:
+            icx = left + size / 2.0
+            self._icon_items = _draw_icon(c, icon_name, icx, cy, size, self.style["text"], tags, width=1.9)
+            left += size + gap
+        self.items["text"] = c.create_text(
+            left, cy, text=text, anchor="w", fill=self.style["text"], font=font, tags=tags,
+        )
+
+    def _build_mode(self, tags: tuple[str, ...]) -> None:
         c = self.canvas
         style = self.style
-        content = self.content
         x1, y1, x2, y2 = self.x1, self.y1, self.x2, self.y2
         cy = (y1 + y2) / 2.0
-        strip = c.create_polygon(
-            rounded_rect_points(x1 + 1, y1 + 14, x1 + 6, y2 - 14, 2),
-            fill=style["accent"], outline="", tags=tags,
-        )
-        self.items["strip"] = strip
-        self._accent_parts.append(strip)
-        ib = (x1 + 22, cy - 22, x1 + 66, cy + 22)
+        bx1, by1, bx2, by2 = x1 + 10.0, cy - 15.0, x1 + 40.0, cy + 15.0
+        self._icon_box_bounds = (bx1, by1, bx2, by2)
         self.items["icon_box"] = c.create_polygon(
-            rounded_rect_points(*ib, 12), fill=style["icon_bg"], outline=style["icon_line"], width=1, tags=tags,
+            rounded_rect_points(bx1, by1, bx2, by2, 9),
+            fill=style["icon_bg"], outline=style["icon_line"], width=1, tags=tags,
         )
-        icx, icy = (ib[0] + ib[2]) / 2.0, cy
-        icon = str(content.get("icon", "play"))
-        if icon == "play":
-            self._accent_parts.append(c.create_polygon(
-                icx - 5, icy - 8, icx + 9, icy, icx - 5, icy + 8,
-                fill=style["accent"], outline="", tags=tags,
-            ))
-        else:  # trois mini-bougies
-            for dx, top, bottom in ((-10, icy + 1, icy + 10), (-1, icy - 10, icy + 9), (8, icy - 2, icy + 10)):
-                self._accent_parts.append(c.create_line(icx + dx, top - 4, icx + dx, bottom + 3, width=1, fill=style["accent"], tags=tags))
-                self._accent_parts.append(c.create_rectangle(icx + dx - 3, top, icx + dx + 3, bottom, width=0, fill=style["accent"], outline="", tags=tags))
-        tx = x1 + 84
+        self._icon_items = _draw_icon(
+            c, str(self.content.get("icon", "play")), (bx1 + bx2) / 2.0, cy,
+            float(self.content.get("size", 14)), style["accent"], tags, width=1.8,
+        )
+        tx = x1 + 49.0
         self.items["title"] = c.create_text(
-            tx, cy - 15, text=str(content.get("title", "")), anchor="w",
-            fill=style["title"], font=("Segoe UI", 13, "bold"), tags=tags,
+            tx, cy - 9, text=str(self.content.get("title", "")), anchor="w",
+            fill=style["title"], font=self.content.get("font", ("Segoe UI", -12, "bold")), tags=tags,
         )
-        hint_w = max(120.0, x2 - tx - 150.0)
-        self.items["hint"] = c.create_text(
-            tx, cy + 3, text=str(content.get("hint", "")), anchor="nw", justify="left",
-            fill=style["hint"], font=("Segoe UI", 9), width=hint_w, tags=tags,
+        self.items["sub"] = c.create_text(
+            tx, cy + 8, text=str(self.content.get("sub", "")), anchor="w",
+            fill=style.get("sub", THEME["mut"]), font=self.content.get("sub_font", ("Segoe UI", -8)), tags=tags,
         )
-        chip = str(content.get("chip", ""))
+        chip = str(self.content.get("chip", ""))
         if chip:
-            try:
-                from tkinter import font as tkfont
-
-                chip_w = tkfont.Font(family="Segoe UI", size=8, weight="bold").measure(chip) + 20
-            except Exception:
-                chip_w = len(chip) * 7 + 20
-            cw = float(max(54, chip_w))
-            cx2 = x2 - 20.0
+            chip_font = ("Segoe UI", -7, "bold")
+            cw = _measure_text(chip_font, chip) + 16.0
+            cx2 = x2 - 9.0
             cx1 = cx2 - cw
             self.items["chip_box"] = c.create_polygon(
-                rounded_rect_points(cx1, y1 + 14, cx2, y1 + 36, 11),
-                fill=str(content.get("chip_fill", "#0C2B22")),
-                outline=str(content.get("chip_line", "#1D6B55")), width=1, tags=tags,
+                rounded_rect_points(cx1, y1 - 8, cx2, y1 + 8, 8),
+                fill=str(self.content.get("chip_fill", "#0C2B22")),
+                outline=str(self.content.get("chip_line", "#1D6B55")), width=1, tags=tags,
             )
             self.items["chip_text"] = c.create_text(
-                (cx1 + cx2) / 2.0, y1 + 25, text=chip,
-                fill=str(content.get("chip_text", "#34D399")), font=("Segoe UI", 8, "bold"), tags=tags,
+                (cx1 + cx2) / 2.0, y1, text=chip,
+                fill=str(self.content.get("chip_text", "#34D399")), font=chip_font, tags=tags,
             )
-        chevron = content.get("chevron")
-        if chevron is not None:
-            chx, chy = float(chevron[0]), float(chevron[1])
-            self.items["chevron"] = c.create_line(
-                chx - 4, chy - 8, chx + 4, chy, chx - 4, chy + 8,
-                fill=style["chevron"], width=2, capstyle="round", joinstyle="round", tags=tags,
+
+    # -- infobulle ----------------------------------------------------------
+    def _show_tip(self) -> None:
+        tip = str(self.content.get("tip", ""))
+        if not tip or self._tip_visible:
+            return
+        c = self.canvas
+        font = ("Segoe UI", -8)
+        w = _measure_text(font, tip) + 16.0
+        h = 22.0
+        cx = (self.x1 + self.x2) / 2.0
+        if self.content.get("tip_below"):
+            y1 = self.y2 + 6.0
+            y2 = y1 + h
+        else:
+            y2 = self.y1 - 8.0
+            y1 = y2 - h
+        x1 = max(6.0, min(cx - w / 2.0, LAUNCHER_W - 6.0 - w))
+        x2 = x1 + w
+        try:
+            c.create_polygon(
+                rounded_rect_points(x1, y1, x2, y2, 7), fill="#1B2433", outline="#2B3648", width=1,
+                tags=("ui", self._tip_tag),
             )
+            c.create_text(
+                (x1 + x2) / 2.0, (y1 + y2) / 2.0, text=tip, fill="#E6EDF3", font=font,
+                tags=("ui", self._tip_tag),
+            )
+            c.tag_raise(self._tip_tag)
+            self._tip_visible = True
+        except Exception:
+            self._tip_visible = False
+
+    def _hide_tip(self) -> None:
+        if not self._tip_visible:
+            return
+        self._tip_visible = False
+        try:
+            self.canvas.delete(self._tip_tag)
+        except Exception:
+            pass
 
     # -- evenements ---------------------------------------------------------
     def _bind(self) -> None:
@@ -953,10 +1123,12 @@ class _CanvasButton:
             self.canvas.configure(cursor="hand2")
         except Exception:
             pass
+        self._show_tip()
 
     def _on_leave(self, _event=None) -> None:
         self.target = 0.0
         self.pressed = False
+        self._hide_tip()
         try:
             self.canvas.configure(cursor="")
             self.apply()
@@ -980,28 +1152,50 @@ class _CanvasButton:
             self.command()
 
     # -- rendu --------------------------------------------------------------
+    def _recolor_icon(self, color: str) -> None:
+        c = self.canvas
+        for item in self._icon_items:
+            try:
+                if c.type(item) == "arc":
+                    c.itemconfigure(item, outline=color)
+                else:
+                    c.itemconfigure(item, fill=color)
+            except Exception:
+                pass
+
     def apply(self) -> None:
         c = self.canvas
         style = self.style
         lvl = self.level
-        accent = blend_color(style["accent"], style.get("accent_hover", style["accent"]), lvl)
         if self.pressed:
             body_fill, body_outline = style["press"], style["outline_hover"]
         else:
             body_fill = blend_color(style["fill"], style["hover"], lvl)
             body_outline = blend_color(style["outline"], style["outline_hover"], lvl)
         c.itemconfigure(self.items["body"], fill=body_fill, outline=body_outline, width=2 if self.pressed else 1)
-        for part in self._accent_parts:
-            c.itemconfigure(part, fill=accent)
+        text_color = blend_color(style["text"], style["text_hover"], lvl)
+        if self._icon_items:
+            self._recolor_icon(text_color)
         if "text" in self.items:
-            c.itemconfigure(self.items["text"], fill=blend_color(style["text"], style["text_hover"], lvl))
+            c.itemconfigure(self.items["text"], fill=text_color)
             return
-        c.itemconfigure(self.items["icon_box"], outline=blend_color(style["icon_line"], accent, lvl),
-                        fill=blend_color(style["icon_bg"], accent, 0.10 * lvl))
-        c.itemconfigure(self.items["title"], fill=blend_color(style["title"], style["title_hover"], lvl))
-        c.itemconfigure(self.items["hint"], fill=blend_color(style["hint"], style["hint_hover"], lvl))
-        if "chevron" in self.items:
-            c.itemconfigure(self.items["chevron"], fill=blend_color(style["chevron"], style["chevron_hover"], lvl))
+        if "icon_box" in self.items and self._icon_box_bounds is not None:
+            c.itemconfigure(
+                self.items["icon_box"],
+                fill=blend_color(style["icon_bg"], text_color, 0.10 * lvl),
+                outline=blend_color(style["icon_line"], text_color, lvl),
+            )
+        if "title" in self.items:
+            c.itemconfigure(self.items["title"], fill=blend_color(style["title"], style["title_hover"], lvl))
+        if "sub" in self.items:
+            c.itemconfigure(
+                self.items["sub"],
+                fill=blend_color(style.get("sub", THEME["mut"]), style.get("sub_hover", "#C7D2DE"), lvl),
+            )
+
+    def set_style(self, style: dict[str, str]) -> None:
+        self.style = style
+        self.apply()
 
     def step(self) -> None:
         if self.level == self.target:
@@ -1014,6 +1208,7 @@ class _CanvasButton:
         self.apply()
 
     def dispose(self) -> None:
+        self._hide_tip()
         try:
             self.canvas.delete(self._tag)
         except Exception:
@@ -1049,22 +1244,33 @@ def _run_gui(data_dir: Path, args: argparse.Namespace) -> int:
     from tkinter import filedialog, messagebox
 
     # Aucun demarrage automatique : meme si .env decrit un mode (y compris "real"),
-    # l'assistant demande toujours a l'utilisateur de choisir Simulation ou Compte reel MT5.
+    # le widget KPI (concept A, 420x760) demande toujours Simulation ou Compte reel MT5.
     state: dict[str, object] = {
         "mode": None,
         "server": None, "port": None,
         "running_mode": None,
         "lang": resolve_ui_language(getattr(args, "lang", None), data_dir),
         "gen": 0,
+        "session": 0,
         "browser_opened": False,
+        "pinned": False,
         "_images": {},
         "_buttons": [],
-        "_fx": None,
-        "_status": None,
+        "_ui": None,
         "_closed": False,
         "_tick_id": None,
+        "_kpi": None,
+        "_kpi_ts": None,
+        "_kpi_seen_ts": None,
+        "_kpi_box": None,
+        "_kpi_stop": None,
+        "_anim": None,
+        "_phase": "idle",
+        "_started_at": None,
+        "_pin_btn": None,
     }
     stop_event = threading.Event()
+    MONO = "Consolas"
 
     root = tk.Tk()
     root.title(f"{APP_NAME} {APP_VERSION}")
@@ -1108,32 +1314,76 @@ def _run_gui(data_dir: Path, args: argparse.Namespace) -> int:
         buttons.append(button)
         return button
 
+    # -- session / KPI worker ------------------------------------------------
     def stop_server():
         server = state.get("server")
         if isinstance(server, BotServer):
             server.stop()
         state["server"] = None
+        state["session"] = int(state.get("session", 0)) + 1
+        ev = state.get("_kpi_stop")
+        if isinstance(ev, threading.Event):
+            ev.set()
+        state["_kpi_stop"] = None
+        state["_kpi_box"] = None
+        state["_kpi"] = None
+        state["_kpi_ts"] = None
+        state["_kpi_seen_ts"] = None
         stop_event.clear()
 
+    def start_kpi_worker(session: int, port: int, token: str) -> None:
+        ev = threading.Event()
+        state["_kpi_stop"] = ev
+
+        def loop() -> None:
+            while not ev.is_set() and state.get("session") == session:
+                payload = _fetch_kpi(port, token)
+                state["_kpi_box"] = {"session": session, "data": payload, "ts": time.time()}
+                ev.wait(KPI_POLL_S)
+
+        threading.Thread(target=loop, name="msb-kpi", daemon=True).start()
+
+    def toggle_pin() -> None:
+        pinned = not bool(state.get("pinned"))
+        state["pinned"] = pinned
+        try:
+            root.attributes("-topmost", pinned)
+        except Exception:
+            pass
+        btn = state.get("_pin_btn")
+        if isinstance(btn, _CanvasButton):
+            if pinned:
+                btn.set_style(_button_style(
+                    fill="#14243F", hover="#1B3154", press=THEME["panel"], outline=THEME["acc"],
+                    outline_hover="#60A5FA", text="#93C5FD", text_hover="#FFFFFF",
+                ))
+            else:
+                btn.set_style(_button_style(
+                    fill=THEME["panel"], hover="#141B26", press=THEME["panel"], outline=THEME["line"],
+                    outline_hover=THEME["line_strong"], text=THEME["mut"], text_hover="#FFFFFF",
+                ))
+
+    # -- en-tete / pied de page ---------------------------------------------
     def draw_header() -> None:
-        canvas.create_rectangle(28, 74, LAUNCHER_W - 28, 75, fill=THEME["line"], outline="", tags=("ui",))
         logo = load_image("logo-64.png")
         if logo is not None:
             try:
                 small = logo.subsample(2, 2)
                 state["_logo_small"] = small
-                canvas.create_image(28, 20, anchor="nw", image=small, tags=("ui",))
+                canvas.create_image(PAD, 20, anchor="nw", image=small, tags=("ui",))
             except Exception:
                 pass
-        canvas.create_text(68, 21, text=APP_NAME.upper(), anchor="nw", fill=THEME["txt"], font=("Segoe UI", 15, "bold"), tags=("ui",))
-        canvas.create_text(68, 44, text=t("subtitle"), anchor="nw", fill=THEME["mut"], font=("Segoe UI", 9), tags=("ui",))
-        # selecteur de langue segmente FR / EN
-        lx2 = LAUNCHER_W - 28
-        lx1 = lx2 - 108
-        canvas.create_polygon(rounded_rect_points(lx1, 20, lx2, 48, 10), fill=THEME["panel"], outline=THEME["line"], width=1, tags=("ui",))
+        canvas.create_text(54, 19, text=APP_NAME.upper(), anchor="nw", fill=THEME["txt"],
+                           font=_font("Segoe UI", 14, "bold"), tags=("ui",))
+        canvas.create_text(54, 36, text=t("hdr_sub"), anchor="nw", fill=THEME["dim"],
+                           font=_font("Segoe UI", 9), tags=("ui",))
+        # selecteur de langue segmente FR / EN (boite 299..368)
+        lx1, lx2, ly1, ly2 = 299.0, 368.0, 20.0, 48.0
+        canvas.create_polygon(rounded_rect_points(lx1, ly1, lx2, ly2, 9),
+                              fill=THEME["panel"], outline=THEME["line"], width=1, tags=("ui",))
         for i, code in enumerate(SUPPORTED_LANGS):
             active = state["lang"] == code
-            bx1 = lx1 + 4 + i * 52
+            bx1 = 302.0 + i * 33.0
             if active:
                 palette = {
                     "fill": THEME["acc"], "hover": "#4A8DF8", "press": "#2563EB",
@@ -1142,80 +1392,567 @@ def _run_gui(data_dir: Path, args: argparse.Namespace) -> int:
                 }
             else:
                 palette = {
-                    "fill": THEME["panel"], "hover": "#1A2230", "press": THEME["panel"],
+                    "fill": THEME["panel"], "hover": "#141B26", "press": THEME["panel"],
                     "outline": THEME["panel"], "outline_hover": "#263243",
                     "text": THEME["mut"], "text_hover": THEME["txt"],
                 }
             add_button(
-                (bx1, 23, bx1 + 48, 45), lambda c=code: choose_language(c), _button_style(**palette), radius=8,
-                content={"text": code.upper(), "font": ("Consolas", 9, "bold")},
+                (bx1, 23.0, bx1 + 30.0, 45.0), lambda c=code: choose_language(c), _button_style(**palette),
+                radius=6, content={"text": code.upper(), "font": (MONO, -10, "bold")},
             )
+        # bouton epingle (28x28 a 376..404)
+        pinned = bool(state.get("pinned"))
+        pin_palette = {
+            "fill": "#14243F" if pinned else THEME["panel"],
+            "hover": "#1B3154" if pinned else "#141B26",
+            "press": THEME["panel"],
+            "outline": THEME["acc"] if pinned else THEME["line"],
+            "outline_hover": "#60A5FA" if pinned else THEME["line_strong"],
+            "text": "#93C5FD" if pinned else THEME["mut"],
+            "text_hover": "#FFFFFF",
+        }
+        state["_pin_btn"] = add_button(
+            (376.0, 20.0, 404.0, 48.0), toggle_pin, _button_style(**pin_palette), radius=8,
+            content={"kind": "icon", "icon": "pin", "size": 13, "tip": t("pin_tip"), "tip_below": True},
+        )
 
     def draw_footer() -> None:
-        canvas.create_text(28, 520, text=t("footer_local"), anchor="nw", fill=THEME["dim"], font=("Segoe UI", 8), tags=("ui",))
-        canvas.create_text(LAUNCHER_W - 28, 520, text=f"{APP_NAME} v{APP_VERSION}", anchor="ne", fill=THEME["dim"], font=("Consolas", 8), tags=("ui",))
+        canvas.create_line(PAD, 736, RIGHT, 736, fill=THEME["line"], tags=("ui",))
+        canvas.create_text(PAD, 746, text=t("footer_local"), anchor="w", fill=THEME["dim"],
+                           font=_font("Segoe UI", 8), tags=("ui",))
+        canvas.create_text(RIGHT, 746, text=f"{APP_NAME} v{APP_VERSION}", anchor="e", fill=THEME["dim"],
+                           font=(MONO, -8), tags=("ui",))
 
-    def draw_wizard() -> None:
-        canvas.create_text(28, 92, text=t("wizard_q"), anchor="nw", fill=THEME["txt"], font=("Segoe UI", 17, "bold"), tags=("ui",))
-        canvas.create_text(28, 124, text=t("wizard_steps"), anchor="nw", fill=THEME["mut"], font=("Segoe UI", 9), width=684, tags=("ui",))
-        sim_style = _button_style(
-            fill="#0F1E1B", hover="#12291F", press="#0C1A17",
-            outline="#1D4A3F", outline_hover=THEME["ok"],
-            accent=THEME["ok"], accent_hover="#34D399",
-            icon_bg="#0A1513", icon_line="#1D4A3F",
-            chevron=THEME["dim"], chevron_hover=THEME["ok"],
-        )
-        add_button((28, 170, LAUNCHER_W - 28, 282), choose_simulation, sim_style, radius=14, content={
-            "kind": "card", "icon": "play", "title": t("card_sim_title"), "hint": t("sim_hint"),
-            "chip": t("chip_recommended"), "chip_fill": "#0C2B22", "chip_line": "#1D6B55", "chip_text": "#34D399",
-            "chevron": (LAUNCHER_W - 28 - 30, 226),
-        })
-        real_style = _button_style(
-            fill="#1D1810", hover="#282012", press="#15110B",
-            outline="#5A4218", outline_hover=THEME["warn"],
-            accent=THEME["warn"], accent_hover="#FBBF24",
-            icon_bg="#140F08", icon_line="#5A4218",
-            chevron=THEME["dim"], chevron_hover=THEME["warn"],
-        )
-        add_button((28, 294, LAUNCHER_W - 28, 422), choose_real, real_style, radius=14, content={
-            "kind": "card", "icon": "candles", "title": t("card_real_title"), "hint": t("real_hint"),
-            "chip": t("chip_live"), "chip_fill": "#2B1D0B", "chip_line": "#7A5316", "chip_text": "#FBBF24",
-            "chevron": (LAUNCHER_W - 28 - 30, 358),
-        })
-        canvas.create_text(28, 434, text=t("no_autostart_note"), anchor="nw", fill=THEME["dim"], font=("Segoe UI", 8), tags=("ui",))
+    # -- cartes (statut, tuiles, equite) ------------------------------------
+    def draw_status_card(ui: dict) -> None:
+        x1, y1, x2, y2 = 16.0, 60.0, 404.0, 130.0
+        body = canvas.create_polygon(rounded_rect_points(x1, y1, x2, y2, 13), fill=THEME["card"],
+                                     outline=THEME["line"], width=1, tags=("ui",))
+        strip = canvas.create_polygon(rounded_rect_points(x1 + 2, y1 + 11, x1 + 5, y2 - 11, 1.5),
+                                      fill=THEME["line_strong"], outline="", tags=("ui",))
+        ring = canvas.create_oval(x1 + 14, y1 + 27, x1 + 30, y1 + 43, outline=THEME["line_strong"],
+                                  width=2.5, tags=("ui",))
+        dot = canvas.create_oval(x1 + 17, y1 + 30, x1 + 27, y1 + 40, fill=THEME["dim"], outline="", tags=("ui",))
+        kicker = canvas.create_text(52, y1 + 12, text="", anchor="w", fill=THEME["mut"],
+                                    font=_font("Segoe UI", 9, "bold"), tags=("ui",))
+        value = canvas.create_text(52, y1 + 26, text="", anchor="w", fill=THEME["txt"],
+                                   font=_font("Segoe UI", 13, "bold"), tags=("ui",))
+        sub = canvas.create_text(52, y1 + 45, text="", anchor="w", fill=THEME["mut"],
+                                 font=_font("Segoe UI", 9), tags=("ui",))
+        clock = canvas.create_text(x2 - 12, y1 + 10, text="", anchor="ne", fill=THEME["dim"],
+                                   font=(MONO, -10), tags=("ui",))
+        age = canvas.create_text(x2 - 12, y1 + 27, text=t("kpi_ago_wait"), anchor="ne", fill=THEME["dim"],
+                                 font=(MONO, -9), tags=("ui",))
+        ui["status"] = {
+            "body": body, "strip": strip, "ring": ring, "dot": dot, "kicker": kicker,
+            "value": value, "sub": sub, "clock": clock, "age": age, "palette": None,
+        }
 
-    def draw_status(mode: str, port: int) -> None:
-        gen = int(state["gen"])
-        is_sim = mode == "simulation"
-        badge = t("badge_sim" if is_sim else "badge_real")
+    def draw_tiles(ui: dict) -> None:
+        specs = (
+            ("winrate", COL1, TILE_Y1, t("tile_winrate")),
+            ("sharpe", COL2, TILE_Y1, t("tile_sharpe")),
+            ("dd", COL1, ROW2_Y, t("tile_drawdown")),
+            ("pos", COL2, ROW2_Y, t("tile_positions")),
+        )
+        tiles: dict[str, dict] = {}
+        for key, (x1, x2), y1, label in specs:
+            y2 = y1 + TILE_H
+            canvas.create_polygon(rounded_rect_points(x1, y1, x2, y2, 12), fill="#101620",
+                                  outline=THEME["line"], width=1, tags=("ui",))
+            canvas.create_text(x1 + 11, y1 + 10, text=label, anchor="w", fill=THEME["mut"],
+                               font=_font("Segoe UI", 8, "bold"), tags=("ui",))
+            value = canvas.create_text(x1 + 11, y1 + 31, text=t("kpi_no_data"), anchor="w",
+                                       fill=THEME["dim"], font=(MONO, -22, "bold"), tags=("ui",))
+            sub_b = canvas.create_text(x1 + 11, y1 + 68, text="", anchor="w", fill=THEME["txt"],
+                                       font=_font("Segoe UI", 9, "bold"), tags=("ui",))
+            sub_r = canvas.create_text(x1 + 11, y1 + 68, text="", anchor="w", fill=THEME["mut"],
+                                       font=_font("Segoe UI", 9), tags=("ui",))
+            entry: dict = {"value": value, "sub_b": sub_b, "sub_r": sub_r,
+                           "x1": float(x1), "x2": float(x2), "y1": float(y1), "y2": float(y2)}
+            if key == "winrate":
+                cy = y1 + 27.0
+                cx = x2 - 27.0
+                entry["ring_bg"] = canvas.create_oval(cx - 14, cy - 14, cx + 14, cy + 14, outline=THEME["line"],
+                                                      width=3.5, tags=("ui",))
+                entry["ring_fg"] = canvas.create_arc(cx - 14, cy - 14, cx + 14, cy + 14, start=90, extent=0,
+                                                     style="arc", outline="#10B981", width=3.5,
+                                                     tags=("ui",), state="hidden")
+            elif key == "sharpe":
+                entry["spark_fill"] = canvas.create_polygon(0, 0, 0, 0, 0, 0, fill="#12233F", outline="",
+                                                            tags=("ui",), state="hidden")
+                entry["spark"] = canvas.create_line(0, 0, 0, 0, fill=THEME["acc"], width=1.6,
+                                                    tags=("ui",), state="hidden")
+            else:
+                bx1, bx2 = x2 - 74.0, x2 - 10.0
+                by = y2 - 16.0
+                canvas.create_polygon(rounded_rect_points(bx1, by, bx2, by + 4.0, 2), fill="#1A2230",
+                                      outline="", tags=("ui",))
+                entry["bar"] = canvas.create_polygon(rounded_rect_points(bx1, by, bx1 + 2.0, by + 4.0, 2),
+                                                     fill=_TILE_COLORS[key], outline="", tags=("ui",), state="hidden")
+            tiles[key] = entry
+        ui["tiles"] = tiles
+
+    def draw_equity_card(ui: dict) -> None:
+        x1, y1, x2, y2 = float(PAD), float(EQ_Y1), float(RIGHT), float(EQ_Y2)
+        canvas.create_polygon(rounded_rect_points(x1, y1, x2, y2, 13), fill="#0F141E",
+                              outline=THEME["line"], width=1, tags=("ui",))
+        canvas.create_text(28, 346, text=t("kpi_equity_label"), anchor="w", fill=THEME["mut"],
+                           font=_font("Segoe UI", 8, "bold"), tags=("ui",))
+        live = canvas.create_text(392, 346, text=t("kpi_live"), anchor="e", fill="#34D399",
+                                  font=_font("Segoe UI", 8, "bold"), tags=("ui",))
+        amount = canvas.create_text(28, 362, text=t("kpi_no_data"), anchor="w", fill=THEME["txt"],
+                                    font=(MONO, -15, "bold"), tags=("ui",))
+        currency = canvas.create_text(28, 362, text="", anchor="w", fill=THEME["mut"],
+                                      font=(MONO, -9), tags=("ui",))
+        pct = canvas.create_text(392, 366, text="", anchor="e", fill=THEME["mut"],
+                                 font=(MONO, -11, "bold"), tags=("ui",))
+        cx1, cy1, cx2, cy2 = CH
+        area = canvas.create_polygon(0, 0, 0, 0, 0, 0, fill="#12233F", outline="", tags=("ui",), state="hidden")
+        line = canvas.create_line(0, 0, 0, 0, fill=THEME["acc"], width=2, tags=("ui",), state="hidden")
+        halo = canvas.create_oval(0, 0, 0, 0, fill="#173459", outline="", tags=("ui",), state="hidden")
+        dot = canvas.create_oval(0, 0, 0, 0, fill="#60A5FA", outline="", tags=("ui",), state="hidden")
+        scan = canvas.create_rectangle(0, 0, 0, 0, fill="#60A5FA", outline="", stipple="gray12",
+                                       tags=("ui",), state="hidden")
+        ph_line = canvas.create_line(cx1, cy2 - 2, cx2, cy2 - 2, fill=THEME["line"], dash=(4, 5), tags=("ui",))
+        ph_curve = canvas.create_line(cx1, cy1 + 152, cx1 + 110, cy1 + 128, cx1 + 210, cy1 + 154,
+                                      cx1 + 300, cy1 + 112, cx1 + 364, cy1 + 130, fill=THEME["line_strong"],
+                                      width=2, dash=(3, 4), tags=("ui",))
+        ph_text = canvas.create_text((cx1 + cx2) / 2.0, (cy1 + cy2) / 2.0 + 70, text=t("kpi_empty_equity"),
+                                     fill=THEME["dim"], font=_font("Segoe UI", 9),
+                                     width=int(cx2 - cx1 - 80), justify="center", tags=("ui",))
+        foot_l = canvas.create_text(28, y2 - 15, text="", anchor="w", fill=THEME["dim"],
+                                    font=_font("Segoe UI", 8), tags=("ui",))
+        foot_r = canvas.create_text(392, y2 - 15, text="", anchor="e", fill=THEME["dim"],
+                                    font=(MONO, -8), tags=("ui",))
+        ui["equity"] = {
+            "live": live, "amount": amount, "currency": currency, "pct": pct,
+            "area": area, "line": line, "halo": halo, "dot": dot, "scan": scan,
+            "ph_line": ph_line, "ph_curve": ph_curve, "ph_text": ph_text,
+            "foot_l": foot_l, "foot_r": foot_r, "has_curve": False,
+        }
+
+    # -- animations / application des KPI -----------------------------------
+    def reset_anim() -> None:
+        state["_anim"] = {
+            "t": 0.0,
+            "targets": {"winrate": None, "sharpe": None, "dd": None, "pos": None},
+            "shown": {"winrate": None, "sharpe": None, "dd": None, "pos": None},
+            "flash": {"winrate": 0.0, "sharpe": 0.0, "dd": 0.0, "pos": 0.0},
+            "ring": 0.0,
+            "ring_target": 0.0,
+            "bar_dd": 0.0,
+            "bar_pos": 0.0,
+            "shown_dd": 0.0,
+            "shown_pos": 0.0,
+            "snap": True,
+        }
+
+    def set_tile_sub(tile: dict, bold: str, normal: str) -> None:
+        x0 = float(tile["x1"]) + 11.0
+        y0 = float(tile["y1"]) + 68.0
+        canvas.itemconfigure(tile["sub_b"], text=bold)
+        canvas.coords(tile["sub_b"], x0, y0)
+        x = x0
+        if bold:
+            x += _measure_text(_font("Segoe UI", 9, "bold"), bold) + (3.0 if normal else 0.0)
+        canvas.itemconfigure(tile["sub_r"], text=normal)
+        canvas.coords(tile["sub_r"], x, y0)
+
+    def draw_sparkline(tile: dict, series: list[float]) -> None:
+        spark = tile.get("spark")
+        spark_fill = tile.get("spark_fill")
+        if spark is None:
+            return
+        x2 = float(tile["x2"])
+        y2 = float(tile["y2"])
+        bx1, bx2 = x2 - 80.0, x2 - 8.0
+        by1, by2 = y2 - 35.0, y2 - 9.0
+        if len(series) < 2:
+            canvas.itemconfigure(spark, state="hidden")
+            if spark_fill is not None:
+                canvas.itemconfigure(spark_fill, state="hidden")
+            return
+        lo, hi = min(series), max(series)
+        n = len(series)
+        points: list[float] = []
+        for i, value in enumerate(series):
+            x = bx1 + (bx2 - bx1) * i / (n - 1)
+            if hi > lo:
+                y = by2 - ((value - lo) / (hi - lo)) * (by2 - by1)
+            else:
+                y = (by1 + by2) / 2.0
+            points += [x, y]
+        canvas.coords(spark, *points)
+        canvas.itemconfigure(spark, state="normal")
+        if spark_fill is not None:
+            poly = [points[0], by2] + points + [points[-2], by2]
+            canvas.coords(spark_fill, *poly)
+            canvas.itemconfigure(spark_fill, state="normal")
+
+    def draw_curve(eq: dict, curve: list) -> None:
+        cx1, cy1, cx2, cy2 = CH
+        clean: list[float] = []
+        for item in curve or []:
+            try:
+                v = float(item)
+            except (TypeError, ValueError):
+                continue
+            if math.isfinite(v):
+                clean.append(v)
+        if len(clean) < 2:
+            eq["has_curve"] = False
+            for name in ("area", "line", "halo", "dot", "scan"):
+                canvas.itemconfigure(eq[name], state="hidden")
+            for name in ("ph_line", "ph_curve", "ph_text"):
+                canvas.itemconfigure(eq[name], state="normal")
+            return
+        eq["has_curve"] = True
+        lo, hi = min(clean), max(clean)
+        pad = (hi - lo) * 0.12 if hi > lo else max(abs(hi) * 0.001, 0.5)
+        lo -= pad
+        hi += pad
+        span = hi - lo
+        n = len(clean)
+        pts: list[float] = []
+        for i, value in enumerate(clean):
+            x = cx1 + (cx2 - cx1) * i / (n - 1)
+            y = cy2 - (value - lo) / span * (cy2 - cy1)
+            pts += [x, y]
+        area_pts = [pts[0], cy2] + pts + [pts[-2], cy2]
+        canvas.coords(eq["area"], *area_pts)
+        canvas.coords(eq["line"], *pts)
+        lx, ly = pts[-2], pts[-1]
+        canvas.coords(eq["halo"], lx - 5, ly - 5, lx + 5, ly + 5)
+        canvas.coords(eq["dot"], lx - 2.6, ly - 2.6, lx + 2.6, ly + 2.6)
+        for name in ("area", "line", "halo", "dot"):
+            canvas.itemconfigure(eq[name], state="normal")
+        for name in ("ph_line", "ph_curve", "ph_text"):
+            canvas.itemconfigure(eq[name], state="hidden")
+
+    def apply_kpi(data: dict, *, snap: bool = False, flash: bool = False) -> None:
+        anim = state.get("_anim")
+        ui = state.get("_ui")
+        if not isinstance(anim, dict) or not isinstance(ui, dict):
+            return
+        tiles = ui.get("tiles") or {}
+        eq = ui.get("equity")
+
+        def as_number(key: str):
+            try:
+                val = float(data.get(key))
+            except (TypeError, ValueError):
+                return None
+            return val if math.isfinite(val) else None
+
+        winrate = as_number("winrate_pct") if data.get("winrate_available") else None
+        sharpe = as_number("sharpe_30d") if data.get("sharpe_available") else None
+        dd = as_number("max_drawdown_pct")
+        pos_val = as_number("positions_open")
+        new_targets = {"winrate": winrate, "sharpe": sharpe, "dd": dd, "pos": pos_val}
+        targets = anim["targets"]
+        shown = anim["shown"]
+        flashes = anim["flash"]
+        for key, value in new_targets.items():
+            old = targets.get(key)
+            changed = (old is None) != (value is None) or (
+                old is not None and value is not None and abs(old - value) > 1e-9
+            )
+            targets[key] = value
+            if snap or shown.get(key) is None:
+                shown[key] = value
+            if flash and changed and value is not None:
+                flashes[key] = 1.0
+        anim["ring_target"] = (winrate / 100.0) if winrate is not None else 0.0
+        limit_dd = as_number("max_drawdown_limit_pct") or 0.0
+        dd_frac = 0.0
+        if dd is not None and limit_dd > 0:
+            dd_frac = max(0.0, min(1.0, dd / limit_dd))
+        anim["bar_dd"] = dd_frac
+        limit_pos = as_number("max_open_positions") or 0.0
+        pos_frac = 0.0
+        if pos_val is not None:
+            denom = max(limit_pos, pos_val, 1.0)
+            pos_frac = max(0.0, min(1.0, pos_val / denom))
+        anim["bar_pos"] = pos_frac
+        if snap:
+            anim["ring"] = anim["ring_target"]
+            anim["shown_dd"] = dd_frac
+            anim["shown_pos"] = pos_frac
+            anim["snap"] = True
+
+        # sous-titres des tuiles
+        winrate_tile = tiles.get("winrate")
+        if isinstance(winrate_tile, dict):
+            if data.get("winrate_available"):
+                set_tile_sub(winrate_tile, t("kpi_winrate_sub", w=int(data.get("wins") or 0),
+                                             l=int(data.get("losses") or 0)), "")
+            else:
+                set_tile_sub(winrate_tile, "", t("kpi_no_deals"))
+        sharpe_tile = tiles.get("sharpe")
+        if isinstance(sharpe_tile, dict):
+            if data.get("sharpe_available"):
+                set_tile_sub(sharpe_tile, "", t("kpi_sharpe_sub", n=int(data.get("sharpe_observations") or 0)))
+            elif data.get("deals_available"):
+                set_tile_sub(sharpe_tile, "", t("kpi_sharpe_min"))
+            else:
+                set_tile_sub(sharpe_tile, "", t("kpi_no_deals"))
+            daily = data.get("daily_pnl_30d")
+            series: list[float] = []
+            if isinstance(daily, list) and len(daily) >= 2:
+                acc = 0.0
+                for item in daily:
+                    try:
+                        v = float(item)
+                    except (TypeError, ValueError):
+                        v = 0.0
+                    if not math.isfinite(v):
+                        v = 0.0
+                    acc += v
+                    series.append(acc)
+            draw_sparkline(sharpe_tile, series)
+        dd_tile = tiles.get("dd")
+        if isinstance(dd_tile, dict):
+            day_val = as_number("daily_drawdown_pct")
+            limit_txt = format_number(limit_dd, 0) if limit_dd > 0 else "—"
+            set_tile_sub(dd_tile, "", t("kpi_dd_sub", day=format_number(day_val if day_val is not None else 0.0, 1),
+                                        limit=limit_txt))
+        pos_tile = tiles.get("pos")
+        if isinstance(pos_tile, dict):
+            set_tile_sub(pos_tile, "", t("kpi_pos_sub", bot=int(data.get("positions_bot") or 0),
+                                         manual=int(data.get("positions_manual") or 0)))
+
+        # carte equite : courbe, montant, variation, pieds
+        if isinstance(eq, dict):
+            curve = data.get("equity_curve")
+            draw_curve(eq, curve if isinstance(curve, list) else [])
+            equity_val = as_number("equity_standard")
+            cur = str(data.get("currency_standard") or data.get("currency") or "")
+            if equity_val is not None:
+                txt = format_number(equity_val, 2)
+                canvas.itemconfigure(eq["amount"], text=txt)
+                canvas.coords(eq["amount"], 28, 362)
+                amount_w = _measure_text((MONO, -15, "bold"), txt)
+                canvas.itemconfigure(eq["currency"], text=cur)
+                canvas.coords(eq["currency"], 28 + amount_w + 5, 362)
+            else:
+                canvas.itemconfigure(eq["amount"], text=t("kpi_no_data"))
+                canvas.itemconfigure(eq["currency"], text="")
+            change = as_number("equity_change_pct")
+            if change is not None:
+                sign = "+" if change >= 0 else "−"
+                canvas.itemconfigure(eq["pct"], text=f"{sign}{format_number(abs(change), 2)} %",
+                                     fill="#34D399" if change >= 0 else "#F87171")
+            else:
+                canvas.itemconfigure(eq["pct"], text="—", fill=THEME["mut"])
+            first = as_number("equity_curve_first")
+            last = as_number("equity_curve_last")
+            if first is not None and last is not None:
+                canvas.itemconfigure(eq["foot_l"], text=t("kpi_range", a=format_number(first, 2),
+                                                          b=format_number(last, 2), cur=cur))
+            else:
+                canvas.itemconfigure(eq["foot_l"], text="")
+
+    def day_pnl_sub(data: dict) -> str:
+        raw = data.get("daily_pnl_raw") if data.get("is_cent") else data.get("daily_pnl_standard")
+        if raw is None:
+            raw = data.get("daily_pnl_standard")
         try:
-            from tkinter import font as tkfont
+            pnl_num = float(raw)
+        except (TypeError, ValueError):
+            pnl_num = 0.0
+        if not math.isfinite(pnl_num):
+            pnl_num = 0.0
+        currency = str(data.get("currency") or data.get("currency_standard") or "")
+        sign = "+" if pnl_num >= 0 else "−"
+        pnl_txt = f"{sign}{format_number(abs(pnl_num), 2)} {currency}".strip()
+        prefix = t("kpi_cent_prefix") if data.get("is_cent") else ""
+        return prefix + t("kpi_day_pnl", pnl=pnl_txt)
 
-            badge_w = float(tkfont.Font(family="Segoe UI", size=9, weight="bold").measure(badge) + 28)
-        except Exception:
-            badge_w = float(len(badge) * 7 + 28)
-        canvas.create_polygon(
-            rounded_rect_points(28, 90, 28 + badge_w, 116, 13),
-            fill="#0B2A21" if is_sim else "#2A1D0B",
-            outline="#155E4B" if is_sim else "#7A5316", width=1, tags=("ui",),
+    def refresh_status() -> None:
+        ui = state.get("_ui")
+        if not isinstance(ui, dict):
+            return
+        st = ui.get("status")
+        if not isinstance(st, dict):
+            return
+        mode = str(state.get("running_mode") or "")
+        phase = str(state.get("_phase") or "idle")
+        raw = state.get("_kpi")
+        data = raw if isinstance(raw, dict) else None
+        palette, kicker, value, sub = "idle", t("kpi_kicker_idle"), t("wizard_q"), t("idle_sub")
+        sub_bad = False
+        if mode in ("simulation", "real"):
+            base = "sim" if mode == "simulation" else "real"
+            palette = base
+            kicker = t("kpi_kicker_sim" if base == "sim" else "kpi_kicker_real")
+            if phase == "starting":
+                value, sub = t("starting"), t("starting_sub")
+            elif phase == "timeout":
+                palette, value, sub, sub_bad = "killed", t("timeout"), t("timeout_sub", log=str(data_dir / "logs" / "bot.log")), True
+            elif data is None:
+                value, sub = t("kpi_reading"), t("ready_detail").split("\n")[0]
+            else:
+                sub = day_pnl_sub(data)
+                bot_state = str(data.get("bot_state") or "").upper()
+                if data.get("kill_switch"):
+                    palette, value = "killed", t("kpi_status_killed")
+                elif bot_state == "RUNNING":
+                    if base == "sim":
+                        value = t("kpi_status_online_sim")
+                    elif data.get("mt5_connected"):
+                        value = t("kpi_status_online")
+                    else:
+                        value = t("kpi_status_mt5_off")
+                elif bot_state == "PAUSED":
+                    palette, value = "real", t("kpi_status_paused")
+                else:
+                    palette, value = "real", t("kpi_status_degraded")
+        if st.get("palette") != palette:
+            st["palette"] = palette
+            colors = _status_colors(palette)
+            canvas.itemconfigure(st["body"], fill=colors["fill"], outline=colors["border"])
+            canvas.itemconfigure(st["strip"], fill=colors["accent"])
+            canvas.itemconfigure(st["dot"], fill=colors["accent"])
+            canvas.itemconfigure(st["ring"], outline=colors["ring"])
+            canvas.itemconfigure(st["kicker"], fill=colors["kicker"])
+        value_color = "#FCA5A5" if palette == "killed" else THEME["txt"]
+        canvas.itemconfigure(st["kicker"], text=_fit_text(_font("Segoe UI", 9, "bold"), kicker, 250.0))
+        canvas.itemconfigure(st["value"], text=_fit_text(_font("Segoe UI", 13, "bold"), value, 300.0),
+                             fill=value_color)
+        canvas.itemconfigure(st["sub"], text=_fit_text(_font("Segoe UI", 9), sub, 340.0),
+                             fill=THEME["bad"] if sub_bad else THEME["mut"])
+
+    def animate_kpi() -> None:
+        ui = state.get("_ui")
+        anim = state.get("_anim")
+        if not isinstance(ui, dict) or not isinstance(anim, dict):
+            return
+        st = ui.get("status")
+        tiles = ui.get("tiles") or {}
+        eq = ui.get("equity")
+        snap = bool(anim.get("snap"))
+        anim["t"] = float(anim.get("t", 0.0)) + ANIM_MS / 1000.0
+        tsec = float(anim["t"])
+        now = time.time()
+        # carte statut : anneau pulse, horloge, age
+        if isinstance(st, dict):
+            palette = str(st.get("palette") or "idle")
+            cx, cy = 16.0 + 22.0, 60.0 + 35.0
+            if palette == "killed":
+                r_ring = 9.0
+            else:
+                wave = 0.5 + 0.5 * math.sin(tsec * 3.6)
+                r_ring = 8.0 + 3.0 * wave
+            canvas.coords(st["ring"], cx - r_ring, cy - r_ring, cx + r_ring, cy + r_ring)
+            canvas.itemconfigure(st["clock"], text=time.strftime("%H:%M", time.localtime(now)))
+            ts = state.get("_kpi_ts")
+            if isinstance(ts, (int, float)):
+                secs = max(0, int(now - float(ts)))
+                canvas.itemconfigure(st["age"], text=t("kpi_ago", s=secs))
+                if isinstance(eq, dict):
+                    canvas.itemconfigure(eq["foot_r"], text=t("kpi_last", s=secs))
+            else:
+                canvas.itemconfigure(st["age"], text=t("kpi_ago_wait"))
+                if isinstance(eq, dict):
+                    canvas.itemconfigure(eq["foot_r"], text="")
+        # valeurs des tuiles (count-up + flash)
+        targets = anim["targets"]
+        shown = anim["shown"]
+        flashes = anim["flash"]
+        specs = (
+            ("winrate", _TILE_COLORS["winrate"], lambda v: format_number(v, 1) + " %"),
+            ("sharpe", _TILE_COLORS["sharpe"], lambda v: format_number(v, 2)),
+            ("dd", _TILE_COLORS["dd"], lambda v: format_number(v, 1) + " %"),
+            ("pos", _TILE_COLORS["pos"], lambda v: str(int(round(v)))),
         )
-        canvas.create_text(
-            28 + badge_w / 2.0, 103, text=badge, fill="#34D399" if is_sim else "#FBBF24",
-            font=("Segoe UI", 9, "bold"), tags=("ui",),
-        )
-        dot = canvas.create_oval(29, 141, 39, 151, fill=THEME["acc"], outline="", tags=("ui",))
-        title = canvas.create_text(48, 146, text=t("starting"), anchor="w", fill=THEME["txt"], font=("Segoe UI", 18, "bold"), tags=("ui",))
-        detail = canvas.create_text(
-            28, 174, text=t("status_detail"), anchor="nw", justify="left",
-            fill=THEME["mut"], font=("Segoe UI", 9), width=684, tags=("ui",),
-        )
-        canvas.create_polygon(
-            rounded_rect_points(28, 232, LAUNCHER_W - 28, 272, 12),
-            fill=THEME["panel"], outline="#1E293B", width=1, tags=("ui",),
-        )
-        canvas.create_text(44, 252, text=dashboard_url(port, str(state["lang"])), anchor="w", fill="#60A5FA", font=("Consolas", 10), tags=("ui",))
-        canvas.create_polygon(rounded_rect_points(28, 292, LAUNCHER_W - 28, 298, 3), fill=THEME["card"], outline="", tags=("ui",))
-        bar_fill = canvas.create_polygon(rounded_rect_points(28, 292, LAUNCHER_W - 28, 298, 3), fill=THEME["acc"], outline="", tags=("ui",))
+        for key, base_color, fmt in specs:
+            tile = tiles.get(key)
+            if not isinstance(tile, dict):
+                continue
+            tgt = targets.get(key)
+            cur = shown.get(key)
+            if tgt is None:
+                shown[key] = None
+                canvas.itemconfigure(tile["value"], text=t("kpi_no_data"), fill=THEME["dim"])
+                continue
+            if cur is None:
+                cur = tgt
+            if not snap:
+                diff = tgt - cur
+                if abs(diff) <= max(0.004, abs(tgt) * 0.002):
+                    cur = tgt
+                else:
+                    cur = cur + diff * 0.16
+            shown[key] = cur
+            fl = float(flashes.get(key, 0.0) or 0.0)
+            color = blend_color(base_color, "#FFFFFF", min(0.75, fl * 0.75))
+            canvas.itemconfigure(tile["value"], text=fmt(cur), fill=color)
+            if fl > 0.0:
+                flashes[key] = max(0.0, fl - 0.08)
+        # anneau winrate
+        ring_target = float(anim.get("ring_target") or 0.0)
+        ring = float(anim.get("ring") or 0.0)
+        if snap:
+            ring = ring_target
+        else:
+            ring += (ring_target - ring) * 0.15
+            if abs(ring_target - ring) < 0.002:
+                ring = ring_target
+        anim["ring"] = ring
+        tile_wr = tiles.get("winrate")
+        if isinstance(tile_wr, dict) and "ring_fg" in tile_wr:
+            if ring <= 0.004:
+                canvas.itemconfigure(tile_wr["ring_fg"], state="hidden")
+            else:
+                canvas.itemconfigure(tile_wr["ring_fg"], state="normal",
+                                     extent=-359.99 * max(0.0, min(1.0, ring)))
+        # barres drawdown / positions
+        for key, shown_key, target_key in (("dd", "shown_dd", "bar_dd"), ("pos", "shown_pos", "bar_pos")):
+            tile = tiles.get(key)
+            if not isinstance(tile, dict) or "bar" not in tile:
+                continue
+            tgt = float(anim.get(target_key) or 0.0)
+            cur = float(anim.get(shown_key) or 0.0)
+            if snap:
+                cur = tgt
+            else:
+                cur += (tgt - cur) * 0.18
+                if abs(tgt - cur) < 0.002:
+                    cur = tgt
+            anim[shown_key] = cur
+            if cur <= 0.01:
+                canvas.itemconfigure(tile["bar"], state="hidden")
+            else:
+                x2 = float(tile["x2"])
+                y2 = float(tile["y2"])
+                x1 = x2 - 74.0
+                yb = y2 - 16.0
+                w = max(1.5, 64.0 * min(1.0, cur))
+                canvas.coords(tile["bar"], *rounded_rect_points(x1, yb, x1 + w, yb + 4.0, 2))
+                canvas.itemconfigure(tile["bar"], state="normal")
+        # bande de balayage du graphique d'equite
+        if isinstance(eq, dict) and eq.get("has_curve"):
+            cx1, cy1, cx2, cy2 = CH
+            frac = (tsec % 3.4) / 3.4
+            band = 34.0
+            bx = cx1 + frac * (cx2 - cx1 + band) - band
+            a, b = max(cx1, bx), min(cx2, bx + band)
+            if b - a >= 4.0:
+                canvas.coords(eq["scan"], a, cy1, b, cy2)
+                canvas.itemconfigure(eq["scan"], state="normal")
+            else:
+                canvas.itemconfigure(eq["scan"], state="hidden")
+        anim["snap"] = False
+
+    # -- vues (en ligne / accueil) ------------------------------------------
+    def draw_running(mode: str, port: int, ui: dict) -> None:
+        gen = int(state["gen"])
+        phase = str(state.get("_phase") or "starting")
+        if phase not in ("starting", "ready", "timeout"):
+            phase = "starting"
+        state["_phase"] = phase
+        reset_anim()
 
         def open_dashboard():
             webbrowser.open(dashboard_url(port, str(state["lang"])))
@@ -1225,48 +1962,38 @@ def _run_gui(data_dir: Path, args: argparse.Namespace) -> int:
                 return
             stop_server()
             state["running_mode"] = None
+            state["_phase"] = "idle"
+            state["_kpi"] = None
+            state["_kpi_ts"] = None
+            state["_kpi_seen_ts"] = None
             render()
 
         def quit_app():
             stop_server()
             shutdown()
 
-        add_button((28, 330, 262, 382), open_dashboard, _button_style(
-            fill="#059669", hover="#10B981", press="#047857", outline="#059669", outline_hover="#34D399",
+        add_button((16.0, 664.0, 300.0, 708.0), open_dashboard, _button_style(
+            fill="#0E9E74", hover="#12C48A", press="#047857", outline="#1D8A67", outline_hover="#34D399",
             text="#FFFFFF", text_hover="#FFFFFF",
-        ), radius=12, content={"text": t("btn_open"), "font": ("Segoe UI", 10, "bold")})
-        add_button((274, 330, 452, 382), change_mode, _button_style(), radius=12, content={
-            "text": t("btn_change_mode"), "font": ("Segoe UI", 10, "bold"),
+        ), radius=12, content={"kind": "primary", "icon": "open", "text": t("btn_open"),
+                               "font": _font("Segoe UI", 11, "bold"), "size": 15})
+        add_button((308.0, 664.0, 352.0, 708.0), change_mode, _button_style(), radius=10, content={
+            "kind": "icon", "icon": "swap", "size": 15, "tip": t("btn_change_mode"),
         })
-        add_button((464, 330, LAUNCHER_W - 28, 382), quit_app, _button_style(
+        add_button((360.0, 664.0, 404.0, 708.0), quit_app, _button_style(
             fill=THEME["card"], hover="#2A1416", press="#1A0D0F", outline="#3A1D20", outline_hover=THEME["bad"],
             text="#F87171", text_hover="#FCA5A5",
-        ), radius=12, content={"text": t("btn_quit"), "font": ("Segoe UI", 10, "bold")})
+        ), radius=10, content={"kind": "icon", "icon": "power", "size": 15, "tip": t("btn_quit")})
+        canvas.create_text(210.0, 730.0, text=t("close_note"), anchor="s", fill=THEME["dim"],
+                           font=_font("Segoe UI", 8), tags=("ui",))
 
-        state["_status"] = {
-            "gen": gen, "port": port, "phase": "starting", "t": 0,
-            "items": {"dot": dot, "title": title, "detail": detail, "bar": bar_fill},
-        }
-
-        def set_phase(phase: str, **fmt: object) -> None:
-            st = state.get("_status")
-            if not isinstance(st, dict) or st.get("gen") != gen or state["gen"] != gen:
+        def set_phase(new_phase: str) -> None:
+            if state["gen"] != gen:
                 return
-            st["phase"] = phase
-            items = st["items"]
-            assert isinstance(items, dict)
-            if phase == "ready":
-                canvas.itemconfigure(items["title"], text=t("ready"), fill=THEME["ok"])
-                canvas.itemconfigure(items["detail"], text=t("ready_detail"))
-                canvas.coords(items["bar"], *rounded_rect_points(28, 292, LAUNCHER_W - 28, 298, 3))
-                canvas.itemconfigure(items["bar"], fill=THEME["ok"], state="normal")
-            elif phase == "timeout":
-                canvas.itemconfigure(items["title"], text=t("timeout"), fill=THEME["bad"])
-                canvas.itemconfigure(items["detail"], text=t("timeout_detail", **fmt))
-                canvas.coords(items["bar"], *rounded_rect_points(28, 292, LAUNCHER_W - 28, 298, 3))
-                canvas.itemconfigure(items["bar"], fill=THEME["bad"], state="normal")
+            state["_phase"] = new_phase
+            refresh_status()
 
-        def poll_ready():
+        def poll_ready() -> None:
             if state["gen"] != gen or stop_event.is_set():
                 return
             if health_ok(port):
@@ -1277,43 +2004,56 @@ def _run_gui(data_dir: Path, args: argparse.Namespace) -> int:
                 return
             started_at = float(state.get("_started_at") or time.time())
             if time.time() - started_at > HEALTH_TIMEOUT_S:
-                set_phase("timeout", log=str(data_dir / "logs" / "bot.log"))
+                set_phase("timeout")
                 return
             root.after(500, poll_ready)
 
-        root.after(300, poll_ready)
-
-    def animate_status() -> None:
-        st = state.get("_status")
-        if not isinstance(st, dict):
-            return
-        items = st.get("items")
-        if not isinstance(items, dict):
-            return
-        phase = st.get("phase")
-        st["t"] = int(st.get("t", 0)) + 1
-        tsec = int(st["t"]) * ANIM_MS / 1000.0
+        refresh_status()
+        kpi = state.get("_kpi")
+        if isinstance(kpi, dict):
+            apply_kpi(kpi, snap=True)
+        refresh_status()
         if phase == "starting":
-            wave = 0.5 + 0.5 * math.sin(tsec * 6.0)
-            r = 4.0 + 1.8 * wave
-            canvas.coords(items["dot"], 34 - r, 146 - r, 34 + r, 146 + r)
-            canvas.itemconfigure(items["dot"], fill=blend_color(THEME["acc"], "#93C5FD", wave))
-            frac = (tsec * 0.42) % 1.0
-            left, right, seg = 28.0, float(LAUNCHER_W - 28), 170.0
-            x = left + frac * (right - left + seg) - seg
-            a, b = max(left, x), min(right, x + seg)
-            if b - a > 6.0:
-                canvas.coords(items["bar"], *rounded_rect_points(a, 292, b, 298, 3))
-                canvas.itemconfigure(items["bar"], fill=THEME["acc"], state="normal")
-            else:
-                canvas.itemconfigure(items["bar"], state="hidden")
-        elif phase == "ready":
-            canvas.coords(items["dot"], 30, 142, 38, 150)
-            canvas.itemconfigure(items["dot"], fill=THEME["ok"])
-        elif phase == "timeout":
-            canvas.coords(items["dot"], 30, 142, 38, 150)
-            canvas.itemconfigure(items["dot"], fill=THEME["bad"])
+            root.after(300, poll_ready)
 
+    def draw_idle(ui: dict) -> None:
+        reset_anim()
+        sim_style = _button_style(
+            fill="#0E1B18", hover="#12271F", press="#0A1513",
+            outline="#1D4A3F", outline_hover="#10B981",
+            text="#10B981", text_hover="#34D399",
+            title="#10B981", title_hover="#34D399",
+            sub=THEME["mut"], sub_hover="#C7D2DE",
+            accent="#10B981", accent_hover="#34D399",
+            icon_bg="#0A1513", icon_line="#1D4A3F",
+        )
+        add_button((COL1[0], 650.0, COL1[1], 708.0), choose_simulation, sim_style, radius=13, content={
+            "kind": "mode", "icon": "play", "size": 15,
+            "title": t("mode_sim_title"), "sub": t("mode_sim_sub"),
+            "font": _font("Segoe UI", 12, "bold"), "sub_font": _font("Segoe UI", 8),
+            "chip": t("chip_recommended"),
+            "chip_fill": "#0C2B22", "chip_line": "#1D6B55", "chip_text": "#34D399",
+        })
+        real_style = _button_style(
+            fill="#1A150E", hover="#241C11", press="#140F08",
+            outline="#5A4218", outline_hover="#F59E0B",
+            text="#F59E0B", text_hover="#FBBF24",
+            title="#F59E0B", title_hover="#FBBF24",
+            sub=THEME["mut"], sub_hover="#C7D2DE",
+            accent="#F59E0B", accent_hover="#FBBF24",
+            icon_bg="#140F08", icon_line="#5A4218",
+        )
+        add_button((COL2[0], 650.0, COL2[1], 708.0), choose_real, real_style, radius=13, content={
+            "kind": "mode", "icon": "candles", "size": 15,
+            "title": t("mode_real_title"), "sub": t("mode_real_sub"),
+            "font": _font("Segoe UI", 12, "bold"), "sub_font": _font("Segoe UI", 8),
+            "chip": t("chip_live"),
+            "chip_fill": "#2B1D0B", "chip_line": "#7A5316", "chip_text": "#FBBF24",
+        })
+        canvas.create_text(210.0, 730.0, text=t("no_autostart_note"), anchor="s", fill=THEME["dim"],
+                           font=_font("Segoe UI", 8), width=388, justify="center", tags=("ui",))
+
+    # -- boucle et rendu ----------------------------------------------------
     def shutdown() -> None:
         if state.get("_closed"):
             return
@@ -1324,6 +2064,10 @@ def _run_gui(data_dir: Path, args: argparse.Namespace) -> int:
                 root.after_cancel(tick_id)
             except Exception:
                 pass
+        ev = state.get("_kpi_stop")
+        if isinstance(ev, threading.Event):
+            ev.set()
+
         # La destruction est differee au tour d'inactivite de Tk : detruire la racine depuis
         # un callback tag_bind (<ButtonRelease-1>) est un cas limite qui peut corrompre Tcl.
         def destroy_root() -> None:
@@ -1341,23 +2085,32 @@ def _run_gui(data_dir: Path, args: argparse.Namespace) -> int:
         if state.get("_closed"):
             return
         try:
-            fx = state.get("_fx")
-            if isinstance(fx, _LauncherFx):
-                fx.step()
+            box = state.get("_kpi_box")
+            if isinstance(box, dict) and box.get("session") == state.get("session"):
+                ts = box.get("ts")
+                if ts is not None and ts != state.get("_kpi_seen_ts"):
+                    state["_kpi_seen_ts"] = ts
+                    payload = box.get("data")
+                    if isinstance(payload, dict):
+                        state["_kpi"] = payload
+                        state["_kpi_ts"] = ts
+                        apply_kpi(payload, flash=True)
+                        refresh_status()
             buttons = state.get("_buttons")
             if isinstance(buttons, list):
                 for button in buttons:
                     button.step()
-            animate_status()
+            animate_kpi()
             state["_tick_id"] = root.after(ANIM_MS, tick)
         except tk.TclError:
             return
 
     def render():
-        """(Re)construit toute la fenetre dans la langue courante."""
+        """(Re)construit tout le widget dans la langue courante."""
         state["gen"] = int(state["gen"]) + 1
         state["_buttons"] = []
-        state["_status"] = None
+        state["_ui"] = None
+        state["_pin_btn"] = None
         canvas.delete("all")
         canvas.configure(cursor="")
         image = load_image("launcher_bg.png")
@@ -1365,14 +2118,20 @@ def _run_gui(data_dir: Path, args: argparse.Namespace) -> int:
             canvas.create_image(0, 0, anchor="nw", image=image, tags=("bg",))
         else:
             canvas.create_rectangle(0, 0, LAUNCHER_W, LAUNCHER_H, fill=THEME["bg"], outline="", tags=("bg",))
-        state["_fx"] = _LauncherFx(canvas, 28, LAUNCHER_W - 28, 494, 32)
+        ui: dict[str, object] = {"gen": int(state["gen"])}
+        state["_ui"] = ui
         draw_header()
+        draw_status_card(ui)
+        draw_tiles(ui)
+        draw_equity_card(ui)
         running_mode = state.get("running_mode")
         port = state.get("port")
         if running_mode in ("simulation", "real") and port:
-            draw_status(str(running_mode), int(port))
+            draw_running(str(running_mode), int(port), ui)
         else:
-            draw_wizard()
+            state["_phase"] = "idle"
+            draw_idle(ui)
+            refresh_status()
         draw_footer()
 
     def choose_language(code: str):
@@ -1411,7 +2170,16 @@ def _run_gui(data_dir: Path, args: argparse.Namespace) -> int:
         state["mode"] = mode
         state["port"] = port
         state["running_mode"] = mode
+        state["_phase"] = "starting"
         state["_started_at"] = time.time()
+        state["_kpi"] = None
+        state["_kpi_ts"] = None
+        state["_kpi_seen_ts"] = None
+        state["_kpi_box"] = None
+        ev = state.get("_kpi_stop")
+        if isinstance(ev, threading.Event):
+            ev.set()
+        state["_kpi_stop"] = None
         stop_event.clear()
         server = BotServer(port)
         try:
@@ -1419,9 +2187,17 @@ def _run_gui(data_dir: Path, args: argparse.Namespace) -> int:
         except Exception as exc:  # pragma: no cover - dialogue d'erreur
             log.exception("Echec demarrage serveur")
             state["running_mode"] = None
+            state["_phase"] = "idle"
             messagebox.showerror(APP_NAME, t("err_start", err=str(exc)))
             return
         state["server"] = server
+        session = int(state.get("session", 0)) + 1
+        state["session"] = session
+        token = _read_api_token(data_dir)
+        if token:
+            start_kpi_worker(session, port, token)
+        else:
+            log.warning("Jeton API introuvable : le widget affichera des valeurs degradees")
         render()
 
     def choose_simulation():

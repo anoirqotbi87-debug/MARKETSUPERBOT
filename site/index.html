@@ -73,48 +73,107 @@
           </ul>
         </div>
 
-        <!-- Maquette fidèle de la fenêtre de démarrage (v1.2.0) -->
-        <div class="launcher" role="img" aria-label="Aperçu de la fenêtre de démarrage MarketSuperBot">
+        <!-- Maquette fidèle du widget de démarrage vertical avec KPI temps réel (v1.3.0, concept A 420 x 760) -->
+        <div class="launcher" role="img" aria-label="Aperçu du widget de démarrage MarketSuperBot avec KPI temps réel">
           <div class="launcher-inner">
-            <div class="launcher-head">
-              <img src="assets/logo-64.png" alt="" width="30" height="30">
+            <div class="wm-head">
+              <img src="assets/logo-64.png" alt="" width="28" height="28">
               <div>
                 <div class="launcher-title">MARKETSUPERBOT</div>
-                <div class="launcher-sub" data-i18n="mock.subtitle">Assistant de démarrage — aucune ligne de commande, aucun code.</div>
+                <div class="launcher-sub" data-i18n="mock.subtitle">Widget v1.3 · local</div>
               </div>
               <div class="launcher-lang" aria-hidden="true"><span class="on">FR</span><span>EN</span></div>
+              <span class="wm-pin" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 17v5"/><path d="M9 10.8V4h6v6.8l2 3.2H7l2-3.2Z"/></svg></span>
             </div>
-            <div class="launcher-q" data-i18n="mock.q">Que voulez-vous faire ?</div>
-            <ul class="launcher-steps">
-              <li data-i18n="mock.step1">1. Ouvrez MetaTrader 5 et connectez-vous à votre compte (Exness ou autre).</li>
-              <li data-i18n="mock.step2">2. Choisissez le mode ci-dessous. C'est tout.</li>
-            </ul>
-            <div class="mock-card sim">
-              <span class="mock-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M7 5.5v13a1 1 0 0 0 1.52.85l10.5-6.5a1 1 0 0 0 0-1.7L8.52 4.65A1 1 0 0 0 7 5.5Z"/></svg></span>
-              <div class="mock-body">
-                <div class="mock-title" data-i18n="mock.sim_title">Démarrer en simulation</div>
-                <div class="mock-desc" data-i18n="mock.sim_desc">Aucun argent réel, aucun terminal MT5 requis : le bot simule avec des données factices.</div>
+
+            <div class="wm-status">
+              <span class="wm-dot" aria-hidden="true"><i></i></span>
+              <div class="wm-status-body">
+                <div class="wm-kicker" data-i18n="mock.kicker">SIMULATION · AUCUN ORDRE RÉEL</div>
+                <div class="wm-value" data-i18n="mock.value">En ligne · simulation</div>
+                <div class="wm-sub"><span data-i18n="mock.pnl">P&amp;L du jour</span> <b>+0,45 USD</b></div>
               </div>
-              <div class="mock-side">
-                <span class="mock-chip" data-i18n="mock.sim_chip">RECOMMANDÉ</span>
-                <svg class="mock-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
+              <span class="wm-clock">14:32</span>
+            </div>
+
+            <div class="wm-tiles">
+              <div class="wm-tile">
+                <span class="wm-label" data-i18n="mock.t_winrate">WINRATE</span>
+                <span class="wm-num g">62,5<small>%</small></span>
+                <span class="wm-meta" data-i18n="mock.t_winrate_sub">24 clôtures · 30 j</span>
+                <span class="wm-ring" aria-hidden="true"></span>
+              </div>
+              <div class="wm-tile">
+                <span class="wm-label" data-i18n="mock.t_sharpe">SHARPE (30 J)</span>
+                <span class="wm-num b">1,84</span>
+                <span class="wm-meta" data-i18n="mock.t_sharpe_sub">6 jours actifs</span>
+                <svg class="wm-spark" viewBox="0 0 54 24" aria-hidden="true"><polyline points="0,20 9,14 18,17 27,9 36,12 45,6 54,3" fill="none" stroke="#60a5fa" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              </div>
+              <div class="wm-tile">
+                <span class="wm-label" data-i18n="mock.t_dd">DRAWDOWN MAX</span>
+                <span class="wm-num y">2,1<small>%</small></span>
+                <span class="wm-meta"><span data-i18n="mock.t_dd_sub">jour 0,3 % · lim. 5 %</span><span class="wm-bar"><i style="width:42%"></i></span></span>
+              </div>
+              <div class="wm-tile">
+                <span class="wm-label" data-i18n="mock.t_pos">POSITIONS OUVERTES</span>
+                <span class="wm-num b">2</span>
+                <span class="wm-meta"><span data-i18n="mock.t_pos_sub">bot 2 · manuel 0</span><span class="wm-bar blue"><i style="width:66%"></i></span></span>
               </div>
             </div>
-            <div class="mock-card real">
-              <span class="mock-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 4v3"/><path d="M7 17v3"/><rect x="5" y="7" width="4" height="10" rx="1"/><path d="M15 3v4"/><path d="M15 15v6"/><rect x="13" y="7" width="4" height="8" rx="1"/><path d="M20 5v2"/><rect x="19" y="7" width="2" height="5" rx="0.8"/></svg></span>
-              <div class="mock-body">
-                <div class="mock-title" data-i18n="mock.real_title">Démarrer avec mon compte MT5 connecté</div>
-                <div class="mock-desc" data-i18n="mock.real_desc">Le bot lit le compte déjà connecté dans MetaTrader 5 sur ce PC. Aucun mot de passe n'est demandé ni enregistré.</div>
+
+            <div class="wm-equity">
+              <div class="wm-eq-head">
+                <span class="wm-label" data-i18n="mock.eq_label">ÉQUITÉ · 30 DERNIÈRES MINUTES</span>
+                <span class="wm-live" data-i18n="mock.eq_live">● temps réel</span>
               </div>
-              <div class="mock-side">
-                <span class="mock-chip" data-i18n="mock.real_chip">RÉEL</span>
-                <svg class="mock-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
+              <div class="wm-eq-amount"><span>1 048,92</span><small>USD</small><em data-i18n="mock.eq_pct">+1,24 %</em></div>
+              <svg class="wm-chart" viewBox="0 0 360 190" preserveAspectRatio="none" aria-hidden="true">
+                <defs>
+                  <linearGradient id="wmArea" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="0" stop-color="#3b82f6" stop-opacity="0.34"/>
+                    <stop offset="1" stop-color="#3b82f6" stop-opacity="0"/>
+                  </linearGradient>
+                </defs>
+                <g stroke="#1a2230" stroke-width="1" stroke-dasharray="3 4">
+                  <line x1="0" y1="44" x2="360" y2="44"/>
+                  <line x1="0" y1="96" x2="360" y2="96"/>
+                  <line x1="0" y1="148" x2="360" y2="148"/>
+                </g>
+                <rect x="232" y="14" width="26" height="164" fill="rgba(96,165,250,0.07)" rx="4"/>
+                <path d="M0,160 L36,148 L72,136 L108,142 L144,114 L180,122 L216,94 L252,102 L288,70 L324,52 L348,38 L348,184 L0,184 Z" fill="url(#wmArea)"/>
+                <polyline class="wm-line" points="0,160 36,148 72,136 108,142 144,114 180,122 216,94 252,102 288,70 324,52 348,38" fill="none" stroke="#60a5fa" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+                <circle cx="348" cy="38" r="4.5" fill="#60a5fa"/>
+                <circle cx="348" cy="38" r="9" fill="none" stroke="#60a5fa" stroke-opacity="0.35"/>
+              </svg>
+              <div class="wm-eq-foot">
+                <span data-i18n="mock.eq_range">plage 1 012,40 — 1 050,10 USD</span>
+                <span data-i18n="mock.eq_last">dernier relevé il y a 0,8 s</span>
               </div>
             </div>
+
+            <div class="wm-modes">
+              <div class="wm-mode sim">
+                <span class="wm-chip" data-i18n="mock.sim_chip">RECOMMANDÉ</span>
+                <span class="mock-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M7 5.5v13a1 1 0 0 0 1.52.85l10.5-6.5a1 1 0 0 0 0-1.7L8.52 4.65A1 1 0 0 0 7 5.5Z"/></svg></span>
+                <div>
+                  <div class="mock-title" data-i18n="mock.sim_title">Simulation</div>
+                  <div class="mock-desc" data-i18n="mock.sim_desc">Argent fictif · sans MT5</div>
+                </div>
+              </div>
+              <div class="wm-mode real">
+                <span class="wm-chip" data-i18n="mock.real_chip">RÉEL</span>
+                <span class="mock-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 4v3"/><path d="M7 17v3"/><rect x="5" y="7" width="4" height="10" rx="1"/><path d="M15 3v4"/><path d="M15 15v6"/><rect x="13" y="7" width="4" height="8" rx="1"/><path d="M20 5v2"/><rect x="19" y="7" width="2" height="5" rx="0.8"/></svg></span>
+                <div>
+                  <div class="mock-title" data-i18n="mock.real_title">Compte réel</div>
+                  <div class="mock-desc" data-i18n="mock.real_desc">MT5 connecté · ordres réels</div>
+                </div>
+              </div>
+            </div>
+
             <p class="launcher-note" data-i18n="mock.note">Le mode est toujours demandé à chaque lancement — rien ne démarre automatiquement.</p>
             <div class="launcher-foot">
-              <span data-i18n="mock.foot_left">100 % local · 127.0.0.1 · aucun mot de passe stocké</span>
-              <span class="ver">MarketSuperBot v1.2.0</span>
+              <span data-i18n="mock.foot_left">100 % local · 127.0.0.1</span>
+              <span class="ver">MarketSuperBot v1.3.0</span>
             </div>
           </div>
         </div>
@@ -181,12 +240,12 @@
           <article class="feature reveal">
             <div class="feature-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3 4 7v6c0 5 3.5 7.5 8 8 4.5-.5 8-3 8-8V7l-8-4Z"/><path d="m9 12 2 2 4-4"/></svg></div>
             <h3 data-i18n="feat.f1_title">Choix du mode à chaque lancement</h3>
-            <p data-i18n="feat.f1_text">La fenêtre de démarrage demande toujours Simulation ou Compte réel MT5. Le mode réel exige un clic explicite et une confirmation ; rien ne démarre automatiquement.</p>
+            <p data-i18n="feat.f1_text">Le widget de démarrage vertical demande toujours Simulation ou Compte réel MT5. Le mode réel exige un clic explicite et une confirmation ; rien ne démarre automatiquement.</p>
           </article>
           <article class="feature reveal">
             <div class="feature-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 3v18h18"/><path d="m7 14 4-4 3 3 5-6"/></svg></div>
-            <h3 data-i18n="feat.f2_title">Dashboard local en temps réel</h3>
-            <p data-i18n-html="feat.f2_text">Compte, positions, scanner de marchés, décisions et réglages dans votre navigateur, servis uniquement sur <code>127.0.0.1</code>. Thème sombre, bilingue FR / EN.</p>
+            <h3 data-i18n="feat.f2_title">Widget KPI et dashboard local en temps réel</h3>
+            <p data-i18n-html="feat.f2_text">Winrate, Sharpe 30 j, drawdown max, positions ouvertes et courbe d'équité s'animent dans le widget pendant que le bot tourne. Le dashboard complet reste servi uniquement sur <code>127.0.0.1</code>, en FR / EN.</p>
           </article>
           <article class="feature reveal">
             <div class="feature-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="10" width="16" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg></div>
@@ -233,7 +292,7 @@
           <div class="terminal-body">
             <div><span class="dim">$</span> <span class="acc">MarketSuperBot.exe</span> --check --check-json</div>
             <div><span class="ok">app</span>: MarketSuperBot</div>
-            <div><span class="ok">version</span>: 1.2.0</div>
+            <div><span class="ok">version</span>: 1.3.0</div>
             <div><span class="ok">assets_ok</span>: true <span class="dim">·</span> <span class="ok">background_ok</span>: true</div>
             <div><span class="ok">frontend_ok</span>: true</div>
             <div><span class="warn">listen</span>: http://127.0.0.1:8000 <span class="dim">(local uniquement)</span></div>
