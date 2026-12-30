@@ -379,7 +379,7 @@ def test_parser_supports_lang_flag():
 
 def test_installer_writes_language_and_uses_logo():
     iss = (Path(launcher.__file__).resolve().parent / "installer.iss").read_text(encoding="utf-8")
-    assert 'MyAppVersion "1.1.0"' in iss
+    assert 'MyAppVersion "1.1.1"' in iss
     assert "SetupIconFile=assets\\logo.ico" in iss
     assert "UninstallDisplayIcon" in iss
     assert "language.txt" in iss
@@ -403,6 +403,68 @@ def test_check_reports_ui_language(tmp_path, monkeypatch):
     monkeypatch.chdir(os.getcwd())
     launcher.main(["--check", "--lang", "en", "--data-dir", str(tmp_path / "data"), "--check-json", str(out)])
     payload = json.loads(out.read_text(encoding="utf-8"))
-    assert payload["version"] == "1.1.0"
+    assert payload["version"] == "1.1.1"
     assert payload["ui_language"] == "en"
     assert "assets_ok" in payload
+
+
+# --------------------------------------------------------------------------- choix du mode (v1.1.1)
+def test_gui_never_autostarts_saved_mode():
+    """La fenetre Tk affiche toujours l'assistant : aucun demarrage automatique depuis .env."""
+    import inspect
+
+    src = inspect.getsource(launcher._run_gui)
+    assert "saved_mode" not in src
+    assert "root.after(150" not in src
+    assert '"mode": None' in src
+    # le seul appel automatique a start_mode a disparu : start_mode n'est appele que par les boutons
+    assert src.count("start_mode(") == 3  # def + choose_simulation + choose_real
+
+
+def test_headless_defaults_to_simulation_even_if_env_says_real():
+    assert launcher.resolve_headless_mode(None) == "simulation"
+    assert launcher.resolve_headless_mode("") == "simulation"
+    assert launcher.resolve_headless_mode("n'importe quoi") == "simulation"
+    assert launcher.resolve_headless_mode("simulation") == "simulation"
+    assert launcher.resolve_headless_mode("real") == "real"
+    # un .env qui contient MSB_LAUNCH_MODE=real ne force jamais le mode sans interface
+    import argparse
+
+    captured: dict[str, object] = {}
+
+    def fake_configure(data_dir, mode, port, mt5_path):
+        captured["mode"] = mode
+        raise RuntimeError("stop")
+
+    original = launcher._configure_environment
+    launcher._configure_environment = fake_configure
+    try:
+        with pytest.raises(RuntimeError):
+            launcher._run_headless(Path("."), argparse.Namespace(mode=None, port=8799))
+    finally:
+        launcher._configure_environment = original
+    assert captured["mode"] == "simulation"
+
+
+def test_gui_failure_is_reported_not_silently_headless(monkeypatch, tmp_path):
+    import inspect
+
+    src = inspect.getsource(launcher.main)
+    assert "_show_startup_error" in src
+    assert "bascule en mode headless" not in src
+    called: list[object] = []
+    monkeypatch.setattr(launcher, "_has_display", lambda: True)
+    monkeypatch.setattr(launcher, "_run_gui", lambda data_dir, args: (_ for _ in ()).throw(RuntimeError("tk boom")))
+    monkeypatch.setattr(launcher, "_show_startup_error", lambda data_dir, exc: called.append(exc))
+    monkeypatch.setattr(launcher, "_run_headless", lambda data_dir, args: (_ for _ in ()).throw(AssertionError("headless ne doit pas demarrer")))
+    rc = launcher.main(["--data-dir", str(tmp_path)])
+    assert rc == 1
+    assert len(called) == 1 and "tk boom" in str(called[0])
+
+
+def test_startup_error_text_bilingual():
+    fr = launcher.startup_error_text("fr", "boom", "C:/logs/launcher.log")
+    en = launcher.startup_error_text("en", "boom", "C:/logs/launcher.log")
+    assert "n'a pas pu demarrer" in fr and "--no-gui" in fr and "boom" in fr
+    assert "could not start" in en and "--no-gui" in en and "boom" in en
+    assert launcher.startup_error_text("de", "boom", "C:/logs/launcher.log") == fr  # repli francais
