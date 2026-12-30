@@ -13,8 +13,9 @@ Site statique bilingue (FR / EN) de présentation et de téléchargement de **Ma
 
 ## Hébergement
 
-- **GitHub Pages** : publié automatiquement depuis la branche `main` (racine).
-- **Vercel** : importable tel quel (projet statique, aucun build, répertoire racine). Les liens de téléchargement pointent vers les Releases GitHub.
+- **Vercel (production)** : <https://marketsuperbot-site.vercel.app/> — déployé avec la CLI Vercel (`vercel deploy --prod`, projet `marketsuperbot-site`, statique sans build).
+- **GitHub Pages** : <https://anoirqotbi87-debug.github.io/marketsuperbot-site/> — publié automatiquement depuis la branche `main` (racine).
+- Les deux hébergements servent les mêmes fichiers ; les liens de téléchargement pointent vers les Releases GitHub.
 
 ## Mise à jour d'une version
 
