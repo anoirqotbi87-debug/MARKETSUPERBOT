@@ -1,8 +1,9 @@
-"""Tests de la refonte UI du lanceur Windows (v1.2.0, 2026-12-30).
+"""Tests de la refonte UI du lanceur Windows (widget KPI vertical, v1.3.0).
 
-Couvre : theme du dashboard, helpers de dessin (couleurs, coins arrondis, bougies),
-asset de fond (logo en filigrane), resolution des assets en source, coherence de
-version launcher / installeur / workflow, et invariants statiques de la nouvelle UI.
+Couvre : theme du dashboard, helpers de dessin (couleurs, coins arrondis, format
+numerique francais, icones vectorielles), asset de fond vertical (logo en filigrane),
+resolution des assets en source, coherence de version launcher / installeur / workflow,
+et invariants statiques du widget KPI (concept A, 420 x 760).
 """
 from __future__ import annotations
 
@@ -19,13 +20,13 @@ REPO = DESKTOP.parent
 
 
 # --------------------------------------------------------------------------- version
-def test_version_1_2_0_is_consistent_everywhere():
-    assert launcher.APP_VERSION == "1.2.0"
+def test_version_1_3_0_is_consistent_everywhere():
+    assert launcher.APP_VERSION == "1.3.0"
     iss = (DESKTOP / "installer.iss").read_text(encoding="utf-8")
-    assert '#define MyAppVersion "1.2.0"' in iss
+    assert '#define MyAppVersion "1.3.0"' in iss
     wf = (DESKTOP / "release-windows.workflow.yml").read_text(encoding="utf-8")
-    assert 'default: "1.2.0"' in wf
-    assert '$version = "1.2.0"' in wf
+    assert 'default: "1.3.0"' in wf
+    assert '$version = "1.3.0"' in wf
 
 
 # --------------------------------------------------------------------------- theme dashboard
@@ -81,7 +82,7 @@ def test_button_style_has_all_keys_and_overrides():
     style = launcher._button_style()
     required = {
         "fill", "hover", "press", "outline", "outline_hover", "text", "text_hover",
-        "title", "title_hover", "hint", "hint_hover", "accent", "accent_hover",
+        "title", "title_hover", "hint", "hint_hover", "sub", "sub_hover", "accent", "accent_hover",
         "icon_bg", "icon_line", "chevron", "chevron_hover",
     }
     assert required <= set(style)
@@ -93,29 +94,48 @@ def test_button_style_has_all_keys_and_overrides():
     assert custom["outline"] == launcher.THEME["line"]  # le reste est conserve
 
 
-def test_gen_candles_is_deterministic_and_normalized():
-    candles = launcher._gen_candles(seed=7, count=72)
-    assert len(candles) == 72
-    for o, h, l, c in candles:
-        assert 0.0 <= l <= 1.0 and 0.0 <= h <= 1.0
-        assert 0.0 <= o <= 1.0 and 0.0 <= c <= 1.0
-        assert h >= max(o, c) - 1e-9
-        assert l <= min(o, c) + 1e-9
-    lows = [l for _, _, l, _ in candles]
-    highs = [h for _, h, _, _ in candles]
-    assert min(lows) == pytest.approx(0.0, abs=1e-9)
-    assert max(highs) == pytest.approx(1.0, abs=1e-9)
-    assert launcher._gen_candles(seed=7, count=72) == candles
-    assert launcher._gen_candles(seed=8, count=72) != candles
-    # bornes : petite serie
-    assert len(launcher._gen_candles(seed=1, count=2)) == 2
+def test_format_number_french_and_safe():
+    assert launcher.format_number(1048.9215) == "1\u202f048,92"
+    assert launcher.format_number(-7.4) == "−7,40"
+    assert launcher.format_number(0) == "0,00"
+    assert launcher.format_number(12.36, 1) == "12,4"
+    assert launcher.format_number(50.0, 0) == "50"
+    assert launcher.format_number(None) == "—"
+    assert launcher.format_number("pas un nombre") == "—"
+    assert launcher.format_number(float("nan")) == "—"
+    assert launcher.format_number(float("inf")) == "—"
+
+
+def test_font_and_fit_text_helpers():
+    assert launcher._font("Segoe UI", 12, "bold") == ("Segoe UI", -12, "bold")
+    assert launcher._font("Segoe UI", 9) == ("Segoe UI", -9)
+    font = launcher._font("Segoe UI", 10)
+    assert launcher._fit_text(font, "court", 10_000) == "court"
+    long_text = "un texte beaucoup trop long pour la zone disponible"
+    fitted = launcher._fit_text(font, long_text, 40)
+    assert fitted.endswith("…") and len(fitted) < len(long_text)
+    assert launcher._fit_text(font, "", 1) == ""
+    assert launcher._measure_text(font, "abc") > 0
+
+
+def test_status_palettes_and_icon_set_complete():
+    for key in ("real", "sim", "idle", "killed"):
+        colors = launcher._status_colors(key)
+        assert {"border", "fill", "accent", "kicker", "ring"} <= set(colors)
+    assert launcher._status_colors("inconnu") == launcher._status_colors("idle")
+    assert launcher._status_colors("sim")["accent"] == "#34D399"
+    assert launcher._status_colors("killed")["accent"] == "#F87171"
+    for name in ("open", "swap", "power", "pin", "play", "candles"):
+        spec = launcher._ICONS[name]
+        assert spec.get("strokes") or spec.get("fills") or spec.get("arcs"), name
+    assert set(launcher._TILE_COLORS) == {"winrate", "sharpe", "dd", "pos"}
 
 
 def test_launcher_constants():
-    assert (launcher.LAUNCHER_W, launcher.LAUNCHER_H) == (740, 540)
+    assert (launcher.LAUNCHER_W, launcher.LAUNCHER_H) == (420, 760)
     assert launcher.ANIM_MS == 50
-    assert launcher._LauncherFx.STEP_PX > 0
-    assert 0 < launcher._LauncherFx.SPEED < launcher._LauncherFx.STEP_PX
+    assert launcher.KPI_POLL_S > 0
+    assert launcher.PAD == 16 and launcher.RIGHT == launcher.LAUNCHER_W - launcher.PAD
 
 
 # --------------------------------------------------------------------------- assets
@@ -144,11 +164,11 @@ def test_launcher_background_asset_is_valid_dark_watermark():
 def test_make_launcher_assets_script_keeps_logo_low_opacity():
     script = (REPO / "scripts" / "make_launcher_assets.py").read_text(encoding="utf-8")
     assert "LOGO_OPACITY = 0.085" in script
-    assert "(740, 540)" in script or "W, H = 740, 540" in script
+    assert "(420, 760)" in script or "W, H = 420, 760" in script
     assert "launcher_bg.png" in script
 
 
-# --------------------------------------------------------------------------- traductions v1.2.0
+# --------------------------------------------------------------------------- traductions v1.3.0
 def test_new_ui_keys_exist_in_both_languages():
     fr = launcher.TRANSLATIONS["fr"]
     en = launcher.TRANSLATIONS["en"]
@@ -159,6 +179,40 @@ def test_new_ui_keys_exist_in_both_languages():
         "chip_live",
         "no_autostart_note",
         "footer_local",
+        # widget KPI (concept A)
+        "hdr_sub",
+        "pin_tip",
+        "kpi_kicker_idle",
+        "kpi_kicker_real",
+        "kpi_kicker_sim",
+        "kpi_status_online",
+        "kpi_status_mt5_off",
+        "kpi_status_paused",
+        "kpi_status_killed",
+        "kpi_day_pnl",
+        "kpi_cent_prefix",
+        "kpi_reading",
+        "kpi_ago",
+        "tile_winrate",
+        "tile_sharpe",
+        "tile_drawdown",
+        "tile_positions",
+        "tile_waiting",
+        "kpi_no_deals",
+        "kpi_winrate_sub",
+        "kpi_sharpe_sub",
+        "kpi_sharpe_min",
+        "kpi_dd_sub",
+        "kpi_pos_sub",
+        "kpi_equity_label",
+        "kpi_live",
+        "kpi_range",
+        "kpi_last",
+        "kpi_empty_equity",
+        "mode_sim_title",
+        "mode_sim_sub",
+        "mode_real_title",
+        "mode_real_sub",
     ):
         assert key in fr and key in en, key
     assert fr["card_sim_title"] == "Démarrer en simulation"
@@ -167,11 +221,12 @@ def test_new_ui_keys_exist_in_both_languages():
 
 
 # --------------------------------------------------------------------------- invariants UI
-def test_gui_uses_canvas_theme_fx_and_background():
+def test_gui_uses_canvas_theme_kpi_and_background():
     src = inspect.getsource(launcher._run_gui)
     assert "tk.Canvas" in src
     assert "launcher_bg.png" in src
-    assert "_LauncherFx(" in src
+    assert "_fetch_kpi" in src
+    assert "KPI_POLL_S" in src
     assert "_CanvasButton(" in src
     assert "ANIM_MS" in src
     # plus de Frame/Button Tk classiques : toute la surface est dessinee sur le canvas
@@ -189,6 +244,6 @@ def test_check_reports_background_asset(tmp_path, monkeypatch):
     monkeypatch.delenv("MSB_FRONTEND_DIR", raising=False)
     launcher.main(["--check", "--lang", "fr", "--data-dir", str(tmp_path / "data"), "--check-json", str(out)])
     payload = json.loads(out.read_text(encoding="utf-8"))
-    assert payload["version"] == "1.2.0"
+    assert payload["version"] == "1.3.0"
     assert payload["assets_ok"] is True
     assert payload["background_ok"] is True

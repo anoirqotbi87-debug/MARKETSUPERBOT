@@ -1,4 +1,4 @@
-# MarketSuperBot 1.2.0 — Installation & langues (FR / EN)
+# MarketSuperBot 1.3.0 — Installation & langues (FR / EN)
 
 ## Contenu de ce dossier / Folder contents
 
@@ -7,11 +7,12 @@
 - `SHA256SUMS.txt` — empreintes SHA-256 des deux fichiers ci-dessus.
 - `GUIDE_INSTALLATION_FR-EN.md` — ce guide.
 
-> Nouveauté 1.2.0 : nouvelle fenêtre de démarrage assortie au thème sombre du dashboard (logo en filigrane,
-> boutons animés, série de bougies animée), choix **FR / EN** intégré et version 1.2.0 de l'application.
-> Comme depuis la 1.1.1, la fenêtre vous demande **à chaque lancement** de choisir le mode (Simulation ou
-> Compte réel MT5) : rien ne démarre automatiquement et le mode réel n'est jamais lancé sans votre clic et
-> une confirmation.
+> Nouveauté 1.3.0 : la fenêtre de démarrage devient un **widget vertical** assorti au thème sombre du dashboard
+> (420 × 760). Une fois le bot lancé, il affiche les **KPI en temps réel** : Winrate, Sharpe 30 j, drawdown max,
+> positions ouvertes et courbe d'équité animée (alimentés par l'endpoint local en lecture seule `/api/kpi`, protégé
+> par le jeton local). Les boutons de mode sont compacts et toujours explicites : **Simulation** ou **Compte réel**.
+> Comme depuis la 1.1.1, la fenêtre vous demande **à chaque lancement** de choisir le mode : rien ne démarre
+> automatiquement et le mode réel n'est jamais lancé sans votre clic et une confirmation.
 
 > Configuration requise / Requirements : Windows 10 ou 11 (64 bits) ; MetaTrader 5 (terminal Windows) pour le mode réel uniquement.
 
@@ -28,8 +29,8 @@
 ### Lancer
 1. Mode réel uniquement : ouvrez **MetaTrader 5** et connectez-vous à votre compte, laissez-le ouvert. Le bot ne demande ni mot de passe ni identifiant : il utilise la session MT5 déjà ouverte.
 2. Double-cliquez sur **MarketSuperBot**.
-3. Dans la fenêtre, choisissez à chaque lancement : **Démarrer en simulation** (aucun ordre réel) ou **Démarrer avec mon compte MT5 connecté (réel)** (confirmation toujours demandée). Aucun mode ne démarre tout seul.
-4. Le dashboard s'ouvre dans le navigateur sur `http://127.0.0.1:8000/` (ou le premier port libre). Laissez la fenêtre MarketSuperBot ouverte : elle maintient le bot en marche.
+3. Dans le widget, choisissez à chaque lancement : **Simulation** (aucun ordre réel) ou **Compte réel** (MT5 connecté, ordres réels — confirmation toujours demandée). Aucun mode ne démarre tout seul. Le widget affiche ensuite les KPI en temps réel (winrate, Sharpe 30 j, drawdown max, positions ouvertes, équité).
+4. Le dashboard s'ouvre dans le navigateur sur `http://127.0.0.1:8000/` (ou le premier port libre). Laissez le widget MarketSuperBot ouvert : il maintient le bot en marche.
 
 ### Changer de langue à tout moment
 - **Fenêtre MarketSuperBot** : boutons **FR / EN** en haut à droite. La fenêtre change immédiatement de langue et le dashboard s'ouvre dans la langue choisie (`?lang=fr` ou `?lang=en`).
@@ -61,8 +62,8 @@ Paramètres Windows → Applications → MarketSuperBot → Désinstaller. Les d
 ### Run
 1. Live mode only: open **MetaTrader 5** and log in to your account, leave it open. The bot never asks for your login or password: it uses the MT5 session already open.
 2. Double-click **MarketSuperBot**.
-3. In the window, choose **every time you launch it**: **Start in simulation** (no real order) or **Start with my connected MT5 account (live)** (confirmation always required). No mode ever starts by itself.
-4. The dashboard opens in your browser at `http://127.0.0.1:8000/` (or the first free port). Keep the MarketSuperBot window open: it keeps the bot running.
+3. In the widget, choose **every time you launch it**: **Simulation** (no real order) or **Live account** (MT5 connected, real orders — confirmation always required). No mode ever starts by itself. The widget then shows live KPIs (win rate, 30-day Sharpe, max drawdown, open positions, equity).
+4. The dashboard opens in your browser at `http://127.0.0.1:8000/` (or the first free port). Keep the MarketSuperBot widget open: it keeps the bot running.
 
 ### Change language at any time
 - **MarketSuperBot window**: **FR / EN** buttons at the top right. The window switches immediately and the dashboard opens in the chosen language (`?lang=fr` or `?lang=en`).

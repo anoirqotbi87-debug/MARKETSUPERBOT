@@ -72,6 +72,22 @@ class TelemetryProvider(ABC):
         """Journal des decisions de scan (vide par defaut sur les providers sans orchestrateur)."""
         return empty_scanner_snapshot()
 
+    def get_bot_magic(self) -> int:
+        """Magic number du bot (0 si inconnu : les deals ne sont alors pas attribuables)."""
+        try:
+            return int(getattr(getattr(self, "_config", None), "magic_number", 0) or 0)
+        except (TypeError, ValueError):
+            return 0
+
+    async def get_history_deals(self, days: int = 30) -> list | None:
+        """Historique des deals (None si le provider ne l'expose pas). Lecture seule."""
+        return None
+
+    @property
+    def kpi_source(self) -> str:
+        """Origine des KPI exposee par /api/kpi : 'real' ou 'simulation'."""
+        return "simulation"
+
     @abstractmethod
     def get_logs(self, count: int) -> list[LogEntry]:
         pass
