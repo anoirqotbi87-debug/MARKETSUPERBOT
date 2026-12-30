@@ -452,6 +452,17 @@ class RiskManager:
             return sl_points * spec.point * spec.trade_contract_size
         return 0.0
 
+    def _min_lot_risk_cap(self, account: AccountState, converter: CentConverter) -> float:
+        """Plafond de perte (devise du compte) tolere pour le lot minimum hors budget.
+
+        ``risk_min_lot_max_pct`` exprime en % de l'equity ; 0 (defaut) = politique desactivee.
+        """
+        pct = float(getattr(self.s, "risk_min_lot_max_pct", 0.0) or 0.0)
+        equity = float(getattr(account, "equity", 0.0) or 0.0)
+        if pct <= 0 or not math.isfinite(pct) or equity <= 0:
+            return 0.0
+        return converter.risk_amount(equity, pct, None)
+
     def max_open_positions_limit(self) -> int:
         """Plafond total effectif (dynamique 3 x symboles actifs si active, sinon valeur fixe)."""
         effective = getattr(self.s, "effective_max_open_positions", None)
@@ -546,13 +557,42 @@ class RiskManager:
             return RiskDecision(allowed=False, reasons=["loss_per_lot_zero"], risk_amount=risk_amount)
         raw_lots = risk_amount / lpl
         vol, status = normalize_volume(raw_lots, spec.volume_min, spec.volume_max, spec.volume_step, max_allowed=min(spec.volume_max, self.s.max_strategy_lots))
+        budget = risk_amount
+        min_lot_policy: float | None = None
         if status == "below_min":
             if self.s.allow_min_lot_override:
                 vol = spec.volume_min
                 if vol > self.s.max_strategy_lots + 1e-12:
                     return RiskDecision(allowed=False, reasons=["min_lot_exceeds_strategy_cap"], volume=vol, risk_amount=risk_amount, loss_per_lot=lpl)
             else:
-                return RiskDecision(allowed=False, reasons=[f"volume_below_min raw={raw_lots:.4f} min={spec.volume_min}"], risk_amount=risk_amount, loss_per_lot=lpl)
+                # Politique lot minimum plafonnee (risk_min_lot_max_pct, 0 = desactivee) :
+                # hors budget nominal, accepter le lot minimum du broker tant que sa perte
+                # stressee (SL + spread + gap + commission) reste sous le plafond en % equity.
+                min_lot_cap = self._min_lot_risk_cap(account, converter)
+                if min_lot_cap <= 0:
+                    return RiskDecision(allowed=False, reasons=[f"volume_below_min raw={raw_lots:.4f} min={spec.volume_min}"], risk_amount=risk_amount, loss_per_lot=lpl)
+                vol = spec.volume_min
+                if vol > self.s.max_strategy_lots + 1e-12:
+                    return RiskDecision(allowed=False, reasons=["min_lot_exceeds_strategy_cap"], volume=vol, risk_amount=risk_amount, loss_per_lot=lpl)
+                min_lot_stress = self.conservative_execution_stress(
+                    risk_amount=min_lot_cap,
+                    sl_points=sl_pts,
+                    spread_points=effective_spread,
+                    gap_points=gap,
+                    commission_per_lot=commission,
+                    volume=vol,
+                    point_value_per_lot=lpl / sl_pts if sl_pts > 0 else 0.0,
+                )
+                if min_lot_stress["budget_exceeded"]:
+                    return RiskDecision(
+                        allowed=False,
+                        reasons=[f"min_lot_risk_exceeds_cap stressed={min_lot_stress['stressed_loss_estimate']:.2f} cap={min_lot_cap:.2f}"],
+                        volume=vol,
+                        risk_amount=risk_amount,
+                        loss_per_lot=lpl,
+                    )
+                budget = min_lot_cap
+                min_lot_policy = min_lot_stress["stressed_loss_estimate"]
         if account.trade_mode == TradeMode.REAL and account.is_cent:
             if vol > self.s.real_cent_max_lot + 1e-12:
                 vol = self.s.real_cent_max_lot
@@ -562,8 +602,8 @@ class RiskManager:
         if vol <= 0 or vol < spec.volume_min - 1e-12:
             return RiskDecision(allowed=False, reasons=["volume_below_min"], volume=vol, risk_amount=risk_amount, loss_per_lot=lpl)
         nominal_loss = lpl * vol
-        if nominal_loss > risk_amount + 1e-9:
-            reason = "min_lot_risk_exceeds_budget" if status == "below_min" and self.s.allow_min_lot_override else "risk_budget_exceeded"
+        if nominal_loss > budget + 1e-9:
+            reason = "min_lot_risk_exceeds_budget" if status == "below_min" and (self.s.allow_min_lot_override or min_lot_policy is not None) else "risk_budget_exceeded"
             return RiskDecision(allowed=False, reasons=[reason], volume=vol, risk_amount=risk_amount, loss_per_lot=lpl)
         asset_class = classify_symbol(req.symbol)
         total_lots = sum(float(p.volume) for p in positions if classify_symbol(p.symbol) == asset_class)
@@ -571,7 +611,7 @@ class RiskManager:
             return RiskDecision(allowed=False, reasons=[f"max_total_lots {total_lots + vol:.2f} > {self.s.max_total_lots}"], volume=vol, risk_amount=risk_amount, loss_per_lot=lpl)
         point_value_per_lot = lpl / sl_pts if sl_pts > 0 else 0.0
         stress = self.conservative_execution_stress(
-            risk_amount=risk_amount,
+            risk_amount=budget,
             sl_points=sl_pts,
             spread_points=effective_spread,
             gap_points=gap,
@@ -580,7 +620,7 @@ class RiskManager:
             point_value_per_lot=point_value_per_lot,
         )
         if stress["budget_exceeded"]:
-            return RiskDecision(allowed=False, reasons=[f"risk_budget_exceeded stressed={stress['stressed_loss_estimate']:.2f} budget={risk_amount:.2f}"], volume=vol, risk_amount=risk_amount, loss_per_lot=lpl)
+            return RiskDecision(allowed=False, reasons=[f"risk_budget_exceeded stressed={stress['stressed_loss_estimate']:.2f} budget={budget:.2f}"], volume=vol, risk_amount=risk_amount, loss_per_lot=lpl)
         try:
             margin_value = float(margin_estimate)
         except (TypeError, ValueError):
@@ -602,7 +642,10 @@ class RiskManager:
             from src.brokers.mt5_exness.normalize import sl_tp_prices
             _sl, tp_price = sl_tp_prices(req.side.value, req.entry_price, sl_pts, tp_pts, spec)
             dec.estimated_profit_at_tp = estimate_pnl_at_price(req.side.value, req.entry_price, tp_price, vol, spec)
-        dec.reasons = ["ok", f"risk={risk_amount:.2f} {account.currency} loss_per_lot={lpl:.2f} raw={raw_lots:.4f}"]
+        if min_lot_policy is not None:
+            dec.reasons = ["ok", f"risk={risk_amount:.2f} {account.currency} loss_per_lot={lpl:.2f} raw={raw_lots:.4f} min_lot_policy=true cap={budget:.2f} stressed={min_lot_policy:.2f}"]
+        else:
+            dec.reasons = ["ok", f"risk={risk_amount:.2f} {account.currency} loss_per_lot={lpl:.2f} raw={raw_lots:.4f}"]
         return dec
 
     def evaluate_levels_modify(self, position, new_sl: float | None, new_tp: float | None, spec, account: AccountState | None = None, current_price: float | None = None) -> RiskDecision:

@@ -51,6 +51,12 @@ class Settings(BaseSettings):
     max_spread_points_crypto: int | None = Field(default=None, ge=0, le=100000)
     max_strategy_lots: float = Field(default=0.10, gt=0, le=1000.0)
     allow_min_lot_override: bool = False
+    # Politique lot minimum plafonnee : quand le budget de risque (% equity) est trop
+    # petit pour le lot minimum du broker, accepter quand meme ce lot minimum tant que
+    # sa perte STRESSEE (SL + spread + gap + commission) reste sous ce plafond en % de
+    # l'equity. 0 = desactivee (comportement par defaut inchange). Sans effet quand
+    # allow_min_lot_override est actif (regle historique : lot minimum dans le budget).
+    risk_min_lot_max_pct: float = Field(default=0.0, ge=0.0, le=10.0)
     stop_loss_points: int = Field(default=150, ge=1)
     take_profit_points: float = Field(default=300, ge=1)
     sl_tp_profile: str = "AUTO"
