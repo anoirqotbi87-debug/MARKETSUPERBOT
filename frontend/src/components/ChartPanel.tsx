@@ -60,6 +60,7 @@ export function ChartPanel() {
   const lastCandleDataRef = useRef<Array<{ time: UTCTimestamp; open: number; high: number; low: number; close: number }>>([]);
   const prevSymbolRef = useRef<string>('');
   const prevCandleLenRef = useRef<number>(0);
+  const equityShownRef = useRef(false);
   const dragRef = useRef<{ ticket: number; kind: 'sl' | 'tp'; startPrice: number; currentPrice: number } | null>(null);
 
   const selectedSymbol = useTelemetryStore((s) => s.selectedSymbol);
@@ -304,15 +305,30 @@ export function ChartPanel() {
     }
   }, [symbolCandles, symbolSignals, showMlMarkers, selectedSymbol]);
 
-  // Courbe d'équité
+  // Courbe d'équité : série alimentée uniquement en mode « équité ». En mode chandeliers elle est vidée,
+  // sinon ses timestamps (~3,6 jours pour 859 points) étendent l'échelle de temps partagée et fitContent()
+  // comprime les 200 bougies du symbole dans une mince bande à droite (fond noir + volume seulement).
   useEffect(() => {
     const series = equitySeriesRef.current;
-    if (!series || equityCurve.length === 0) return;
+    const chart = chartRef.current;
+    if (!series || !chart) return;
+    if (chartType !== 'equity' || equityCurve.length === 0) {
+      series.setData([]);
+      if (equityShownRef.current) {
+        equityShownRef.current = false;
+        if (chartType !== 'equity') chart.timeScale().fitContent();
+      }
+      return;
+    }
     const lastCandleTime = symbolCandles.length > 0 ? symbolCandles[symbolCandles.length - 1].time : Math.floor(Date.now() / 1000);
     const tfSeconds = TF_SECONDS[selectedTimeframe] ?? 300;
     const t0 = lastCandleTime - equityCurve.length * tfSeconds;
     series.setData(equityCurve.map((value, i) => ({ time: (t0 + i * tfSeconds) as UTCTimestamp, value })));
-  }, [equityCurve, symbolCandles, selectedTimeframe]);
+    if (!equityShownRef.current) {
+      equityShownRef.current = true;
+      chart.timeScale().fitContent();
+    }
+  }, [chartType, equityCurve, symbolCandles, selectedTimeframe]);
 
   useEffect(() => {
     if (!candleSeriesRef.current || !equitySeriesRef.current) return;
