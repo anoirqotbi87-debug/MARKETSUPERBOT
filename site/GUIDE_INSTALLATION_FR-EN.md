@@ -1,4 +1,4 @@
-# MarketSuperBot 1.5.0 — Installation & langues (FR / EN)
+# MarketSuperBot 1.5.1 — Installation & langues (FR / EN)
 
 ## Contenu de ce dossier / Folder contents
 
@@ -6,6 +6,9 @@
 - `MarketSuperBot-Portable.zip` — version portable : décompressez, ouvrez le dossier `MarketSuperBot-Portable` et lancez `MarketSuperBot.exe`.
 - `SHA256SUMS.txt` — empreintes SHA-256 des deux fichiers ci-dessus.
 - `GUIDE_INSTALLATION_FR-EN.md` — ce guide.
+
+> Nouveauté 1.5.1 : le témoin de statut devient **vert quand le compte réel est connecté** ("En ligne · MT5 connecté") —
+> l'orange/ambre est désormais réservé aux états à surveiller : connexion en cours, MT5 non connecté, bot en pause.
 
 > Nouveauté 1.5.0 : la fenêtre du widget devient **sans cadre** (fini le bandeau gris de Windows) :
 > barre supérieure personnalisée pour **déplacer** la fenêtre (glisser sur le haut), avec boutons compacts
@@ -69,6 +72,9 @@ Paramètres Windows → Applications → MarketSuperBot → Désinstaller. Les d
 ---
 
 ## English
+
+> What's new in 1.5.1: the status light turns **green when the live account is connected** ("Online · MT5 connected") —
+> amber is now reserved for states to watch: connecting, MT5 not connected, bot paused.
 
 > What's new in 1.5.0: the widget window is now **frameless** (no more grey Windows title bar):
 > a custom top bar lets you **drag** the window (grab the top area), with compact **Minimize** and **Close**
