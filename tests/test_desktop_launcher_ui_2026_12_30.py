@@ -1,4 +1,4 @@
-"""Tests de la refonte UI du lanceur Windows (widget KPI vertical, v1.3.0).
+"""Tests de la refonte UI du lanceur Windows (widget KPI vertical v1.3.0, controle de mise a jour v1.4.0).
 
 Couvre : theme du dashboard, helpers de dessin (couleurs, coins arrondis, format
 numerique francais, icones vectorielles), asset de fond vertical (logo en filigrane),
@@ -20,13 +20,13 @@ REPO = DESKTOP.parent
 
 
 # --------------------------------------------------------------------------- version
-def test_version_1_3_0_is_consistent_everywhere():
-    assert launcher.APP_VERSION == "1.3.0"
+def test_version_1_4_0_is_consistent_everywhere():
+    assert launcher.APP_VERSION == "1.4.0"
     iss = (DESKTOP / "installer.iss").read_text(encoding="utf-8")
-    assert '#define MyAppVersion "1.3.0"' in iss
+    assert '#define MyAppVersion "1.4.0"' in iss
     wf = (DESKTOP / "release-windows.workflow.yml").read_text(encoding="utf-8")
-    assert 'default: "1.3.0"' in wf
-    assert '$version = "1.3.0"' in wf
+    assert 'default: "1.4.0"' in wf
+    assert '$version = "1.4.0"' in wf
 
 
 # --------------------------------------------------------------------------- theme dashboard
@@ -213,6 +213,10 @@ def test_new_ui_keys_exist_in_both_languages():
         "mode_sim_sub",
         "mode_real_title",
         "mode_real_sub",
+        # verification de mise a jour (v1.4)
+        "update_available",
+        "update_tip",
+        "update_title",
     ):
         assert key in fr and key in en, key
     assert fr["card_sim_title"] == "Démarrer en simulation"
@@ -244,6 +248,6 @@ def test_check_reports_background_asset(tmp_path, monkeypatch):
     monkeypatch.delenv("MSB_FRONTEND_DIR", raising=False)
     launcher.main(["--check", "--lang", "fr", "--data-dir", str(tmp_path / "data"), "--check-json", str(out)])
     payload = json.loads(out.read_text(encoding="utf-8"))
-    assert payload["version"] == "1.3.0"
+    assert payload["version"] == "1.4.0"
     assert payload["assets_ok"] is True
     assert payload["background_ok"] is True
