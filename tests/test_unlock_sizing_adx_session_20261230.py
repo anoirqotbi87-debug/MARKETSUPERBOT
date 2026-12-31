@@ -208,10 +208,10 @@ def test_launcher_env_unlocks_adx_session_spreads_and_sizing(mode):
     env = _parse(launcher.build_env_text(mode, 8000, TOKEN, None))
     assert env["SIGNAL_SESSION_START_HOUR"] == "0"
     assert env["SIGNAL_SESSION_END_HOUR"] == "24"
-    assert env["SIGNAL_ADX_MIN"] == "15"
+    assert env["SIGNAL_ADX_MIN"] == "20"
     assert env["MAX_SPREAD_POINTS"] == "20"
     assert env["MAX_SPREAD_POINTS_METALS"] == "300"
-    assert env["MAX_SPREAD_POINTS_CRYPTO"] == "700"
+    assert env["MAX_SPREAD_POINTS_CRYPTO"] == "500"
     assert env["RISK_PER_TRADE_PCT"] == "0.5"
     assert env["ALLOW_MIN_LOT_OVERRIDE"] == "false"
     assert env["RISK_MIN_LOT_MAX_PCT"] == "1.6"
@@ -241,10 +241,10 @@ def test_launcher_env_keeps_all_guardrails(tmp_path, monkeypatch):
     s = Settings(_env_file=str(env_file))
 
     assert (s.signal_session_start_hour, s.signal_session_end_hour) == (0, 24)
-    assert s.signal_adx_min == 15.0
+    assert s.signal_adx_min == 20.0
     assert s.max_spread_for_symbol("EURUSD") == 20
     assert s.max_spread_for_symbol("XAUUSD") == 300
-    assert s.max_spread_for_symbol("BTCUSD") == 700
+    assert s.max_spread_for_symbol("BTCUSD") == 500
     assert s.risk_per_trade_pct == 0.5
     assert s.risk_min_lot_max_pct == 1.6
     assert s.allow_min_lot_override is False
@@ -257,6 +257,6 @@ def test_launcher_env_keeps_all_guardrails(tmp_path, monkeypatch):
     assert s.account_kill_equity_drop_pct == 50.0
     assert s.signal_h1_trend_filter is True
     assert s.loss_cooldown_minutes == 15
-    assert s.max_open_positions_auto is True and s.max_positions_per_symbol == 3
+    assert s.max_open_positions_auto is True and s.max_positions_per_symbol == 1
     assert s.max_total_lots == 0.75 and s.max_strategy_lots == 0.10
     assert s.signal_max_spread_atr_pct == 0.0
