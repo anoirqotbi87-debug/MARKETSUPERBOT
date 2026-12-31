@@ -211,7 +211,7 @@ def test_launcher_env_unlocks_adx_session_spreads_and_sizing(mode):
     assert env["SIGNAL_ADX_MIN"] == "20"
     assert env["MAX_SPREAD_POINTS"] == "20"
     assert env["MAX_SPREAD_POINTS_METALS"] == "300"
-    assert env["MAX_SPREAD_POINTS_CRYPTO"] == "500"
+    assert env["MAX_SPREAD_POINTS_CRYPTO"] == "650"
     assert env["RISK_PER_TRADE_PCT"] == "0.5"
     assert env["ALLOW_MIN_LOT_OVERRIDE"] == "false"
     assert env["RISK_MIN_LOT_MAX_PCT"] == "1.6"
@@ -244,7 +244,7 @@ def test_launcher_env_keeps_all_guardrails(tmp_path, monkeypatch):
     assert s.signal_adx_min == 20.0
     assert s.max_spread_for_symbol("EURUSD") == 20
     assert s.max_spread_for_symbol("XAUUSD") == 300
-    assert s.max_spread_for_symbol("BTCUSD") == 500
+    assert s.max_spread_for_symbol("BTCUSD") == 650
     assert s.risk_per_trade_pct == 0.5
     assert s.risk_min_lot_max_pct == 1.6
     assert s.allow_min_lot_override is False

@@ -1,7 +1,7 @@
 """Profil d'essai 15 jours (31/12/2026 -> 15/01/2027) genere par le lanceur.
 
 Le lot reste conservateur : ADX 20 (valide par le backtest combine 24 h), une seule
-position par symbole et plafond spread crypto 500 pts. Aucun garde-fou de risque
+position par symbole et plafond spread crypto 650 pts. Aucun garde-fou de risque
 n'est releve ; le reste du template (H1, SL 2,5 ATR, TP 3,0, session 0-24, ML 0,62)
 est conserve.
 """
@@ -31,7 +31,7 @@ def test_launcher_trial_profile_values(mode):
     env = _parse(launcher.build_env_text(mode, 8000, TOKEN, None))
     assert env["SIGNAL_ADX_MIN"] == "20"
     assert env["MAX_POSITIONS_PER_SYMBOL"] == "1"
-    assert env["MAX_SPREAD_POINTS_CRYPTO"] == "500"
+    assert env["MAX_SPREAD_POINTS_CRYPTO"] == "650"
     # Parametres conserves pendant l'essai.
     assert env["SIGNAL_H1_TREND_FILTER"] == "true"
     assert env["SIGNAL_ATR_SL_MULT"] == "2.5"
@@ -70,7 +70,7 @@ def test_trial_profile_loads_in_settings(tmp_path, monkeypatch):
     s = Settings(_env_file=str(env_file))
     assert s.signal_adx_min == 20.0
     assert s.max_positions_per_symbol == 1
-    assert s.max_spread_for_symbol("BTCUSD") == 500
+    assert s.max_spread_for_symbol("BTCUSD") == 650
     assert s.signal_h1_trend_filter is True
     assert s.signal_atr_sl_mult == 2.5
     assert s.signal_atr_tp_mult == 3.0

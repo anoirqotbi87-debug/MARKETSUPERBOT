@@ -21,13 +21,13 @@ REPO = DESKTOP.parent
 
 
 # --------------------------------------------------------------------------- version
-def test_version_1_5_5_is_consistent_everywhere():
-    assert launcher.APP_VERSION == "1.5.5"
+def test_version_1_5_6_is_consistent_everywhere():
+    assert launcher.APP_VERSION == "1.5.6"
     iss = (DESKTOP / "installer.iss").read_text(encoding="utf-8")
-    assert '#define MyAppVersion "1.5.5"' in iss
+    assert '#define MyAppVersion "1.5.6"' in iss
     wf = (DESKTOP / "release-windows.workflow.yml").read_text(encoding="utf-8")
-    assert 'default: "1.5.5"' in wf
-    assert '$version = "1.5.5"' in wf
+    assert 'default: "1.5.6"' in wf
+    assert '$version = "1.5.6"' in wf
 
 
 # --------------------------------------------------------------------------- theme dashboard
@@ -275,7 +275,7 @@ def test_check_reports_background_asset(tmp_path, monkeypatch):
     monkeypatch.delenv("MSB_FRONTEND_DIR", raising=False)
     launcher.main(["--check", "--lang", "fr", "--data-dir", str(tmp_path / "data"), "--check-json", str(out)])
     payload = json.loads(out.read_text(encoding="utf-8"))
-    assert payload["version"] == "1.5.5"
+    assert payload["version"] == "1.5.6"
     assert payload["assets_ok"] is True
     assert payload["background_ok"] is True
 # --------------------------------------------------------------------------- fenetre sans cadre (v1.5.0)

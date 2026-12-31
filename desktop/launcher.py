@@ -49,7 +49,7 @@ import webbrowser
 from pathlib import Path
 
 APP_NAME = "MarketSuperBot"
-APP_VERSION = "1.5.5"
+APP_VERSION = "1.5.6"
 DEFAULT_PORT = 8000
 HEALTH_TIMEOUT_S = 180.0
 KPI_POLL_S = 1.2
@@ -577,7 +577,7 @@ def build_env_text(mode: str, port: int, token: str, mt5_path: str | None) -> st
         "MAX_MARGIN_USAGE_PCT=30.0",
         "MAX_SPREAD_POINTS=20",
         "MAX_SPREAD_POINTS_METALS=300",
-        "MAX_SPREAD_POINTS_CRYPTO=500",
+        "MAX_SPREAD_POINTS_CRYPTO=650",
         "MAX_STRATEGY_LOTS=0.10",
         "ALLOW_MIN_LOT_OVERRIDE=false",
         "RISK_MIN_LOT_MAX_PCT=1.6",
