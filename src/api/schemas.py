@@ -281,6 +281,8 @@ class HealthResponse(BaseModel):
     running: bool = False
     kill_switch: bool = False
     dry_run: bool = True
+    paused: bool = False
+    bot_state: str | None = None
 
 
 class TradeResponse(BaseModel):

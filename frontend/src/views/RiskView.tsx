@@ -6,6 +6,7 @@ import { LEVEL_STYLES, cn, formatSigned, formatUtcDateTime, formatUtcTime } from
 import { tf, tr } from '@/lib/i18n';
 import { computeRiskBases } from '@/lib/risk';
 import { CollapsibleSection, SectionControls } from '@/components/CollapsibleSection';
+import { ResetConsecutiveLossesModal } from '@/components/ResetConsecutiveLossesModal';
 
 const RISK_SECTION_IDS = ['risk-main', 'risk-thresholds', 'risk-history'];
 
@@ -269,6 +270,7 @@ export function RiskView() {
   const config = useTelemetryStore((s) => s.config);
   const logs = useTelemetryStore((s) => s.logs);
   const [resetOpen, setResetOpen] = useState(false);
+  const [consecResetOpen, setConsecResetOpen] = useState(false);
 
   const dailyDd = account?.daily_drawdown_pct ?? null;
   const maxDd = account?.max_drawdown_pct ?? null;
@@ -319,6 +321,12 @@ export function RiskView() {
     value === null || value === undefined ? '—' : `${value.toFixed(2)}${currency ? ` ${currency}` : ''}`;
 
   const killActive = Boolean(health?.kill_switch) || health?.bot_state === 'KILL_SWITCH_ACTIVE';
+  const lossGateActive =
+    !killActive &&
+    botConsecutive !== null &&
+    botConsecutiveThreshold !== null &&
+    botConsecutiveThreshold > 0 &&
+    botConsecutive >= botConsecutiveThreshold;
   const killReason = health?.kill_reason ?? null;
   const killReasonLabel = killReason ? tr(KILL_REASON_LABELS[killReason] ?? killReason) : null;
 
@@ -423,6 +431,17 @@ export function RiskView() {
         defaultOpen
         actions={
           <>
+            {lossGateActive && (
+              <button
+                type="button"
+                onClick={() => setConsecResetOpen(true)}
+                className="inline-flex items-center gap-1.5 rounded-md px-2.5 h-7 text-xs font-semibold border bg-warn/15 text-warn border-warn/40 hover:bg-warn/25 whitespace-nowrap"
+                title={tr('Réinitialiser le compteur de SL consécutifs (gel des entrées, sans kill-switch)')}
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">{tr('Réinitialiser SL consécutifs')}</span>
+              </button>
+            )}
             <button
               type="button"
               onClick={() => setResetOpen(true)}
@@ -875,6 +894,7 @@ export function RiskView() {
         </span>
       </div>
       {resetOpen && <ResetRiskModal onClose={() => setResetOpen(false)} />}
+      {consecResetOpen && <ResetConsecutiveLossesModal onClose={() => setConsecResetOpen(false)} />}
     </div>
   );
 }

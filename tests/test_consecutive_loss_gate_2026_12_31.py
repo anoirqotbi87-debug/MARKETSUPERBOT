@@ -475,3 +475,131 @@ def test_consec_reset_ts_invalid_fails_closed(tmp_path):
     bad = RiskManager(settings, state_path=str(path))
     assert bad._state_error is True
     assert bad.update_day(account) is False
+
+
+# --- Reset cible du compteur SL consecutifs (sans kill-switch) -----------------
+
+
+def test_reset_consecutive_losses_clears_gate_without_touching_anchors_or_kill(tmp_path):
+    path = tmp_path / "risk.json"
+    settings = _guard_settings()
+    risk = RiskManager(settings, state_path=str(path))
+    account = _account(1000.0)
+    risk.update_day(account)
+    risk.update_day(_account(950.0))
+    risk.update_bot_day(-60.0, consecutive_losses=6)
+    risk.bot_loss_gate = True
+    start_before = risk.day_start_equity
+    peak_before = risk.peak_equity
+    before = time.time()
+
+    out = risk.reset_consecutive_losses()
+
+    assert out["bot_consecutive_losses"] == 0
+    assert out["bot_loss_gate"] is False
+    assert out["bot_consec_reset_ts"] >= before
+    assert out["kill_switch"] is False
+    assert risk.bot_consecutive_losses == 0
+    assert risk.bot_loss_gate is False
+    assert risk.bot_consec_reset_ts >= before
+    assert risk.bot_guard_verdict() is None
+    # Les ancres et le kill-switch ne sont pas modifies par ce reset cible.
+    assert risk.day_start_equity == start_before
+    assert risk.peak_equity == peak_before
+    assert risk.kill_switch is False and risk.kill_reason is None
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    assert payload["bot_consec_reset_ts"] >= before
+    assert payload["day_start_equity"] == start_before
+    assert payload["peak_equity"] == peak_before
+
+
+def test_reset_consecutive_losses_keeps_active_kill_switch(tmp_path):
+    path = tmp_path / "risk.json"
+    settings = _guard_settings()
+    risk = RiskManager(settings, state_path=str(path))
+    risk.update_day(_account(1000.0))
+    risk.update_bot_day(-60.0, consecutive_losses=6)
+    risk.bot_loss_gate = True
+    risk.activate_kill("bot_consecutive_losses")
+
+    out = risk.reset_consecutive_losses()
+
+    assert out["bot_consecutive_losses"] == 0
+    assert out["bot_loss_gate"] is False
+    assert out["kill_switch"] is True
+    assert risk.kill_switch is True
+    assert risk.kill_reason == "bot_consecutive_losses"
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    assert payload["kill_switch"] is True
+    assert payload["kill_reason"] == "bot_consecutive_losses"
+
+
+def test_refresh_after_targeted_consecutive_reset_counts_only_new_closes():
+    settings = _guard_settings()
+    risk = RiskManager(settings, state_path=None)
+    epoch = _epoch_today()
+    deals = [_deal(MAGIC, "OUT", -10.0, when=epoch + 10 + i) for i in range(4)]
+    account = _account()
+    orch = _orchestrator(settings, risk, _DealBroker(account, deals=deals))
+    risk.update_day(account)
+    asyncio.run(orch.refresh_state())
+    assert risk.bot_consecutive_losses == 4
+    assert risk.bot_guard_verdict() is not None
+
+    risk.reset_consecutive_losses()
+    asyncio.run(orch.refresh_state())
+    assert risk.bot_consecutive_losses == 0
+    assert risk.bot_guard_verdict() is None
+
+    t = risk.bot_consec_reset_ts
+    deals.extend([_deal(MAGIC, "OUT", -5.0, when=t + 1), _deal(MAGIC, "OUT", -5.0, when=t + 2)])
+    orch._bot_pnl_cache = None
+    asyncio.run(orch.refresh_state())
+    assert risk.bot_consecutive_losses == 2
+    assert risk.bot_guard_verdict() is None
+
+
+def test_reset_consecutive_losses_persists_and_restores_reset_ts(tmp_path):
+    path = tmp_path / "risk.json"
+    settings = _guard_settings()
+    risk = RiskManager(settings, state_path=str(path))
+    account = _account(1000.0)
+    risk.update_day(account)
+    risk.update_bot_day(-60.0, consecutive_losses=6)
+    risk.bot_loss_gate = True
+    ts = risk.reset_consecutive_losses()["bot_consec_reset_ts"]
+
+    again = RiskManager(settings, state_path=str(path))
+    again.update_day(account)
+    assert again.bot_consec_reset_ts == pytest.approx(ts)
+    assert again.bot_consecutive_losses == 0
+    assert again.bot_loss_gate is False
+
+
+def test_account_key_normalizes_currency_and_restores_blank_currency_state(tmp_path):
+    usd = _account(1000.0)
+    usd_key = RiskManager._account_key(usd)
+    for raw in ("", "   ", "usd", " USD "):
+        blank = SimpleNamespace(
+            login=usd.login,
+            server=usd.server,
+            currency=raw,
+            trade_mode=usd.trade_mode,
+            is_cent=usd.is_cent,
+        )
+        assert RiskManager._account_key(blank) == usd_key
+
+    path = tmp_path / "risk.json"
+    settings = _guard_settings()
+    first = RiskManager(settings, state_path=str(path))
+    first.update_day(usd)
+    assert first.day_start_equity == 1000.0
+
+    # Apres redemarrage, un snapshot dont la devise est videe transitoirement doit
+    # retrouver l'etat persiste (meme cle de compte) au lieu de repartir de zero.
+    blank_account = _account(900.0)
+    blank_account.currency = ""
+    restored = RiskManager(settings, state_path=str(path))
+    assert restored.update_day(blank_account) is False
+    assert restored._state_error is False
+    assert restored.day_start_equity == 1000.0

@@ -180,3 +180,79 @@ def test_health_single_snapshot(monkeypatch):
 
         assert response.status_code == 200
         assert len(reads) == 1
+
+
+def test_reset_consecutive_losses_route_requires_token_and_calls_provider(monkeypatch):
+    from src.api import routes as routes_mod
+
+    calls: list[int] = []
+
+    with _make_client(monkeypatch) as client:
+        baseline = routes_mod._provider
+
+        class _RecordingProvider(_DelegatingProvider):
+            async def control_reset_consecutive_losses(self):
+                calls.append(1)
+                return {
+                    "ok": True,
+                    "bot_consecutive_losses": 0,
+                    "bot_loss_gate": False,
+                    "bot_consec_reset_ts": 123.0,
+                    "kill_switch": False,
+                }
+
+        monkeypatch.setattr(routes_mod, "_provider", _RecordingProvider(baseline))
+
+        unauthorized = client.post("/api/control/reset-consecutive-losses")
+        response = client.post("/api/control/reset-consecutive-losses", headers=HEADERS)
+
+        assert unauthorized.status_code == 401
+        assert response.status_code == 200
+        assert calls == [1]
+        data = response.json()
+        assert data["ok"] is True
+        assert data["bot_consecutive_losses"] == 0
+        assert data["bot_loss_gate"] is False
+        assert data["kill_switch"] is False
+
+
+def test_reset_consecutive_losses_route_returns_503_when_provider_fails(monkeypatch):
+    from src.api import routes as routes_mod
+
+    with _make_client(monkeypatch) as client:
+        baseline = routes_mod._provider
+
+        class _FailingProvider(_DelegatingProvider):
+            async def control_reset_consecutive_losses(self):
+                return {"ok": False, "error": "boom"}
+
+        monkeypatch.setattr(routes_mod, "_provider", _FailingProvider(baseline))
+        response = client.post("/api/control/reset-consecutive-losses", headers=HEADERS)
+
+        assert response.status_code == 503
+
+
+def test_health_exposes_paused_bot_state_without_changing_running(monkeypatch):
+    from src.api import routes as routes_mod
+    from src.api.schemas import BotState, ExecutionMode, SystemHealth
+
+    with _make_client(monkeypatch) as client:
+        baseline = routes_mod._provider
+
+        class _PausedProvider(_DelegatingProvider):
+            def get_system_health(self):
+                return SystemHealth(
+                    bot_state=BotState.PAUSED,
+                    kill_switch=False,
+                    execution_mode=ExecutionMode.PAPER,
+                )
+
+        monkeypatch.setattr(routes_mod, "_provider", _PausedProvider(baseline))
+        response = client.get("/health")
+
+        assert response.status_code == 200
+        data = response.json()
+        assert data["running"] is False
+        assert data["paused"] is True
+        assert data["bot_state"] == "PAUSED"
+        assert data["kill_switch"] is False
