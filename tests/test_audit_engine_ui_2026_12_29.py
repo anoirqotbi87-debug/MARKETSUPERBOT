@@ -617,3 +617,86 @@ def test_control_reset_risk_rebases_anchors_and_keeps_bot_paused():
     messages = [m for _, _, m in provider._logs]
     assert any("Ancres de risque réinitialisées" in m for m in messages)
     assert any("Start requis" in m for m in messages)
+
+
+# --- Reset cible du compteur SL consecutifs (provider) ------------------------
+
+
+def test_control_reset_consecutive_losses_clears_gate_without_kill_or_resume():
+    settings = Settings(_env_file=None, magic_number=MAGIC)
+    data = {"connected": True, "running": True, "paused": True, "kill_switch": False}
+    state = SimpleNamespace(snapshot=lambda: dict(data), update=lambda **kw: data.update(kw))
+    risk = RiskManager(settings, state_path=None)
+    risk.update_day(demo_account(1000.0))
+    risk.update_bot_day(-60.0, consecutive_losses=6)
+    risk.bot_loss_gate = True
+    provider = _make_provider(settings, state, risk)
+    provider._add_log = lambda level, source, message, metadata=None: provider._logs.append((level.value, source, message))
+    provider.get_system_health = lambda: SimpleNamespace(model_dump=lambda mode="json": {"kill_switch": data["kill_switch"]})
+    provider.get_account_snapshot = lambda: SimpleNamespace(model_dump=lambda mode="json": {})
+
+    res = asyncio.run(provider.control_reset_consecutive_losses())
+
+    assert res["ok"] is True
+    assert res["bot_consecutive_losses"] == 0
+    assert res["bot_loss_gate"] is False
+    assert res["bot_consec_reset_ts"] > 0
+    assert res["kill_switch"] is False
+    assert risk.bot_consecutive_losses == 0
+    assert risk.bot_loss_gate is False
+    assert risk.bot_guard_verdict() is None
+    assert risk.kill_switch is False
+    # Le reset ne relance ni ne met en pause de lui-meme : Start reste explicite.
+    assert data == {"connected": True, "running": True, "paused": True, "kill_switch": False}
+    messages = [m for _, _, m in provider._logs]
+    assert any("SL consécutifs" in m or "SL consecutifs" in m for m in messages)
+
+
+def test_account_snapshot_normalizes_empty_currency_to_usd():
+    settings = Settings(_env_file=None, magic_number=MAGIC)
+    data = {
+        "account": {"currency": "", "equity": 100.0, "balance": 100.0, "margin": 0.0, "login": 123, "server": "srv"},
+        "positions": [],
+        "ticks": {},
+    }
+    state = SimpleNamespace(snapshot=lambda: dict(data), update=lambda **kw: None)
+    risk = RiskManager(settings, state_path=None)
+    provider = _make_provider(settings, state, risk)
+    assert provider.get_account_snapshot().currency == "USD"
+    data["account"]["currency"] = "   "
+    assert provider.get_account_snapshot().currency == "USD"
+
+
+@pytest.mark.asyncio
+async def test_loss_cooldown_block_log_is_throttled_per_symbol_and_cooldown(caplog):
+    calls = []
+    now = int(time.time())
+
+    async def fake_execute(req):
+        calls.append(req)
+        return OrderResult(ok=True, status=OrderStatus.FILLED, ticket=12, volume=0.01, filled_volume=0.01)
+
+    broker = _Broker(_uptrend_df(200), tick_time=now + 60)
+    broker.deals = [
+        {"entry": 1, "magic": MAGIC, "profit": -2.5, "time": now, "symbol": "EURUSDc", "ticket": 77},
+    ]
+    orch = _make_orchestrator(None, fake_execute, broker=broker)
+    caplog.set_level(logging.INFO)
+
+    def blocked_logs() -> list[str]:
+        return [r.message for r in caplog.records if "bloquee: cooldown apres perte" in r.message]
+
+    await orch.cycle_symbol("EURUSD")
+    assert calls == []
+    assert len(blocked_logs()) == 1
+
+    # Meme cooldown au cycle suivant : pas de nouvelle ligne de log.
+    await orch.cycle_symbol("EURUSD")
+    assert len(blocked_logs()) == 1
+
+    # Nouveau cooldown (echeance differente) : une nouvelle ligne est emise.
+    orch._cooldown_until["EURUSD"] = orch._cooldown_until["EURUSD"] + 120
+    orch._cooldown_last_sync = time.time()
+    await orch.cycle_symbol("EURUSD")
+    assert calls == []
+    assert len(blocked_logs()) == 2

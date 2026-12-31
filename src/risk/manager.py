@@ -92,11 +92,12 @@ class RiskManager:
 
     @staticmethod
     def _account_key(account: AccountState) -> str:
+        currency = str(getattr(account, "currency", "") or "").strip().upper() or "USD"
         mode = getattr(account.trade_mode, "value", account.trade_mode)
         if account.login is not None:
-            identity = f"login:{account.login}|currency:{account.currency}|mode:{mode}|cent:{account.is_cent}"
+            identity = f"login:{account.login}|currency:{currency}|mode:{mode}|cent:{account.is_cent}"
         else:
-            identity = f"server:{account.server}|currency:{account.currency}|mode:{mode}|cent:{account.is_cent}"
+            identity = f"server:{account.server}|currency:{currency}|mode:{mode}|cent:{account.is_cent}"
         return hashlib.sha256(identity.encode("utf-8")).hexdigest()
 
     def _load_state(self):
@@ -247,6 +248,27 @@ class RiskManager:
         self.bot_loss_gate = False
         self.bot_consec_reset_ts = time.time()
         self._persist_now()
+
+    def reset_consecutive_losses(self) -> dict:
+        """Remet a zero le compteur de SL consecutifs et leve le gel des entrees.
+
+        Cible uniquement ce garde-fou : les ancres, le P&L du jour et le kill-switch
+        restent inchanges. Le bot n'est pas relance automatiquement (Start explicite).
+        """
+        self.bot_consecutive_losses = 0
+        self.bot_loss_gate = False
+        self.bot_consec_reset_ts = time.time()
+        self._persist_now()
+        log.warning(
+            "Consecutive losses reset: counter=0 gate=False kill_switch=%s",
+            self.kill_switch,
+        )
+        return {
+            "bot_consecutive_losses": 0,
+            "bot_loss_gate": False,
+            "bot_consec_reset_ts": self.bot_consec_reset_ts,
+            "kill_switch": bool(self.kill_switch),
+        }
 
     def reset_anchors(self, account: AccountState | None = None, *, clear_kill: bool = False) -> dict:
         """Remet les ancres de risque (day_start/peak) a l'equity courante.

@@ -143,6 +143,14 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ deactivate_kill: deactivateKill }),
     }),
+  resetConsecutiveLosses: () =>
+    request<{
+      ok: boolean;
+      bot_consecutive_losses: number;
+      bot_loss_gate: boolean;
+      bot_consec_reset_ts: number;
+      kill_switch: boolean;
+    }>('/control/reset-consecutive-losses', { method: 'POST' }),
   closePosition: (ticket: number) =>
     request<{ ok: boolean }>(`/positions/${ticket}/close`, { method: 'POST' }),
   closeAllPositions: () => request<{ ok: boolean }>('/positions/close-all', { method: 'POST' }),

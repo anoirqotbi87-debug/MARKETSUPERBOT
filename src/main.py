@@ -73,6 +73,7 @@ class BotOrchestrator:
         self._last_entry_bar: dict[str, str] = {}
         self._entry_block_until: dict[str, float] = {}
         self._cooldown_until: dict[str, float] = {}
+        self._cooldown_logged: dict[str, float] = {}
         self._cooldown_last_sync: float = 0.0
         # Cache du realise bot : (epoch_debut_journee, ts_rafraichissement, pnl_realise, pertes_consecutives, cutoff_compteur)
         self._bot_pnl_cache: tuple[float, float, float, int, float] | None = None
@@ -602,8 +603,14 @@ class BotOrchestrator:
             await self._refresh_loss_cooldowns(now_ts, tick_server_time if tick_server_time > 0 else None)
             sym_key = RiskManager._symbol_key(symbol)
             cooldown_until = float((getattr(self, "_cooldown_until", None) or {}).get(sym_key, 0.0) or 0.0)
+            logged_cooldowns = getattr(self, "_cooldown_logged", None)
             if cooldown_until > now_ts:
-                log.info("entree %s bloquee: cooldown apres perte (%.0fs restants)", symbol, cooldown_until - now_ts)
+                if logged_cooldowns is None:
+                    logged_cooldowns = {}
+                    self._cooldown_logged = logged_cooldowns
+                if logged_cooldowns.get(sym_key) != cooldown_until:
+                    log.info("entree %s bloquee: cooldown apres perte (%.0fs restants)", symbol, cooldown_until - now_ts)
+                    logged_cooldowns[sym_key] = cooldown_until
                 self._record_scan(
                     symbol,
                     signal,
@@ -613,6 +620,8 @@ class BotOrchestrator:
                     ts=now_ts,
                 )
                 return
+            if logged_cooldowns and sym_key in logged_cooldowns:
+                logged_cooldowns.pop(sym_key, None)
             block_until = float((getattr(self, "_entry_block_until", None) or {}).get(sym_key, 0.0) or 0.0)
             if block_until > now_ts:
                 log.info("entree %s bloquee: reconciliation en attente (%.0fs restants)", symbol, block_until - now_ts)

@@ -1,10 +1,11 @@
 import { useEffect, useState } from 'react';
-import { Clock, Pause, Play, Power, ShieldAlert, X } from 'lucide-react';
+import { Clock, Pause, Play, Power, RotateCcw, ShieldAlert, X } from 'lucide-react';
 import { useTelemetryStore } from '@/store/useTelemetryStore';
 import { api } from '@/services/api';
 import { cn, formatLag, formatUtcDateTime, utcClock } from '@/lib/format';
 import { useUtcNow } from '@/hooks/useUtcNow';
 import { tf, tr } from '@/lib/i18n';
+import { ResetConsecutiveLossesModal } from '@/components/ResetConsecutiveLossesModal';
 
 type ConfirmMode = 'activate' | 'deactivate';
 
@@ -181,6 +182,7 @@ export function CommandBar() {
   const wsConnecting = useTelemetryStore((s) => s.wsConnecting);
   const wsError = useTelemetryStore((s) => s.wsError);
   const [confirmMode, setConfirmMode] = useState<ConfirmMode | null>(null);
+  const [lossResetOpen, setLossResetOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
 
@@ -194,6 +196,9 @@ export function CommandBar() {
   const killActive = botState === 'KILL_SWITCH_ACTIVE';
   const running = botState === 'RUNNING';
   const paused = botState === 'PAUSED';
+  const botConsecutive = account?.bot_consecutive_losses ?? 0;
+  const consecutiveLimit = config?.risk_bot_max_consecutive_losses ?? 0;
+  const lossGate = !killActive && consecutiveLimit > 0 && botConsecutive >= consecutiveLimit;
   const stateStyle = STATE_STYLES[botState] ?? { label: botState, short: botState.slice(0, 6), cls: 'text-mut bg-white/[0.04] border-line', dot: 'bg-dim' };
 
   const wsDot = wsConnected ? 'bg-ok' : wsConnecting ? 'bg-warn' : 'bg-bad';
@@ -352,6 +357,18 @@ export function CommandBar() {
             <Pause className="w-3.5 h-3.5" />
             <span className="hidden lg:inline">Pause</span>
           </button>
+          {lossGate && (
+            <button
+              type="button"
+              className="inline-flex items-center justify-center gap-1.5 rounded-md px-2.5 h-7 text-xs font-semibold border transition-colors duration-150 whitespace-nowrap bg-warn/15 text-warn border-warn/40 hover:bg-warn/25"
+              disabled={busy || !health}
+              onClick={() => setLossResetOpen(true)}
+              title={tr('Réinitialiser le compteur de SL consécutifs (gel des entrées, sans kill-switch)')}
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">{tf('Reset SL ({n}/{max})', { n: botConsecutive, max: consecutiveLimit })}</span>
+            </button>
+          )}
           <button
             type="button"
             className={cn(
@@ -379,6 +396,7 @@ export function CommandBar() {
           onConfirm={handleConfirm}
         />
       )}
+      {lossResetOpen && <ResetConsecutiveLossesModal onClose={() => setLossResetOpen(false)} />}
     </>
   );
 }

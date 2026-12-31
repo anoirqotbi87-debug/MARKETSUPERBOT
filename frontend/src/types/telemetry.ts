@@ -269,6 +269,8 @@ export interface HealthResponse {
   running: boolean;
   kill_switch: boolean;
   dry_run: boolean;
+  paused?: boolean;
+  bot_state?: string | null;
 }
 
 export interface TradeResponse {

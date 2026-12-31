@@ -158,11 +158,14 @@ _provider.subscribe(_on_telemetry_event)
 @router.get("/health", response_model=HealthResponse)
 async def health() -> HealthResponse:
     snapshot = _provider.get_system_health()
+    bot_state = getattr(snapshot.bot_state, "value", snapshot.bot_state)
     return HealthResponse(
         ok=True,
         running=snapshot.bot_state == BotState.RUNNING,
         kill_switch=snapshot.bot_state == BotState.KILL_SWITCH_ACTIVE,
         dry_run=snapshot.execution_mode != ExecutionMode.LIVE_MT5,
+        paused=snapshot.bot_state == BotState.PAUSED,
+        bot_state=str(bot_state) if bot_state else None,
     )
 
 
@@ -411,6 +414,22 @@ async def control_kill_switch(request: Request) -> dict[str, Any]:
         raise HTTPException(status_code=422, detail="activate must be a boolean")
     ok = await _provider.control_kill_switch(activate)
     return {"ok": ok, "kill_switch": activate}
+
+
+@router.post("/api/control/reset-consecutive-losses", dependencies=[Depends(require_api_token)])
+async def control_reset_consecutive_losses() -> dict[str, Any]:
+    """Remet a zero le compteur de SL consecutifs du bot et leve le gel des entrees.
+
+    Fonctionne meme sans kill-switch actif. Les ancres de risque, le kill-switch et
+    les positions ne sont pas modifies ; le bot reste en pause (Start explicite requis).
+    """
+    reset_fn = getattr(_provider, "control_reset_consecutive_losses", None)
+    if not callable(reset_fn):
+        raise HTTPException(status_code=503, detail="Consecutive losses reset unavailable")
+    result = await reset_fn()
+    if not isinstance(result, dict) or not result.get("ok"):
+        raise HTTPException(status_code=503, detail="Consecutive losses reset failed")
+    return result
 
 
 @router.post("/api/control/reset-risk", dependencies=[Depends(require_api_token)])
@@ -951,11 +970,12 @@ class RealTelemetryProvider(TelemetryProvider):
         margin_used = float(acc.get("margin", 0) or 0)
         margin_level = equity / margin_used * 100.0 if margin_used > 0 and equity > 0 else None
         bot_guard_enabled = bool(getattr(getattr(self, "_settings", None), "risk_bot_guard_enabled", False))
+        currency = str(acc.get("currency") or "").strip().upper() or "USD"
         return AccountSnapshot(
             login=acc.get("login", 0),
             server=acc.get("server", ""),
             account_mode=self._account_mode(acc),
-            currency=acc.get("currency", "USD"),
+            currency=currency,
             cent_scale=scale,
             balance_raw=acc.get("balance", 0),
             balance_standard=dual.get("balance", {}).get("standard", acc.get("balance", 0) / scale),
@@ -1227,6 +1247,31 @@ class RealTelemetryProvider(TelemetryProvider):
         except Exception:  # pragma: no cover
             pass
         return {"ok": True, "kill_switch": bool(risk.kill_switch), "anchors": anchors}
+
+    async def control_reset_consecutive_losses(self) -> dict[str, Any]:
+        """Remet a zero le compteur de SL consecutifs (sans toucher ancres ni kill)."""
+        risk = self._orchestrator.risk
+        reset_fn = getattr(risk, "reset_consecutive_losses", None)
+        if not callable(reset_fn):
+            return {"ok": False, "error": "consecutive losses reset unavailable"}
+        try:
+            result = reset_fn()
+        except Exception as exc:  # pragma: no cover
+            self._add_log(LogLevel.ERROR, "Control", f"Réinitialisation des SL consécutifs impossible: {exc}")
+            return {"ok": False, "error": str(exc), "kill_switch": bool(getattr(risk, "kill_switch", True))}
+        self._add_log(
+            LogLevel.RISK,
+            "Control",
+            "Compteur de SL consécutifs réinitialisé (0, gel levé) ; kill-switch inchangé ; "
+            "aucune nouvelle entrée sans Start explicite",
+        )
+        self._notify({"topic": "health", "payload": self.get_system_health().model_dump(mode="json")})
+        try:
+            snapshot = self.get_account_snapshot()
+            self._notify({"topic": "account", "payload": snapshot.model_dump(mode="json")})
+        except Exception:  # pragma: no cover
+            pass
+        return {"ok": True, **result}
 
     async def close_position(self, ticket: int) -> bool:
         positions = await self._orchestrator.broker.positions()
