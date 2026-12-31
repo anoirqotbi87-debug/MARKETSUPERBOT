@@ -1,4 +1,4 @@
-# MarketSuperBot 1.5.3 — Installation & langues (FR / EN)
+# MarketSuperBot 1.5.4 — Installation & langues (FR / EN)
 
 ## Contenu de ce dossier / Folder contents
 
@@ -7,6 +7,8 @@
 - `SHA256SUMS.txt` — empreintes SHA-256 des deux fichiers ci-dessus.
 - `GUIDE_INSTALLATION_FR-EN.md` — ce guide.
 
+> Nouveauté 1.5.4 : la charte du cockpit s'affiche désormais pour chaque position cliquée. Les bougies, ticks, signaux et le sélecteur de symboles utilisent le symbole réel du broker (par ex. EURUSDMc sur les comptes Exness Cent), aligné sur les positions : plus d'écran « En attente des bougies… » figé quand on change de position.
+>
 > Nouveauté 1.5.3 : le profil d'essai 15 jours filtre davantage les entrées sans toucher aux garde-fous : ADX minimum 20, une seule position par symbole, spread crypto plafonné à 500 points. Le bouton de réinitialisation des SL consécutifs fonctionne aussi sans kill-switch actif.
 
 > Nouveauté 1.5.2 : le garde-fou **SL consécutifs du bot** devient un **compteur déductible** : chaque SL ajoute 1,
@@ -81,6 +83,8 @@ Paramètres Windows → Applications → MarketSuperBot → Désinstaller. Les d
 
 ## English
 
+> What's new in 1.5.4: the cockpit chart now renders for every clicked position. Candles, ticks, signals and the symbol selector use the broker's real symbol (e.g. EURUSDMc on Exness Cent accounts), aligned with positions: no more frozen "Waiting for candles…" screen when switching positions.
+>
 > What's new in 1.5.3: the 15-day trial profile filters entries more strictly without touching any risk guardrail: minimum ADX 20, one position per symbol, crypto spread capped at 500 points. The consecutive-SL reset button also works when the kill-switch is not active.
 
 > What's new in 1.5.2: the bot **consecutive SL** guard becomes a **deductible counter**: each SL adds 1,

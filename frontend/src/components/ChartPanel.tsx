@@ -104,9 +104,12 @@ export function ChartPanel() {
     const add = (s: string) => {
       if (s && !ordered.includes(s)) ordered.push(s);
     };
-    (config?.symbols ?? []).forEach(add);
-    DEFAULT_SYMBOLS.forEach(add);
-    candlesMap.forEach((_, s) => add(s));
+    const configured = config?.symbols ?? [];
+    if (configured.length > 0) configured.forEach(add);
+    else DEFAULT_SYMBOLS.forEach(add);
+    candlesMap.forEach((list, s) => {
+      if (list && list.length > 0) add(s);
+    });
     positions.forEach((p) => add(p.symbol));
     add(selectedSymbol);
     return ordered;
