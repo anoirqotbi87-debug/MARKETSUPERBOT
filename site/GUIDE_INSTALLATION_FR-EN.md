@@ -1,4 +1,4 @@
-# MarketSuperBot 1.5.5 — Installation & langues (FR / EN)
+# MarketSuperBot 1.5.6 — Installation & langues (FR / EN)
 
 ## Contenu de ce dossier / Folder contents
 
@@ -7,6 +7,8 @@
 - `SHA256SUMS.txt` — empreintes SHA-256 des deux fichiers ci-dessus.
 - `GUIDE_INSTALLATION_FR-EN.md` — ce guide.
 
+> Nouveauté 1.5.6 : le plafond de spread crypto du profil d'essai passe de 500 à 650 points (MAX_SPREAD_POINTS_CRYPTO=650) pour laisser passer les trades BTCUSDm quand le spread reste sous 650 points ; les plafonds Forex 20 et métaux 300 sont inchangés.
+>
 > Nouveauté 1.5.5 : la charte du cockpit reste en pleine largeur après un changement de position. La courbe d'équité n'étire plus l'échelle de temps en mode chandeliers : fini le fond noir avec seulement le volume et les bougies écrasées à droite ; le mode « Courbe d'équité » et le retour aux chandeliers s'affichent aussi en pleine largeur.
 >
 > Nouveauté 1.5.4 : la charte du cockpit s'affiche désormais pour chaque position cliquée. Les bougies, ticks, signaux et le sélecteur de symboles utilisent le symbole réel du broker (par ex. EURUSDMc sur les comptes Exness Cent), aligné sur les positions : plus d'écran « En attente des bougies… » figé quand on change de position.
@@ -85,6 +87,8 @@ Paramètres Windows → Applications → MarketSuperBot → Désinstaller. Les d
 
 ## English
 
+> What's new in 1.5.6: the trial profile crypto spread cap is raised from 500 to 650 points (MAX_SPREAD_POINTS_CRYPTO=650) so BTCUSDm trades can go through when the spread stays under 650 points; the Forex 20 and metals 300 caps are unchanged.
+>
 > What's new in 1.5.5: the cockpit chart stays full-width after switching positions. The equity curve no longer stretches the time scale in candlestick mode: no more black background with only volume and candles squeezed to the right; the "Equity curve" mode and switching back to candles are also full-width.
 >
 > What's new in 1.5.4: the cockpit chart now renders for every clicked position. Candles, ticks, signals and the symbol selector use the broker's real symbol (e.g. EURUSDMc on Exness Cent accounts), aligned with positions: no more frozen "Waiting for candles…" screen when switching positions.

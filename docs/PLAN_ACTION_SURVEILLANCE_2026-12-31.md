@@ -13,7 +13,7 @@ Le lot est **conservateur** : il filtre davantage les entrées et plafonne l'exp
 |---|---:|---:|---|
 | `SIGNAL_ADX_MIN` | 15 | **20** | Combo H1 + ADX 20 + SL 2,5 ATR : backtest 90 j 24 h = **45,9 %** / **+0,001 R** / n=3 509 / DD 64,5 R, contre base 31,2 % / −0,073 R / n=8 998. H1 et SL 2,5 sont déjà actifs dans le template. |
 | `MAX_POSITIONS_PER_SYMBOL` | 3 | **1** | Coupe les grappes corrélées observées en live : 3 SL BTC en 9 min, 6 SL AUD en 5 min ; BTC = −14,34 USD sur 6 trades. |
-| `MAX_SPREAD_POINTS_CRYPTO` | 700 | **500** | Bloque les entrées BTCUSD au spread extrême (640 pts mesuré en live) ; spreads FX 20 et métaux 300 inchangés. |
+| `MAX_SPREAD_POINTS_CRYPTO` | 700 | **650** | Relevé de 500 à 650 le 31/12/2026 à la demande du propriétaire pour laisser passer les trades BTCUSDm quand le spread reste sous 650 pts (spread BTC extrême mesuré 640 pts en live) ; spreads FX 20 et métaux 300 inchangés. |
 
 **Inchangés pendant tout l'essai** : `SIGNAL_H1_TREND_FILTER=true`, `SIGNAL_ATR_SL_MULT=2.5`, `SIGNAL_ATR_TP_MULT=3.0`, session `0`–`24` (24 h/24, aucune coupure après minuit), `ML_THRESHOLD=0.62`, `RISK_PER_TRADE_PCT=0.5`, `RISK_MIN_LOT_MAX_PCT=1.6`, `ALLOW_MIN_LOT_OVERRIDE=false`, `MAX_TOTAL_LOTS=0.75`, `MAX_STRATEGY_LOTS=0.10`, `REAL_CENT_MAX_LOT=0.01`, `REAL_CENT_MAX_TRADES=120`, `RISK_BOT_MAX_DAILY_LOSS_PCT=10`, `RISK_BOT_MAX_DRAWDOWN_PCT=20`, `RISK_BOT_MAX_CONSECUTIVE_LOSSES=4`, `ACCOUNT_KILL_MARGIN_LEVEL_PCT=200`, `ACCOUNT_KILL_EQUITY_DROP_PCT=50`, `LOSS_COOLDOWN_MINUTES=15`, `SIGNAL_MAX_SPREAD_ATR_PCT=0`, `SYMBOLS` (9 symboles).
 
