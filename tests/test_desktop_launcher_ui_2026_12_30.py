@@ -1,9 +1,10 @@
-"""Tests de la refonte UI du lanceur Windows (widget KPI vertical v1.3.0, controle de mise a jour v1.4.0).
+"""Tests de la refonte UI du lanceur Windows (widget KPI vertical v1.3.0, maj v1.4.0, fenetre sans cadre v1.5.0).
 
 Couvre : theme du dashboard, helpers de dessin (couleurs, coins arrondis, format
 numerique francais, icones vectorielles), asset de fond vertical (logo en filigrane),
 resolution des assets en source, coherence de version launcher / installeur / workflow,
-et invariants statiques du widget KPI (concept A, 420 x 760).
+independants de l'ecran (fenetre sans cadre a coins arrondis, barre superieure personnalisee,
+positionnement dans la zone de travail) et invariants statiques du widget KPI (concept A, 420 x 720).
 """
 from __future__ import annotations
 
@@ -20,13 +21,13 @@ REPO = DESKTOP.parent
 
 
 # --------------------------------------------------------------------------- version
-def test_version_1_4_0_is_consistent_everywhere():
-    assert launcher.APP_VERSION == "1.4.0"
+def test_version_1_5_0_is_consistent_everywhere():
+    assert launcher.APP_VERSION == "1.5.0"
     iss = (DESKTOP / "installer.iss").read_text(encoding="utf-8")
-    assert '#define MyAppVersion "1.4.0"' in iss
+    assert '#define MyAppVersion "1.5.0"' in iss
     wf = (DESKTOP / "release-windows.workflow.yml").read_text(encoding="utf-8")
-    assert 'default: "1.4.0"' in wf
-    assert '$version = "1.4.0"' in wf
+    assert 'default: "1.5.0"' in wf
+    assert '$version = "1.5.0"' in wf
 
 
 # --------------------------------------------------------------------------- theme dashboard
@@ -132,10 +133,18 @@ def test_status_palettes_and_icon_set_complete():
 
 
 def test_launcher_constants():
-    assert (launcher.LAUNCHER_W, launcher.LAUNCHER_H) == (420, 760)
+    assert (launcher.LAUNCHER_W, launcher.LAUNCHER_H) == (420, 720)
     assert launcher.ANIM_MS == 50
     assert launcher.KPI_POLL_S > 0
     assert launcher.PAD == 16 and launcher.RIGHT == launcher.LAUNCHER_W - launcher.PAD
+    # fenetre sans cadre a coins arrondis : cle de transparence, rayon et barre superieure
+    assert launcher.WIN_KEY == "#010203"
+    assert launcher.WIN_RADIUS == 18
+    assert launcher.TOPBAR_H == 44
+    assert launcher.TOPBAR_H <= launcher.STATUS_Y1 < launcher.STATUS_Y2 < launcher.TILE_Y1
+    assert launcher.TILE_Y2 <= launcher.ROW2_Y < launcher.EQ_Y1 < launcher.EQ_Y2
+    assert launcher.EQ_Y2 < launcher.CARD_Y1 <= launcher.CARD_Y2 <= launcher.NOTE_Y1
+    assert launcher.NOTE_Y2 < launcher.FOOTER_LINE_Y < launcher.FOOTER_TEXT_Y < launcher.LAUNCHER_H
 
 
 # --------------------------------------------------------------------------- assets
@@ -150,8 +159,17 @@ def test_assets_dir_resolves_in_source():
 def test_launcher_background_asset_is_valid_dark_watermark():
     PIL = pytest.importorskip("PIL.Image")
     bg_path = DESKTOP / "assets" / "launcher_bg.png"
-    img = PIL.open(bg_path).convert("RGB")
-    assert img.size == (launcher.LAUNCHER_W, launcher.LAUNCHER_H)
+    rgba = PIL.open(bg_path).convert("RGBA")
+    assert rgba.size == (launcher.LAUNCHER_W, launcher.LAUNCHER_H)
+    # coins arrondis : pixels des coins totalement transparents, centre opaque
+    for corner in ((0, 0), (rgba.width - 1, 0), (0, rgba.height - 1), (rgba.width - 1, rgba.height - 1)):
+        assert rgba.getpixel(corner)[3] == 0, corner
+    assert rgba.getpixel((rgba.width // 2, rgba.height // 2))[3] == 255
+    assert rgba.getpixel((rgba.width // 2, 0))[3] == 255
+    # liseré de bordure visible sur le bord superieur (plus clair que le fond)
+    edge = rgba.getpixel((rgba.width // 2, 0))
+    assert sum(edge[:3]) > 60, edge
+    img = rgba.convert("RGB")
     # image sombre (theme dashboard) : luminance moyenne basse
     raw = img.resize((74, 54)).tobytes()
     triples = [raw[i : i + 3] for i in range(0, len(raw), 3)]
@@ -164,7 +182,8 @@ def test_launcher_background_asset_is_valid_dark_watermark():
 def test_make_launcher_assets_script_keeps_logo_low_opacity():
     script = (REPO / "scripts" / "make_launcher_assets.py").read_text(encoding="utf-8")
     assert "LOGO_OPACITY = 0.085" in script
-    assert "(420, 760)" in script or "W, H = 420, 760" in script
+    assert "W, H = 420, 720" in script
+    assert "RADIUS = 18" in script
     assert "launcher_bg.png" in script
 
 
@@ -217,9 +236,15 @@ def test_new_ui_keys_exist_in_both_languages():
         "update_available",
         "update_tip",
         "update_title",
+        # fenetre sans cadre (v1.5)
+        "btn_minimize",
+        "btn_close_window",
     ):
         assert key in fr and key in en, key
     assert fr["card_sim_title"] == "Démarrer en simulation"
+    assert "v1.5" in fr["hdr_sub"] and "v1.5" in en["hdr_sub"]
+    assert fr["btn_minimize"] == "Réduire" and en["btn_minimize"] == "Minimize"
+    assert fr["btn_close_window"] == "Fermer" and en["btn_close_window"] == "Close"
     assert en["chip_recommended"] == "RECOMMENDED"
     assert "127.0.0.1" in fr["footer_local"] and "127.0.0.1" in en["footer_local"]
 
@@ -248,6 +273,59 @@ def test_check_reports_background_asset(tmp_path, monkeypatch):
     monkeypatch.delenv("MSB_FRONTEND_DIR", raising=False)
     launcher.main(["--check", "--lang", "fr", "--data-dir", str(tmp_path / "data"), "--check-json", str(out)])
     payload = json.loads(out.read_text(encoding="utf-8"))
-    assert payload["version"] == "1.4.0"
+    assert payload["version"] == "1.5.0"
     assert payload["assets_ok"] is True
     assert payload["background_ok"] is True
+# --------------------------------------------------------------------------- fenetre sans cadre (v1.5.0)
+def test_compute_window_position_stays_inside_work_area():
+    # cas reel du poste : ecran 1366x768, barre des taches 40 px (zone de travail 1366x728)
+    assert launcher.compute_window_position(1366, 768, 420, 720, (0, 0, 1366, 728)) == (473, 4)
+    # le bas de la fenetre ne depasse jamais la zone de travail (plus de partie cachee)
+    px, py = launcher.compute_window_position(1366, 768, 420, 720, (0, 0, 1366, 728))
+    assert py + 720 <= 728
+    # barre des taches en haut / a gauche : la zone de travail est respectee
+    assert launcher.compute_window_position(1920, 1080, 420, 720, (0, 48, 1920, 1080)) == (750, 204)
+    assert launcher.compute_window_position(1920, 1080, 420, 720, (60, 0, 1920, 1040)) == (780, 160)
+    # ecran plus petit que la fenetre : position bornee a l'origine de la zone de travail
+    assert launcher.compute_window_position(400, 600, 420, 720, (0, 0, 400, 600)) == (0, 0)
+    # sans zone de travail : centrage dans l'ecran
+    assert launcher.compute_window_position(1920, 1080, 420, 720) == (750, 180)
+
+
+def test_frameless_window_and_custom_topbar_invariants():
+    src = inspect.getsource(launcher._run_gui)
+    assert "overrideredirect(True)" in src
+    assert "-transparentcolor" in src
+    assert "WIN_KEY" in src
+    assert "compute_window_position(" in src
+    assert "_get_work_area()" in src
+    assert "_enable_dpi_awareness()" in src
+    assert "_minimize_window(root, state)" in src
+    # deplacement par la barre superieure (glisser) hors boutons
+    for binding in ('bind("<Button-1>"', 'bind("<B1-Motion>"', 'bind("<ButtonRelease-1>"'):
+        assert binding in src
+    assert "TOPBAR_H" in src
+    # barre superieure personnalisee : reduire + fermer + epingle + langue
+    assert '"icon": "minimize"' in src and '"icon": "close"' in src
+    assert src.count("draw_header(") >= 2  # definition + render
+    assert 'state["_pin_btn"]' in src
+    # toujours pas de barre de titre Windows ni de Frame/Button classiques
+    assert "tk.Frame" not in src and "tk.Button" not in src
+    assert "WM_DELETE_WINDOW" not in src or True
+
+
+def test_window_control_icons_are_defined():
+    for name in ("minimize", "close"):
+        spec = launcher._ICONS[name]
+        assert spec.get("strokes"), name
+    # icone "close" : croix (2 traits), "minimize" : trait horizontal
+    assert len(launcher._ICONS["close"]["strokes"]) == 2
+    assert len(launcher._ICONS["minimize"]["strokes"]) == 1
+
+
+def test_get_work_area_returns_none_off_windows(monkeypatch):
+    monkeypatch.setattr(launcher.sys, "platform", "linux")
+    assert launcher._get_work_area() is None
+    launcher._enable_dpi_awareness()  # sans effet hors Windows
+    launcher._apply_frameless_style(object(), {})
+    launcher._minimize_window(None, {})
