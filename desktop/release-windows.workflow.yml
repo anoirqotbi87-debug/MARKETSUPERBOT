@@ -1,8 +1,8 @@
 name: Release Windows
 
-# SOURCE DU WORKFLOW : copier ce fichier vers .github/workflows/release-windows.yml
-# via l'editeur web GitHub (Add file > Create new file), car le jeton git local
-# (OAuth sans scope "workflow") ne peut pas pousser de fichier sous .github/workflows/.
+# SOURCE DU WORKFLOW : desktop/release-windows.workflow.yml (copie identique dans
+# .github/workflows/release-windows.yml, workflow actif ; la copie se pousse desormais
+# avec un jeton disposant du scope "workflow" / permission Workflows).
 #
 # Construit installateur Windows (MarketSuperBot-Setup.exe) + ZIP portable.
 # Declenchement : push d'un tag vX.Y.Z (ex: v1.0.0) ou lancement manuel (onglet Actions).
