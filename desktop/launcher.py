@@ -8,15 +8,21 @@ Ce script est l'entrypoint de l'application packagée (PyInstaller). Il :
 4. démarre le serveur local sur 127.0.0.1 uniquement et ouvre le dashboard ;
 5. affiche en temps réel les KPI du bot (GET /api/kpi, lecture seule, jeton Bearer
    lu dans .env) : winrate, Sharpe 30 j, drawdown max, positions ouvertes et courbe
-   d'équité — plus les actions Ouvrir le dashboard / Changer de mode / Quitter.
+   d'équité — plus les actions Ouvrir le dashboard / Changer de mode / Quitter ;
+6. vérifie en arrière-plan (non bloquant, timeout court) la dernière release publiée
+   et, si une version plus récente existe, affiche un bandeau cliquable « Mise à jour
+   disponible » qui ouvre la page de téléchargement dans le navigateur (aucune
+   installation automatique ; silencieux hors-ligne).
 
 Options utiles (tests / support) :
   --check                 vérifie le bundle (dashboard présent, imports OK) puis quitte
+  --check-update          interroge la dernière version publiée, affiche le résultat puis quitte
   --mode simulation|real  mode du lanceur sans interface (--no-gui) ; sans cette option : simulation
   --data-dir PATH         dossier de données utilisateur (défaut %LOCALAPPDATA%\\MarketSuperBot)
   --port N                port HTTP local (défaut 8000, sinon premier port libre)
   --no-browser            n'ouvre pas le navigateur
   --no-gui                démarre sans fenêtre Tk et reste au premier plan (console/CI)
+  --no-update-check       ne pas vérifier les mises à jour (aussi : MSB_NO_UPDATE_CHECK=1)
   --setup                 (compatibilite) l'assistant est de toute facon toujours affiche
   --lang fr|en            force la langue de l'interface (prioritaire sur language.txt)
 
@@ -43,13 +49,25 @@ import webbrowser
 from pathlib import Path
 
 APP_NAME = "MarketSuperBot"
-APP_VERSION = "1.3.0"
+APP_VERSION = "1.4.0"
 DEFAULT_PORT = 8000
 HEALTH_TIMEOUT_S = 180.0
 KPI_POLL_S = 1.2
 ENV_FILE_NAME = ".env"
 LANG_FILE_NAME = "language.txt"
 LAUNCH_MODE_KEY = "MSB_LAUNCH_MODE"
+
+# Verification de mise a jour au lancement (lecture seule, non bloquante) :
+# derniere release publique GitHub -> bandeau cliquable dans le widget si une
+# version plus recente que APP_VERSION est publiee. Aucun telechargement ni
+# installation automatique : le clic ouvre seulement la page dans le navigateur.
+UPDATE_REPO = "anoirqotbi87-debug/marketsuperbot-site"
+UPDATE_API_URL = f"https://api.github.com/repos/{UPDATE_REPO}/releases/latest"
+UPDATE_RELEASES_PAGE = f"https://github.com/{UPDATE_REPO}/releases/latest"
+UPDATE_ASSET_NAME = "MarketSuperBot-Setup.exe"
+UPDATE_CHECK_TIMEOUT_S = 3.0
+UPDATE_RECHECK_S = 6 * 3600.0
+UPDATE_DISABLE_ENV = "MSB_NO_UPDATE_CHECK"
 
 DEFAULT_SYMBOLS = "EURUSD,GBPUSD,AUDUSD,EURJPY,GBPJPY,AUDJPY,EURAUD,XAUUSD,BTCUSD"
 DEFAULT_MT5_PATH = r"C:\Program Files\MetaTrader 5\terminal64.exe"
@@ -186,7 +204,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "no_autostart_note": "Le mode est toujours demandé à chaque lancement — rien ne démarre automatiquement.",
         "footer_local": "100 % local · 127.0.0.1 · aucun mot de passe stocké",
         # --- widget KPI v1.3 (concept A)
-        "hdr_sub": "Widget v1.3 · local",
+        "hdr_sub": "Widget v1.4 · local",
         "pin_tip": "Épingler au premier plan",
         "kpi_kicker_idle": "AUCUNE SESSION ACTIVE",
         "idle_sub": "Choisissez un mode ci-dessous pour démarrer le bot.",
@@ -227,6 +245,10 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "close_note": "Fermer cette fenêtre arrête le bot.",
         "starting_sub": "Le dashboard va s'ouvrir dans votre navigateur.",
         "timeout_sub": "Vérifiez {log} puis relancez.",
+        # --- verification de mise a jour au lancement (v1.4)
+        "update_available": "Mise à jour v{version} disponible — Télécharger",
+        "update_tip": "Ouvre la page de téléchargement dans votre navigateur — aucune installation automatique.",
+        "update_title": "Mise à jour v{version} disponible",
     },
     "en": {
         "subtitle": "Startup wizard — no command line, no code.",
@@ -287,7 +309,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "no_autostart_note": "The mode is always requested at every launch — nothing starts automatically.",
         "footer_local": "100% local · 127.0.0.1 · no password stored",
         # --- KPI widget v1.3 (concept A)
-        "hdr_sub": "v1.3 widget · local",
+        "hdr_sub": "v1.4 widget · local",
         "pin_tip": "Pin on top",
         "kpi_kicker_idle": "NO ACTIVE SESSION",
         "idle_sub": "Choose a mode below to start the bot.",
@@ -328,6 +350,10 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "close_note": "Closing this window stops the bot.",
         "starting_sub": "The dashboard will open in your browser.",
         "timeout_sub": "Check {log} and restart.",
+        # --- launch-time update check (v1.4)
+        "update_available": "Update v{version} available — Download",
+        "update_tip": "Opens the download page in your browser — no automatic installation.",
+        "update_title": "Update v{version} available",
     },
 }
 
@@ -768,6 +794,11 @@ _ICONS: dict[str, dict[str, list]] = {
         [(8, 3), (16, 3), (14.5, 10), (17.5, 13), (17.5, 15), (6.5, 15), (6.5, 13), (9.5, 10), (8, 3)],
     ]},
     "play": {"fills": [[(7, 4), (20, 12), (7, 20)]]},
+    "download": {"strokes": [
+        [(12, 3), (12, 14)],
+        [(7, 9), (12, 14), (17, 9)],
+        [(4, 16), (4, 20), (20, 20), (20, 16)],
+    ]},
     "candles": {
         "strokes": [[(7, 4), (7, 9)], [(7, 15), (7, 20)], [(17, 3), (17, 8)], [(17, 14), (17, 20)]],
         "fills": [[(5, 9), (9, 9), (9, 15), (5, 15)], [(15, 8), (19, 8), (19, 14), (15, 14)]],
@@ -947,6 +978,122 @@ def _read_api_token(data_dir: Path) -> str | None:
         return None
     token = _read_env_value(text, "API_ACCESS_TOKEN")
     return token if valid_token(token) else None
+
+
+# --------------------------------------------------------------------------- verification de mise a jour
+def parse_version(text: object) -> tuple[int, ...] | None:
+    """« v1.4.0 » -> (1, 4, 0). None si la chaine n'est pas une version lisible."""
+    if not isinstance(text, str):
+        return None
+    raw = text.strip().lstrip("vV").split("+", 1)[0].split("-", 1)[0].strip()
+    if not raw:
+        return None
+    parts: list[int] = []
+    for chunk in raw.split("."):
+        digits = ""
+        for ch in chunk.strip():
+            if not ch.isdigit():
+                break
+            digits += ch
+        if not digits:
+            return None
+        parts.append(int(digits))
+    return tuple(parts)
+
+
+def is_newer_version(latest: object, current: object) -> bool:
+    """True si `latest` est strictement plus recente que `current` (comparaison numerique par composante)."""
+    new = parse_version(latest)
+    cur = parse_version(current)
+    if new is None or cur is None:
+        return False
+    width = max(len(new), len(cur))
+    return new + (0,) * (width - len(new)) > cur + (0,) * (width - len(cur))
+
+
+def _update_download_url() -> str:
+    return f"{UPDATE_RELEASES_PAGE}/download/{UPDATE_ASSET_NAME}"
+
+
+def _fetch_latest_release(timeout: float = UPDATE_CHECK_TIMEOUT_S) -> dict | None:
+    """Derniere release publique GitHub -> {version, tag, download_url, release_url} ou None.
+
+    Lecture seule, ne leve jamais. Source principale : API GitHub (JSON) ; si l'API
+    echoue (quota, 403...), repli sur la redirection de .../releases/latest (HEAD, sans API).
+    """
+    headers = {"User-Agent": f"{APP_NAME}/{APP_VERSION}", "Accept": "application/vnd.github+json"}
+    version = ""
+    release_url = ""
+    download_url = ""
+    payload = None
+    try:
+        request = urllib.request.Request(UPDATE_API_URL, headers=headers, method="GET")
+        with urllib.request.urlopen(request, timeout=timeout) as resp:
+            payload = json.loads(resp.read().decode("utf-8", "replace"))
+    except urllib.error.HTTPError:
+        payload = None  # quota / erreur HTTP : on tente le repli sans API
+    except Exception:
+        return None
+    if isinstance(payload, dict):
+        tag = str(payload.get("tag_name") or "").strip()
+        candidate = tag[1:] if tag[:1] in ("v", "V") else tag
+        if parse_version(candidate) is not None:
+            version = candidate
+        release_url = str(payload.get("html_url") or "")
+        assets = payload.get("assets")
+        if isinstance(assets, list):
+            for asset in assets:
+                if isinstance(asset, dict) and str(asset.get("name") or "").lower() == UPDATE_ASSET_NAME.lower():
+                    download_url = str(asset.get("browser_download_url") or "")
+                    break
+    if not version:
+        try:
+            request = urllib.request.Request(UPDATE_RELEASES_PAGE, headers=headers, method="HEAD")
+            with urllib.request.urlopen(request, timeout=timeout) as resp:
+                final_url = str(resp.geturl() or "")
+        except Exception:
+            return None
+        marker = "/releases/tag/"
+        if marker in final_url:
+            tag = final_url.split(marker, 1)[1].split("?", 1)[0].split("#", 1)[0].strip("/")
+            candidate = tag[1:] if tag[:1] in ("v", "V") else tag
+            if parse_version(candidate) is not None:
+                version = candidate
+                release_url = release_url or final_url
+    if not version:
+        return None
+    return {
+        "version": version,
+        "tag": f"v{version}",
+        "download_url": download_url or _update_download_url(),
+        "release_url": release_url or UPDATE_RELEASES_PAGE,
+    }
+
+
+def check_for_update(current: str = APP_VERSION, timeout: float = UPDATE_CHECK_TIMEOUT_S) -> dict | None:
+    """Infos de mise a jour si une release plus recente que `current` est publiee, sinon None. Ne leve jamais."""
+    try:
+        latest = _fetch_latest_release(timeout=timeout)
+    except Exception:
+        return None
+    if not isinstance(latest, dict):
+        return None
+    version = str(latest.get("version") or "")
+    if not is_newer_version(version, current):
+        return None
+    return {
+        "version": version,
+        "tag": str(latest.get("tag") or f"v{version}"),
+        "download_url": str(latest.get("download_url") or _update_download_url()),
+        "release_url": str(latest.get("release_url") or UPDATE_RELEASES_PAGE),
+    }
+
+
+def update_check_disabled(args: object | None = None) -> bool:
+    """True si la verification de mise a jour est desactivee (--no-update-check ou MSB_NO_UPDATE_CHECK)."""
+    if bool(getattr(args, "no_update_check", False)):
+        return True
+    return str(os.environ.get(UPDATE_DISABLE_ENV, "")).strip().lower() in ("1", "true", "yes", "on")
 
 
 class _CanvasButton:
@@ -1268,6 +1415,12 @@ def _run_gui(data_dir: Path, args: argparse.Namespace) -> int:
         "_phase": "idle",
         "_started_at": None,
         "_pin_btn": None,
+        "update": None,            # infos de mise a jour a proposer (dict) ou None
+        "_update_box": None,       # dernier resultat du worker de verification
+        "_update_seen": None,      # derniere boite "update" deja appliquee
+        "_update_checking": False,  # une verification est en cours (thread)
+        "_update_checked_at": None,  # horodatage de la derniere verification
+        "_update_disabled": update_check_disabled(args),
     }
     stop_event = threading.Event()
     MONO = "Consolas"
@@ -1362,6 +1515,57 @@ def _run_gui(data_dir: Path, args: argparse.Namespace) -> int:
                     fill=THEME["panel"], hover="#141B26", press=THEME["panel"], outline=THEME["line"],
                     outline_hover=THEME["line_strong"], text=THEME["mut"], text_hover="#FFFFFF",
                 ))
+
+    # -- verification de mise a jour (non bloquante) ---------------------------
+    def pending_update() -> dict | None:
+        info = state.get("update")
+        if isinstance(info, dict) and is_newer_version(str(info.get("version") or ""), APP_VERSION):
+            return info
+        return None
+
+    def open_update(info: dict) -> None:
+        url = str(info.get("download_url") or info.get("release_url") or UPDATE_RELEASES_PAGE)
+        try:
+            webbrowser.open(url)
+        except Exception:
+            pass
+        log.info("Page de telechargement de la mise a jour v%s ouverte dans le navigateur", info.get("version"))
+
+    def draw_update_banner(info: dict) -> None:
+        """Bandeau cliquable en bas du widget : ouvre la page de telechargement (aucune installation automatique)."""
+        version = str(info.get("version") or "")
+        add_button((16.0, 710.0, 404.0, 734.0), lambda: open_update(info), _button_style(
+            fill="#12294D", hover="#173766", press="#0D1F3A", outline="#2E5FA8", outline_hover="#60A5FA",
+            text="#BFDBFE", text_hover="#FFFFFF",
+        ), radius=11, content={
+            "kind": "primary", "icon": "download", "size": 12,
+            "text": t("update_available", version=version),
+            "font": _font("Segoe UI", 9, "bold"), "tip": t("update_tip"),
+        })
+
+    def start_update_check(*, force: bool = False) -> None:
+        if state.get("_closed") or state.get("_update_disabled"):
+            return
+        if state.get("update") is not None or state.get("_update_checking"):
+            return
+        now = time.time()
+        last = state.get("_update_checked_at")
+        if not force and isinstance(last, (int, float)) and now - float(last) < UPDATE_RECHECK_S:
+            return
+        state["_update_checking"] = True
+        state["_update_checked_at"] = now
+
+        def worker() -> None:
+            info = check_for_update(APP_VERSION)
+            state["_update_box"] = {"info": info, "ts": time.time()}
+            state["_update_checking"] = False
+            if info:
+                log.info("Mise a jour disponible : v%s (version locale v%s)", info.get("version"), APP_VERSION)
+
+        try:
+            threading.Thread(target=worker, name="msb-update", daemon=True).start()
+        except Exception:  # pragma: no cover - environnement sans threads
+            state["_update_checking"] = False
 
     # -- en-tete / pied de page ---------------------------------------------
     def draw_header() -> None:
@@ -1984,8 +2188,12 @@ def _run_gui(data_dir: Path, args: argparse.Namespace) -> int:
             fill=THEME["card"], hover="#2A1416", press="#1A0D0F", outline="#3A1D20", outline_hover=THEME["bad"],
             text="#F87171", text_hover="#FCA5A5",
         ), radius=10, content={"kind": "icon", "icon": "power", "size": 15, "tip": t("btn_quit")})
-        canvas.create_text(210.0, 730.0, text=t("close_note"), anchor="s", fill=THEME["dim"],
-                           font=_font("Segoe UI", 8), tags=("ui",))
+        update_info = pending_update()
+        if update_info is not None:
+            draw_update_banner(update_info)
+        else:
+            canvas.create_text(210.0, 730.0, text=t("close_note"), anchor="s", fill=THEME["dim"],
+                               font=_font("Segoe UI", 8), tags=("ui",))
 
         def set_phase(new_phase: str) -> None:
             if state["gen"] != gen:
@@ -2050,8 +2258,12 @@ def _run_gui(data_dir: Path, args: argparse.Namespace) -> int:
             "chip": t("chip_live"),
             "chip_fill": "#2B1D0B", "chip_line": "#7A5316", "chip_text": "#FBBF24",
         })
-        canvas.create_text(210.0, 730.0, text=t("no_autostart_note"), anchor="s", fill=THEME["dim"],
-                           font=_font("Segoe UI", 8), width=388, justify="center", tags=("ui",))
+        update_info = pending_update()
+        if update_info is not None:
+            draw_update_banner(update_info)
+        else:
+            canvas.create_text(210.0, 730.0, text=t("no_autostart_note"), anchor="s", fill=THEME["dim"],
+                               font=_font("Segoe UI", 8), width=388, justify="center", tags=("ui",))
 
     # -- boucle et rendu ----------------------------------------------------
     def shutdown() -> None:
@@ -2096,6 +2308,16 @@ def _run_gui(data_dir: Path, args: argparse.Namespace) -> int:
                         state["_kpi_ts"] = ts
                         apply_kpi(payload, flash=True)
                         refresh_status()
+            ubox = state.get("_update_box")
+            if isinstance(ubox, dict) and ubox is not state.get("_update_seen"):
+                state["_update_seen"] = ubox
+                info = ubox.get("info")
+                if isinstance(info, dict) and state.get("update") is None:
+                    # nouvelle version publiee : on redessine le widget avec le bandeau cliquable
+                    state["update"] = info
+                    render()
+            if state.get("update") is None:
+                start_update_check()
             buttons = state.get("_buttons")
             if isinstance(buttons, list):
                 for button in buttons:
@@ -2133,6 +2355,14 @@ def _run_gui(data_dir: Path, args: argparse.Namespace) -> int:
             draw_idle(ui)
             refresh_status()
         draw_footer()
+        update_info = pending_update()
+        title = f"{APP_NAME} {APP_VERSION}"
+        if update_info is not None:
+            title += f" — {t('update_title', version=str(update_info.get('version') or ''))}"
+        try:
+            root.title(title)
+        except Exception:
+            pass
 
     def choose_language(code: str):
         norm = normalize_lang(code) or DEFAULT_LANG
@@ -2218,6 +2448,7 @@ def _run_gui(data_dir: Path, args: argparse.Namespace) -> int:
     root.protocol("WM_DELETE_WINDOW", on_close)
     render()
     state["_tick_id"] = root.after(ANIM_MS, tick)
+    start_update_check(force=True)
     root.mainloop()
     return 0
 
@@ -2296,6 +2527,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--lang", choices=SUPPORTED_LANGS, default=None, help="langue de l'interface (fr|en), prioritaire sur language.txt")
     parser.add_argument("--check", action="store_true", help="vérifier le bundle puis quitter")
     parser.add_argument("--check-json", default=None, help="écrire le résultat de --check dans un fichier")
+    parser.add_argument("--check-update", action="store_true", help="interroger la dernière version publiée puis quitter")
+    parser.add_argument("--no-update-check", action="store_true", help="ne pas vérifier les mises à jour au lancement")
     return parser
 
 
@@ -2346,6 +2579,10 @@ def main(argv: list[str] | None = None) -> int:
     if args.check:
         lang = resolve_ui_language(args.lang, data_dir)
         return _run_check(data_dir, Path(args.check_json) if args.check_json else None, lang)
+    if args.check_update:
+        info = check_for_update(APP_VERSION)
+        _safe_print(json.dumps({"current": APP_VERSION, "update": info}, ensure_ascii=False))
+        return 0
     if args.no_gui or not _has_display():
         return _run_headless(data_dir, args)
     try:

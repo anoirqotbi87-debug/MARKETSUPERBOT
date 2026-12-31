@@ -1,4 +1,4 @@
-# MarketSuperBot 1.3.0 — Installation & langues (FR / EN)
+# MarketSuperBot 1.4.0 — Installation & langues (FR / EN)
 
 ## Contenu de ce dossier / Folder contents
 
@@ -6,6 +6,12 @@
 - `MarketSuperBot-Portable.zip` — version portable : décompressez, ouvrez le dossier `MarketSuperBot-Portable` et lancez `MarketSuperBot.exe`.
 - `SHA256SUMS.txt` — empreintes SHA-256 des deux fichiers ci-dessus.
 - `GUIDE_INSTALLATION_FR-EN.md` — ce guide.
+
+> Nouveauté 1.4.0 : le widget vérifie **automatiquement au lancement** s'il existe une version plus récente
+> (lecture seule, non bloquant, silencieux hors-ligne). Si c'est le cas, un **bandeau bleu cliquable**
+> « Mise à jour vX.Y.Z disponible — Télécharger » remplace la note en bas du widget : un clic ouvre la page de
+> téléchargement dans votre navigateur. Rien n'est téléchargé ni installé automatiquement — vous gardez la main.
+> Pour désactiver cette vérification : `--no-update-check` ou la variable d'environnement `MSB_NO_UPDATE_CHECK=1`.
 
 > Nouveauté 1.3.0 : la fenêtre de démarrage devient un **widget vertical** assorti au thème sombre du dashboard
 > (420 × 760). Une fois le bot lancé, il affiche les **KPI en temps réel** : Winrate, Sharpe 30 j, drawdown max,
@@ -32,6 +38,12 @@
 3. Dans le widget, choisissez à chaque lancement : **Simulation** (aucun ordre réel) ou **Compte réel** (MT5 connecté, ordres réels — confirmation toujours demandée). Aucun mode ne démarre tout seul. Le widget affiche ensuite les KPI en temps réel (winrate, Sharpe 30 j, drawdown max, positions ouvertes, équité).
 4. Le dashboard s'ouvre dans le navigateur sur `http://127.0.0.1:8000/` (ou le premier port libre). Laissez le widget MarketSuperBot ouvert : il maintient le bot en marche.
 
+### Mises à jour
+- À chaque ouverture, le widget interroge la dernière version publiée. Si une version plus récente existe, un bandeau **« Mise à jour vX.Y.Z disponible — Télécharger »** apparaît en bas du widget.
+- Un clic sur ce bandeau ouvre la page de téléchargement dans votre navigateur ; téléchargez `MarketSuperBot-Setup.exe` puis relancez-le : vos données et votre configuration dans `%LOCALAPPDATA%\MarketSuperBot` sont conservées.
+- Aucune mise à jour n'est téléchargée ni installée automatiquement, et rien ne s'affiche si vous êtes hors-ligne ou déjà à jour.
+- Pour désactiver la vérification : `MarketSuperBot.exe --no-update-check` ou `MSB_NO_UPDATE_CHECK=1`. Pour l'afficher en ligne de commande : `MarketSuperBot.exe --check-update`.
+
 ### Changer de langue à tout moment
 - **Fenêtre MarketSuperBot** : boutons **FR / EN** en haut à droite. La fenêtre change immédiatement de langue et le dashboard s'ouvre dans la langue choisie (`?lang=fr` ou `?lang=en`).
 - **Dashboard** : boutons **FR / EN** dans la barre latérale (ou icône de langue quand la barre est rétractée). Le choix est mémorisé dans le navigateur et dans l'URL.
@@ -53,6 +65,12 @@ Paramètres Windows → Applications → MarketSuperBot → Désinstaller. Les d
 
 ## English
 
+> What's new in 1.4.0: the widget **checks at launch** whether a newer version has been published
+> (read-only, non-blocking, silent when offline). If so, a **clickable blue banner**
+> "Update vX.Y.Z available — Download" replaces the footer note: one click opens the download page in your
+> browser. Nothing is downloaded or installed automatically — you stay in control.
+> To disable this check: `--no-update-check` or the `MSB_NO_UPDATE_CHECK=1` environment variable.
+
 ### Install
 1. Double-click `MarketSuperBot-Setup.exe`.
 2. If Windows shows "Windows protected your PC": **More info** then **Run anyway** (the executable is not signed with a paid certificate).
@@ -64,6 +82,12 @@ Paramètres Windows → Applications → MarketSuperBot → Désinstaller. Les d
 2. Double-click **MarketSuperBot**.
 3. In the widget, choose **every time you launch it**: **Simulation** (no real order) or **Live account** (MT5 connected, real orders — confirmation always required). No mode ever starts by itself. The widget then shows live KPIs (win rate, 30-day Sharpe, max drawdown, open positions, equity).
 4. The dashboard opens in your browser at `http://127.0.0.1:8000/` (or the first free port). Keep the MarketSuperBot widget open: it keeps the bot running.
+
+### Updates
+- On every launch, the widget queries the latest published version. When a newer version exists, a banner **"Update vX.Y.Z available — Download"** appears at the bottom of the widget.
+- Clicking that banner opens the download page in your browser; download `MarketSuperBot-Setup.exe` and run it: your data and configuration in `%LOCALAPPDATA%\MarketSuperBot` are kept.
+- Nothing is ever downloaded or installed automatically, and nothing is shown when offline or already up to date.
+- To disable the check: `MarketSuperBot.exe --no-update-check` or `MSB_NO_UPDATE_CHECK=1`. To show it from the command line: `MarketSuperBot.exe --check-update`.
 
 ### Change language at any time
 - **MarketSuperBot window**: **FR / EN** buttons at the top right. The window switches immediately and the dashboard opens in the chosen language (`?lang=fr` or `?lang=en`).
