@@ -1,4 +1,4 @@
-# MarketSuperBot 1.5.2 — Installation & langues (FR / EN)
+# MarketSuperBot 1.5.3 — Installation & langues (FR / EN)
 
 ## Contenu de ce dossier / Folder contents
 
@@ -6,6 +6,8 @@
 - `MarketSuperBot-Portable.zip` — version portable : décompressez, ouvrez le dossier `MarketSuperBot-Portable` et lancez `MarketSuperBot.exe`.
 - `SHA256SUMS.txt` — empreintes SHA-256 des deux fichiers ci-dessus.
 - `GUIDE_INSTALLATION_FR-EN.md` — ce guide.
+
+> Nouveauté 1.5.3 : le profil d'essai 15 jours filtre davantage les entrées sans toucher aux garde-fous : ADX minimum 20, une seule position par symbole, spread crypto plafonné à 500 points. Le bouton de réinitialisation des SL consécutifs fonctionne aussi sans kill-switch actif.
 
 > Nouveauté 1.5.2 : le garde-fou **SL consécutifs du bot** devient un **compteur déductible** : chaque SL ajoute 1,
 > chaque trade gagnant du bot en déduit 1 (plancher 0). Le trading reste permis tant que le compteur est **sous le seuil**
@@ -78,6 +80,8 @@ Paramètres Windows → Applications → MarketSuperBot → Désinstaller. Les d
 ---
 
 ## English
+
+> What's new in 1.5.3: the 15-day trial profile filters entries more strictly without touching any risk guardrail: minimum ADX 20, one position per symbol, crypto spread capped at 500 points. The consecutive-SL reset button also works when the kill-switch is not active.
 
 > What's new in 1.5.2: the bot **consecutive SL** guard becomes a **deductible counter**: each SL adds 1,
 > each winning bot trade removes 1 (floor 0). Trading stays allowed while the counter is **below the threshold**
