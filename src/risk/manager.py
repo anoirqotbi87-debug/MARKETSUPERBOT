@@ -2,6 +2,7 @@ import hashlib
 import json
 import logging
 import math
+import time
 from datetime import date, datetime, timezone
 from pathlib import Path
 
@@ -58,6 +59,14 @@ class RiskManager:
         self.bot_pnl_today: float | None = None
         self.bot_peak_pnl: float = 0.0
         self.bot_consecutive_losses: int = 0
+        # Gel des nouvelles entrees quand le compteur de SL consecutifs atteint son seuil
+        # (sans kill-switch) : etat ephemere pilote par RiskGuardAgent.
+        self.bot_loss_gate: bool = False
+        # Horodatage UTC (epoch) de la derniere reinitialisation explicite du compteur de
+        # SL consecutifs (reset du kill-switch / des ancres) : seules les clotures du bot
+        # posterieures sont comptees, pour que le compteur ne soit pas recalcule depuis
+        # l'historique de la journee. Persiste (cle additive bot_consec_reset_ts).
+        self.bot_consec_reset_ts: float = 0.0
         self._anchor_date = None
         self.external_trades_today = 0
         self._state_path = Path(state_path) if state_path else None
@@ -127,7 +136,16 @@ class RiskManager:
                 raise ValueError("invalid risk state bot_peak_pnl") from exc
             if not math.isfinite(bot_peak_pnl):
                 raise ValueError("invalid risk state bot_peak_pnl")
-            return {"account": account_key, "date": anchor_date, "day_start_equity": day_start, "peak_equity": peak, "kill_switch": kill_switch, "kill_reason": kill_reason, "bot_peak_pnl": bot_peak_pnl}
+            bot_consec_reset_ts = data.get("bot_consec_reset_ts", 0.0)
+            if isinstance(bot_consec_reset_ts, bool):
+                raise ValueError("invalid risk state bot_consec_reset_ts")
+            try:
+                bot_consec_reset_ts = float(bot_consec_reset_ts)
+            except (TypeError, ValueError) as exc:
+                raise ValueError("invalid risk state bot_consec_reset_ts") from exc
+            if not math.isfinite(bot_consec_reset_ts) or bot_consec_reset_ts < 0:
+                raise ValueError("invalid risk state bot_consec_reset_ts")
+            return {"account": account_key, "date": anchor_date, "day_start_equity": day_start, "peak_equity": peak, "kill_switch": kill_switch, "kill_reason": kill_reason, "bot_peak_pnl": bot_peak_pnl, "bot_consec_reset_ts": bot_consec_reset_ts}
         except (OSError, KeyError, TypeError, ValueError) as exc:
             self._state_error = True
             log.warning("Risk state invalid: %s", exc)
@@ -149,6 +167,12 @@ class RiskManager:
             restored_peak_pnl = 0.0
         if math.isfinite(restored_peak_pnl) and restored_peak_pnl > 0:
             self.bot_peak_pnl = restored_peak_pnl
+        try:
+            restored_reset_ts = float(self._saved_state.get("bot_consec_reset_ts", 0.0) or 0.0)
+        except (TypeError, ValueError):
+            restored_reset_ts = 0.0
+        if math.isfinite(restored_reset_ts) and restored_reset_ts > 0:
+            self.bot_consec_reset_ts = restored_reset_ts
         if self._saved_state.get("kill_switch"):
             self.kill_switch = True
             self.kill_reason = self._saved_state.get("kill_reason") or self.KILL_REASON_MANUAL
@@ -166,6 +190,12 @@ class RiskManager:
             bot_peak_pnl = 0.0
         if not math.isfinite(bot_peak_pnl) or bot_peak_pnl < 0:
             bot_peak_pnl = 0.0
+        try:
+            bot_consec_reset_ts = float(self.bot_consec_reset_ts or 0.0)
+        except (TypeError, ValueError):
+            bot_consec_reset_ts = 0.0
+        if not math.isfinite(bot_consec_reset_ts) or bot_consec_reset_ts < 0:
+            bot_consec_reset_ts = 0.0
         payload = {
             "version": 1,
             "account": self._account_key(account),
@@ -175,6 +205,7 @@ class RiskManager:
             "kill_switch": bool(self.kill_switch),
             "kill_reason": self.kill_reason if self.kill_switch else None,
             "bot_peak_pnl": bot_peak_pnl,
+            "bot_consec_reset_ts": bot_consec_reset_ts,
         }
         if payload == self._last_saved_payload:
             return
@@ -209,6 +240,12 @@ class RiskManager:
     def deactivate_kill(self) -> None:
         self.kill_switch = False
         self.kill_reason = None
+        # Reinitialiser le kill-switch remet aussi a zero le compteur de SL consecutifs
+        # du bot (max SL) et leve le gel des entrees : seules les clotures posterieures
+        # a cet instant sont comptees.
+        self.bot_consecutive_losses = 0
+        self.bot_loss_gate = False
+        self.bot_consec_reset_ts = time.time()
         self._persist_now()
 
     def reset_anchors(self, account: AccountState | None = None, *, clear_kill: bool = False) -> dict:
@@ -232,6 +269,8 @@ class RiskManager:
         self.bot_pnl_today = None
         self.bot_peak_pnl = 0.0
         self.bot_consecutive_losses = 0
+        self.bot_loss_gate = False
+        self.bot_consec_reset_ts = time.time()
         self._last_account = target
         self._restore_attempted = True
         self._saved_state = None
@@ -279,6 +318,8 @@ class RiskManager:
             self.bot_pnl_today = None
             self.bot_peak_pnl = 0.0
             self.bot_consecutive_losses = 0
+            # Nouvelle journee : le compteur repart naturellement de zero.
+            self.bot_consec_reset_ts = 0.0
             if self.kill_switch and self.kill_reason in self.AUTO_KILL_REASONS:
                 # Kill-switch declenche par RiskGuard (perte journaliere / drawdown) :
                 # il expire avec la journee UTC puisque les ancres sont reinitialisees.

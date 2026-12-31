@@ -74,8 +74,8 @@ class BotOrchestrator:
         self._entry_block_until: dict[str, float] = {}
         self._cooldown_until: dict[str, float] = {}
         self._cooldown_last_sync: float = 0.0
-        # Cache du realise bot : (epoch_debut_journee, ts_rafraichissement, pnl_realise, pertes_consecutives)
-        self._bot_pnl_cache: tuple[float, float, float, int] | None = None
+        # Cache du realise bot : (epoch_debut_journee, ts_rafraichissement, pnl_realise, pertes_consecutives, cutoff_compteur)
+        self._bot_pnl_cache: tuple[float, float, float, int, float] | None = None
         self.scanner = ScanRecorder()
 
     def _consume_kill_auto_clear(self) -> str | None:
@@ -276,11 +276,17 @@ class BotOrchestrator:
         except (TypeError, ValueError):
             return False
 
-    def _bot_realized_since(self, deals, epoch_start: float, magic: int) -> tuple[float, int]:
-        """P&L realise des clotures du bot depuis epoch_start et serie de pertes consecutives.
+    def _bot_realized_since(self, deals, epoch_start: float, magic: int, consec_since: float | None = None) -> tuple[float, int]:
+        """P&L realise des clotures du bot depuis epoch_start et compteur de SL consecutifs.
 
         Scope strict magic_number : les deals manuels (magic 0) ou d'un autre EA sont ignores.
         Le P&L net d'une cloture = profit + commission + swap.
+        Compteur "deductible" : chaque cloture perdante (net < 0) ajoute 1, chaque cloture
+        gagnante (net > 0) en deduit 1 (plancher 0) ; une cloture nulle (net = 0) ne change rien.
+        Le trading reste permis tant que le compteur est sous le seuil
+        (risk_bot_max_consecutive_losses) ; au seuil, les nouvelles entrees sont gelees.
+        `consec_since` (optionnel) : horodatage de reset explicite du compteur (reset du
+        kill-switch / des ancres) ; seules les clotures posterieures y sont comptees.
         """
         realized = 0.0
         closing: list[tuple[float, float]] = []
@@ -308,12 +314,20 @@ class BotOrchestrator:
             realized += net
             closing.append((deal_time, net))
         closing.sort(key=lambda item: item[0])
+        # Compteur deductible, dans l'ordre chronologique : SL +1, gain -1 (plancher 0),
+        # cloture nulle neutre. Le trading est permis tant que le compteur reste sous le seuil.
+        try:
+            cutoff = max(float(epoch_start or 0.0), float(consec_since or 0.0))
+        except (TypeError, ValueError):
+            cutoff = float(epoch_start or 0.0)
         consecutive = 0
-        for _ts, net in reversed(closing):
+        for ts, net in closing:
+            if ts < cutoff:
+                continue
             if net < 0:
                 consecutive += 1
-            else:
-                break
+            elif net > 0 and consecutive > 0:
+                consecutive -= 1
         return realized, consecutive
 
     async def _refresh_bot_pnl(self, positions, now_ts: float | None = None) -> tuple[float, int] | None:
@@ -331,23 +345,37 @@ class BotOrchestrator:
         day_epoch = risk.day_epoch_start() if hasattr(risk, "day_epoch_start") else 0.0
         if not day_epoch:
             return None
+        # Reset explicite du compteur de SL consecutifs (reset du kill-switch / des ancres) :
+        # seules les clotures posterieures a cet horodatage sont comptees.
+        try:
+            reset_ts = float(getattr(risk, "bot_consec_reset_ts", 0.0) or 0.0)
+        except (TypeError, ValueError):
+            reset_ts = 0.0
+        cutoff = max(day_epoch, reset_ts) if math.isfinite(reset_ts) else day_epoch
         now = float(now_ts) if now_ts is not None else time.time()
         magic = int(getattr(getattr(self, "s", None), "magic_number", 0) or 0)
         cache = getattr(self, "_bot_pnl_cache", None)
-        if cache is None or cache[0] != day_epoch or (now - cache[1]) >= BOT_PNL_REFRESH_INTERVAL:
+        stale = (
+            cache is None
+            or cache[0] != day_epoch
+            or len(cache) < 5
+            or cache[4] != cutoff
+            or (now - cache[1]) >= BOT_PNL_REFRESH_INTERVAL
+        )
+        if stale:
             try:
                 deals = await history(days=1)
             except Exception as e:
                 log.debug("bot pnl history unavailable: %s", e)
                 if cache is not None and cache[0] == day_epoch:
                     # Conserve le dernier realise connu ; nouvel essai au prochain intervalle.
-                    cache = (day_epoch, now, cache[2], cache[3])
+                    cache = (day_epoch, now, cache[2], cache[3], cutoff)
                     self._bot_pnl_cache = cache
                 else:
                     return None
             else:
-                realized, consecutive = self._bot_realized_since(deals, day_epoch, magic)
-                cache = (day_epoch, now, realized, consecutive)
+                realized, consecutive = self._bot_realized_since(deals, day_epoch, magic, consec_since=cutoff)
+                cache = (day_epoch, now, realized, consecutive, cutoff)
                 self._bot_pnl_cache = cache
         floating = 0.0
         for p in positions or []:
