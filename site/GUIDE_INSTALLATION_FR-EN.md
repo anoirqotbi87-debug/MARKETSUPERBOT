@@ -1,4 +1,4 @@
-# MarketSuperBot 1.4.0 — Installation & langues (FR / EN)
+# MarketSuperBot 1.5.0 — Installation & langues (FR / EN)
 
 ## Contenu de ce dossier / Folder contents
 
@@ -7,6 +7,11 @@
 - `SHA256SUMS.txt` — empreintes SHA-256 des deux fichiers ci-dessus.
 - `GUIDE_INSTALLATION_FR-EN.md` — ce guide.
 
+> Nouveauté 1.5.0 : la fenêtre du widget devient **sans cadre** (fini le bandeau gris de Windows) :
+> barre supérieure personnalisée pour **déplacer** la fenêtre (glisser sur le haut), avec boutons compacts
+> **Réduire** et **Fermer**, coins arrondis et textes agrandis pour une meilleure lisibilité. La fenêtre
+> (420 × 720) se place désormais **entièrement au-dessus de la barre des tâches** (plus de bas caché).
+
 > Nouveauté 1.4.0 : le widget vérifie **automatiquement au lancement** s'il existe une version plus récente
 > (lecture seule, non bloquant, silencieux hors-ligne). Si c'est le cas, un **bandeau bleu cliquable**
 > « Mise à jour vX.Y.Z disponible — Télécharger » remplace la note en bas du widget : un clic ouvre la page de
@@ -14,7 +19,7 @@
 > Pour désactiver cette vérification : `--no-update-check` ou la variable d'environnement `MSB_NO_UPDATE_CHECK=1`.
 
 > Nouveauté 1.3.0 : la fenêtre de démarrage devient un **widget vertical** assorti au thème sombre du dashboard
-> (420 × 760). Une fois le bot lancé, il affiche les **KPI en temps réel** : Winrate, Sharpe 30 j, drawdown max,
+> (420 × 760, puis 420 × 720 sans cadre à partir de la 1.5.0). Une fois le bot lancé, il affiche les **KPI en temps réel** : Winrate, Sharpe 30 j, drawdown max,
 > positions ouvertes et courbe d'équité animée (alimentés par l'endpoint local en lecture seule `/api/kpi`, protégé
 > par le jeton local). Les boutons de mode sont compacts et toujours explicites : **Simulation** ou **Compte réel**.
 > Comme depuis la 1.1.1, la fenêtre vous demande **à chaque lancement** de choisir le mode : rien ne démarre
@@ -64,6 +69,11 @@ Paramètres Windows → Applications → MarketSuperBot → Désinstaller. Les d
 ---
 
 ## English
+
+> What's new in 1.5.0: the widget window is now **frameless** (no more grey Windows title bar):
+> a custom top bar lets you **drag** the window (grab the top area), with compact **Minimize** and **Close**
+> buttons, rounded corners and larger, sharper text. The window (420 × 720) is now positioned
+> **fully above the taskbar** (no more hidden bottom edge).
 
 > What's new in 1.4.0: the widget **checks at launch** whether a newer version has been published
 > (read-only, non-blocking, silent when offline). If so, a **clickable blue banner**

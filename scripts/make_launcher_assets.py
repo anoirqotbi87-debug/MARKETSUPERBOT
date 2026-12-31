@@ -1,6 +1,7 @@
 """Genere les images d'arriere-plan du lanceur MarketSuperBot (theme du dashboard).
 
-Sortie : ``desktop/assets/launcher_bg.png`` (420 x 760, widget vertical) — degrade sombre + halos
+Sortie : ``desktop/assets/launcher_bg.png`` (420 x 720, widget vertical sans cadre, coins arrondis
+transparents — rayon 18 px — et fine bordure ``line_strong``) — degrade sombre + halos
 bleu/vert discret + grille fine + logo en filigrane (faible opacite). L'interface du
 lanceur (Tk Canvas) dessine ses elements animes par-dessus.
 
@@ -11,11 +12,14 @@ from __future__ import annotations
 from pathlib import Path
 
 import numpy as np
-from PIL import Image, ImageFilter
+from PIL import Image, ImageDraw, ImageFilter
 
 ROOT = Path(__file__).resolve().parents[1]
 ASSETS = ROOT / "desktop" / "assets"
-W, H = 420, 760
+W, H = 420, 720
+RADIUS = 18           # coins arrondis (alignes sur WIN_RADIUS de desktop/launcher.py)
+BORDER_COLOR = (38, 50, 67)   # THEME["line_strong"]
+BORDER_OPACITY = 0.9
 
 # Memes couleurs que le dashboard (frontend/src/index.css).
 BG_TOP = (10, 13, 18)
@@ -39,7 +43,7 @@ def _build_base() -> np.ndarray:
         img = img + a[..., None] * np.array(color, dtype=np.float32) * 0.55
 
     glow(372.0, 0.0, 360.0, ACCENT_BLUE, 0.22)
-    glow(-10.0, 780.0, 320.0, ACCENT_GREEN, 0.18)
+    glow(-10.0, 740.0, 320.0, ACCENT_GREEN, 0.18)
     glow(360.0, 120.0, 240.0, ACCENT_BLUE, 0.08)
 
     # Grille fine (6 px d'ecart) facon terminal de trading.
@@ -67,6 +71,23 @@ def _logo_watermark() -> Image.Image:
     return faded.filter(ImageFilter.GaussianBlur(0.6))
 
 
+def _rounded_masks() -> tuple[np.ndarray, np.ndarray]:
+    """Masques anti-alleges (suréchantillonnage x4) : (interieur arrondi, liseré de bordure)."""
+    ss = 4
+    big = Image.new("L", (W * ss, H * ss), 0)
+    draw = ImageDraw.Draw(big)
+    draw.rounded_rectangle((0, 0, W * ss - 1, H * ss - 1), radius=RADIUS * ss, fill=255)
+    outer = np.asarray(big.resize((W, H), Image.LANCZOS), dtype=np.float32) / 255.0
+
+    inner_big = Image.new("L", (W * ss, H * ss), 0)
+    ImageDraw.Draw(inner_big).rounded_rectangle(
+        (ss, ss, W * ss - 1 - ss, H * ss - 1 - ss), radius=max(1, RADIUS - 1) * ss, fill=255
+    )
+    inner = np.asarray(inner_big.resize((W, H), Image.LANCZOS), dtype=np.float32) / 255.0
+    ring = np.clip(outer - inner, 0.0, 1.0)
+    return outer, ring
+
+
 def build_background(out_path: Path | None = None) -> Path:
     out = out_path or (ASSETS / "launcher_bg.png")
     base = Image.fromarray(_build_base(), "RGB").convert("RGBA")
@@ -75,8 +96,17 @@ def build_background(out_path: Path | None = None) -> Path:
     mx = (W - mark_size) // 2
     my = int(H * 0.46) - mark_size // 2
     base.alpha_composite(mark, (mx, my))
-    rgb = base.convert("RGB")
-    rgb.save(out, format="PNG", optimize=True)
+    arr = np.asarray(base, dtype=np.float32).copy()
+
+    outer, ring = _rounded_masks()
+    # Fine bordure interieure (line_strong) sur le liseré exterieur.
+    for c in range(3):
+        arr[..., c] = arr[..., c] * (1.0 - ring * BORDER_OPACITY) + BORDER_COLOR[c] * ring * BORDER_OPACITY
+    arr[..., 3] = np.clip(outer * 255.0, 0, 255)
+    # Hors du masque : pixels totalement transparents (nettoyage RGB).
+    arr[outer <= 0.001, :3] = 0.0
+    out_img = Image.fromarray(np.clip(arr, 0, 255).astype(np.uint8), "RGBA")
+    out_img.save(out, format="PNG", optimize=True)
     return out
 
 

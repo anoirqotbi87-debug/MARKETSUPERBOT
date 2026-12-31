@@ -1,4 +1,4 @@
-"""Lanceur Windows de MarketSuperBot — widget vertical 420x760 (concept A).
+"""Lanceur Windows de MarketSuperBot — widget vertical 420x720 sans cadre, coins arrondis (concept A).
 
 Ce script est l'entrypoint de l'application packagée (PyInstaller). Il :
 1. choisit le dossier de données utilisateur (%LOCALAPPDATA%\\MarketSuperBot) ;
@@ -49,7 +49,7 @@ import webbrowser
 from pathlib import Path
 
 APP_NAME = "MarketSuperBot"
-APP_VERSION = "1.4.0"
+APP_VERSION = "1.5.0"
 DEFAULT_PORT = 8000
 HEALTH_TIMEOUT_S = 180.0
 KPI_POLL_S = 1.2
@@ -204,7 +204,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "no_autostart_note": "Le mode est toujours demandé à chaque lancement — rien ne démarre automatiquement.",
         "footer_local": "100 % local · 127.0.0.1 · aucun mot de passe stocké",
         # --- widget KPI v1.3 (concept A)
-        "hdr_sub": "Widget v1.4 · local",
+        "hdr_sub": "Widget v1.5 · local",
         "pin_tip": "Épingler au premier plan",
         "kpi_kicker_idle": "AUCUNE SESSION ACTIVE",
         "idle_sub": "Choisissez un mode ci-dessous pour démarrer le bot.",
@@ -249,6 +249,9 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "update_available": "Mise à jour v{version} disponible — Télécharger",
         "update_tip": "Ouvre la page de téléchargement dans votre navigateur — aucune installation automatique.",
         "update_title": "Mise à jour v{version} disponible",
+        # --- fenetre sans cadre (v1.5) : controles compacts reduire / fermer
+        "btn_minimize": "Réduire",
+        "btn_close_window": "Fermer",
     },
     "en": {
         "subtitle": "Startup wizard — no command line, no code.",
@@ -309,7 +312,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "no_autostart_note": "The mode is always requested at every launch — nothing starts automatically.",
         "footer_local": "100% local · 127.0.0.1 · no password stored",
         # --- KPI widget v1.3 (concept A)
-        "hdr_sub": "v1.4 widget · local",
+        "hdr_sub": "v1.5 widget · local",
         "pin_tip": "Pin on top",
         "kpi_kicker_idle": "NO ACTIVE SESSION",
         "idle_sub": "Choose a mode below to start the bot.",
@@ -354,6 +357,9 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "update_available": "Update v{version} available — Download",
         "update_tip": "Opens the download page in your browser — no automatic installation.",
         "update_title": "Update v{version} available",
+        # --- frameless window (v1.5): compact minimize / close controls
+        "btn_minimize": "Minimize",
+        "btn_close_window": "Close",
     },
 }
 
@@ -753,16 +759,26 @@ THEME = {
     "warn": "#F59E0B",
     "acc": "#3B82F6",
 }
-LAUNCHER_W, LAUNCHER_H = 420, 760
+LAUNCHER_W, LAUNCHER_H = 420, 720     # tient dans la zone de travail (1366x728 : barre des taches comprise)
+WIN_KEY = "#010203"                   # couleur-cle transparente : coins arrondis de la fenetre sans cadre
+WIN_RADIUS = 18
+TOPBAR_H = 44                         # barre superieure personnalisee (glisser / reduire / fermer)
 ANIM_MS = 50
 PAD = 16
 RIGHT = LAUNCHER_W - PAD
-TILE_H = 88
-TILE_Y1 = 140
-TILE_Y2 = TILE_Y1 + TILE_H          # 228
-ROW2_Y = TILE_Y2 + 9                 # 237
-EQ_Y1, EQ_Y2 = 335, 654
-CH = (28.0, 388.0, 392.0, 624.0)      # carte equite : zone du graphique (x1, y1, x2, y2)
+STATUS_Y1, STATUS_Y2 = 48, 114
+TILE_H = 84
+TILE_Y1 = 122
+TILE_Y2 = TILE_Y1 + TILE_H          # 206
+ROW2_Y = TILE_Y2 + 8                 # 214
+EQ_Y1, EQ_Y2 = 306, 596
+EQ_HDR_Y = EQ_Y1 + 13                 # libelle "EQUITE ..."
+EQ_AMT_Y = EQ_Y1 + 30                 # montant / devise / pourcentage
+CH = (28.0, 354.0, 392.0, 554.0)      # carte equite : zone du graphique (x1, y1, x2, y2)
+ACTION_Y1, ACTION_Y2 = 620, 664       # boutons de la vue "en marche"
+CARD_Y1, CARD_Y2 = 608, 664           # cartes Simulation / Compte reel (vue accueil)
+NOTE_Y1, NOTE_Y2 = 668, 692           # bandeau de mise a jour / note de bas de page
+FOOTER_LINE_Y, FOOTER_TEXT_Y = 698, 708
 COL1 = (16.0, 205.5)
 COL2 = (214.5, 404.0)
 
@@ -794,6 +810,8 @@ _ICONS: dict[str, dict[str, list]] = {
         [(8, 3), (16, 3), (14.5, 10), (17.5, 13), (17.5, 15), (6.5, 15), (6.5, 13), (9.5, 10), (8, 3)],
     ]},
     "play": {"fills": [[(7, 4), (20, 12), (7, 20)]]},
+    "minimize": {"strokes": [[(6, 12), (18, 12)]]},
+    "close": {"strokes": [[(6, 6), (18, 18)], [(18, 6), (6, 18)]]},
     "download": {"strokes": [
         [(12, 3), (12, 14)],
         [(7, 9), (12, 14), (17, 9)],
@@ -846,6 +864,99 @@ def rounded_rect_points(x1: float, y1: float, x2: float, y2: float, radius: floa
             angle = math.radians(start + (end - start) * i / steps)
             points += [cx + r * math.cos(angle), cy + r * math.sin(angle)]
     return points
+
+
+def _enable_dpi_awareness() -> None:
+    """Rend le rendu net sur les ecrans Windows mis a l'echelle (DPI) — a appeler avant tk.Tk()."""
+    if sys.platform != "win32":
+        return
+    try:
+        import ctypes
+
+        try:
+            ctypes.windll.shcore.SetProcessDpiAwareness(1)  # PROCESS_SYSTEM_DPI_AWARE
+        except Exception:
+            ctypes.windll.user32.SetProcessDPIAware()
+    except Exception:
+        pass
+
+
+def _get_work_area() -> tuple[int, int, int, int] | None:
+    """Zone de travail de l'ecran principal (hors barre des taches) : (left, top, right, bottom)."""
+    if sys.platform != "win32":
+        return None
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        class _Rect(ctypes.Structure):
+            _fields_ = [("left", wintypes.LONG), ("top", wintypes.LONG),
+                        ("right", wintypes.LONG), ("bottom", wintypes.LONG)]
+
+        rect = _Rect()
+        spi_getworkarea = 0x0030
+        if ctypes.windll.user32.SystemParametersInfoW(spi_getworkarea, 0, ctypes.byref(rect), 0):
+            if rect.right > rect.left and rect.bottom > rect.top:
+                return int(rect.left), int(rect.top), int(rect.right), int(rect.bottom)
+    except Exception:
+        pass
+    return None
+
+
+def compute_window_position(screen_w: int, screen_h: int, win_w: int, win_h: int,
+                            work_area: tuple[int, int, int, int] | None = None) -> tuple[int, int]:
+    """Position (x, y) de la fenetre : centree dans la zone de travail, jamais sous la barre des taches."""
+    left, top, right, bottom = work_area if work_area else (0, 0, int(screen_w), int(screen_h))
+    avail_w = max(1, int(right) - int(left))
+    avail_h = max(1, int(bottom) - int(top))
+    px = int(left) + max(0, (avail_w - int(win_w)) // 2)
+    py = int(top) + max(0, (avail_h - int(win_h)) // 2)
+    return px, py
+
+
+def _apply_frameless_style(root, state: dict[str, object]) -> None:
+    """Fenetre sans cadre : la rend visible dans la barre des taches (WS_EX_APPWINDOW) et retient son handle."""
+    if sys.platform != "win32":
+        return
+    try:
+        import ctypes
+
+        root.update_idletasks()
+        hwnd = int(root.winfo_id())
+        user32 = ctypes.windll.user32
+        parent = int(user32.GetParent(hwnd) or 0)
+        if parent:
+            hwnd = parent
+        gwl_exstyle, ws_ex_appwindow, ws_ex_toolwindow = -20, 0x00040000, 0x00000080
+        style = int(user32.GetWindowLongW(hwnd, gwl_exstyle))
+        new_style = (style & ~ws_ex_toolwindow) | ws_ex_appwindow
+        if new_style != style:
+            user32.SetWindowLongW(hwnd, gwl_exstyle, new_style)
+        # Reaffiche sans cadre : la barre des taches prend en compte le style applique.
+        root.withdraw()
+        root.update_idletasks()
+        root.deiconify()
+        root.update_idletasks()
+        state["_hwnd"] = hwnd
+    except Exception:
+        pass
+
+
+def _minimize_window(root, state: dict[str, object]) -> None:
+    """Reduit la fenetre sans cadre dans la barre des taches (Win32 ShowWindow SW_MINIMIZE)."""
+    hwnd = state.get("_hwnd")
+    if sys.platform == "win32" and hwnd:
+        try:
+            import ctypes
+
+            ctypes.windll.user32.ShowWindow(int(hwnd), 6)  # SW_MINIMIZE
+            return
+        except Exception:
+            pass
+    try:
+        root.iconify()
+    except Exception:
+        pass
 
 
 def _button_style(**overrides: str) -> dict[str, str]:
@@ -1190,11 +1301,11 @@ class _CanvasButton:
         )
         self.items["sub"] = c.create_text(
             tx, cy + 8, text=str(self.content.get("sub", "")), anchor="w",
-            fill=style.get("sub", THEME["mut"]), font=self.content.get("sub_font", ("Segoe UI", -8)), tags=tags,
+            fill=style.get("sub", THEME["mut"]), font=self.content.get("sub_font", ("Segoe UI", -9)), tags=tags,
         )
         chip = str(self.content.get("chip", ""))
         if chip:
-            chip_font = ("Segoe UI", -7, "bold")
+            chip_font = ("Segoe UI", -8, "bold")
             cw = _measure_text(chip_font, chip) + 16.0
             cx2 = x2 - 9.0
             cx1 = cx2 - cw
@@ -1214,9 +1325,9 @@ class _CanvasButton:
         if not tip or self._tip_visible:
             return
         c = self.canvas
-        font = ("Segoe UI", -8)
+        font = ("Segoe UI", -9)
         w = _measure_text(font, tip) + 16.0
-        h = 22.0
+        h = 24.0
         cx = (self.x1 + self.x2) / 2.0
         if self.content.get("tip_below"):
             y1 = self.y2 + 6.0
@@ -1391,7 +1502,7 @@ def _run_gui(data_dir: Path, args: argparse.Namespace) -> int:
     from tkinter import filedialog, messagebox
 
     # Aucun demarrage automatique : meme si .env decrit un mode (y compris "real"),
-    # le widget KPI (concept A, 420x760) demande toujours Simulation ou Compte reel MT5.
+    # le widget KPI (concept A, 420x720) demande toujours Simulation ou Compte reel MT5.
     state: dict[str, object] = {
         "mode": None,
         "server": None, "port": None,
@@ -1425,22 +1536,61 @@ def _run_gui(data_dir: Path, args: argparse.Namespace) -> int:
     stop_event = threading.Event()
     MONO = "Consolas"
 
+    _enable_dpi_awareness()
     root = tk.Tk()
     root.title(f"{APP_NAME} {APP_VERSION}")
-    root.configure(bg=THEME["bg"])
+    root.overrideredirect(True)  # fenetre sans cadre : barre superieure personnalisee + coins arrondis
+    root.configure(bg=WIN_KEY)
     root.resizable(False, False)
+    try:
+        root.wm_attributes("-transparentcolor", WIN_KEY)
+    except Exception:
+        pass
     try:
         root.update_idletasks()
         sw, sh = root.winfo_screenwidth(), root.winfo_screenheight()
-        px = max(0, (sw - LAUNCHER_W) // 2)
-        py = max(0, (sh - LAUNCHER_H) // 3)
+        px, py = compute_window_position(sw, sh, LAUNCHER_W, LAUNCHER_H, _get_work_area())
         root.geometry(f"{LAUNCHER_W}x{LAUNCHER_H}+{px}+{py}")
     except tk.TclError:
         root.geometry(f"{LAUNCHER_W}x{LAUNCHER_H}")
     _apply_window_icon(root, state)
+    _apply_frameless_style(root, state)
 
-    canvas = tk.Canvas(root, width=LAUNCHER_W, height=LAUNCHER_H, bg=THEME["bg"], highlightthickness=0, bd=0)
+    canvas = tk.Canvas(root, width=LAUNCHER_W, height=LAUNCHER_H, bg=WIN_KEY, highlightthickness=0, bd=0)
     canvas.pack(fill="both", expand=True)
+
+    drag_state = {"active": False, "dx": 0, "dy": 0}
+
+    def over_button(x: float, y: float) -> bool:
+        for button in state.get("_buttons") or []:
+            if button.x1 <= x <= button.x2 and button.y1 <= y <= button.y2:
+                return True
+        return False
+
+    def on_drag_start(event) -> None:
+        # Deplacement de la fenetre sans cadre : uniquement par la barre superieure, hors boutons.
+        if float(event.y) > TOPBAR_H or over_button(float(event.x), float(event.y)):
+            return
+        drag_state["active"] = True
+        drag_state["dx"] = int(event.x_root) - int(root.winfo_x())
+        drag_state["dy"] = int(event.y_root) - int(root.winfo_y())
+
+    def on_drag_move(event) -> None:
+        if not drag_state["active"]:
+            return
+        try:
+            nx = int(event.x_root) - int(drag_state["dx"])
+            ny = int(event.y_root) - int(drag_state["dy"])
+            root.geometry(f"+{nx}+{ny}")
+        except tk.TclError:
+            pass
+
+    def on_drag_end(_event=None) -> None:
+        drag_state["active"] = False
+
+    canvas.bind("<Button-1>", on_drag_start)
+    canvas.bind("<B1-Motion>", on_drag_move)
+    canvas.bind("<ButtonRelease-1>", on_drag_end)
 
     def t(key: str, **fmt: object) -> str:
         return ui_text(str(state["lang"]), key, **fmt)
@@ -1516,6 +1666,9 @@ def _run_gui(data_dir: Path, args: argparse.Namespace) -> int:
                     outline_hover=THEME["line_strong"], text=THEME["mut"], text_hover="#FFFFFF",
                 ))
 
+    def minimize_window() -> None:
+        _minimize_window(root, state)
+
     # -- verification de mise a jour (non bloquante) ---------------------------
     def pending_update() -> dict | None:
         info = state.get("update")
@@ -1534,13 +1687,13 @@ def _run_gui(data_dir: Path, args: argparse.Namespace) -> int:
     def draw_update_banner(info: dict) -> None:
         """Bandeau cliquable en bas du widget : ouvre la page de telechargement (aucune installation automatique)."""
         version = str(info.get("version") or "")
-        add_button((16.0, 710.0, 404.0, 734.0), lambda: open_update(info), _button_style(
+        add_button((16.0, NOTE_Y1, 404.0, NOTE_Y2), lambda: open_update(info), _button_style(
             fill="#12294D", hover="#173766", press="#0D1F3A", outline="#2E5FA8", outline_hover="#60A5FA",
             text="#BFDBFE", text_hover="#FFFFFF",
         ), radius=11, content={
             "kind": "primary", "icon": "download", "size": 12,
             "text": t("update_available", version=version),
-            "font": _font("Segoe UI", 9, "bold"), "tip": t("update_tip"),
+            "font": _font("Segoe UI", 10, "bold"), "tip": t("update_tip"),
         })
 
     def start_update_check(*, force: bool = False) -> None:
@@ -1569,25 +1722,26 @@ def _run_gui(data_dir: Path, args: argparse.Namespace) -> int:
 
     # -- en-tete / pied de page ---------------------------------------------
     def draw_header() -> None:
+        # Barre superieure personnalisee (fenetre sans cadre) : logo, titre, langue, epingle, reduire / fermer.
         logo = load_image("logo-64.png")
         if logo is not None:
             try:
                 small = logo.subsample(2, 2)
                 state["_logo_small"] = small
-                canvas.create_image(PAD, 20, anchor="nw", image=small, tags=("ui",))
+                canvas.create_image(14, 6, anchor="nw", image=small, tags=("ui",))
             except Exception:
                 pass
-        canvas.create_text(54, 19, text=APP_NAME.upper(), anchor="nw", fill=THEME["txt"],
-                           font=_font("Segoe UI", 14, "bold"), tags=("ui",))
-        canvas.create_text(54, 36, text=t("hdr_sub"), anchor="nw", fill=THEME["dim"],
+        canvas.create_text(52, 6, text=APP_NAME.upper(), anchor="nw", fill=THEME["txt"],
+                           font=_font("Segoe UI", 13, "bold"), tags=("ui",))
+        canvas.create_text(52, 24, text=t("hdr_sub"), anchor="nw", fill=THEME["mut"],
                            font=_font("Segoe UI", 9), tags=("ui",))
-        # selecteur de langue segmente FR / EN (boite 299..368)
-        lx1, lx2, ly1, ly2 = 299.0, 368.0, 20.0, 48.0
-        canvas.create_polygon(rounded_rect_points(lx1, ly1, lx2, ly2, 9),
+        # selecteur de langue segmente FR / EN (boite 234..298)
+        lx1, lx2, ly1, ly2 = 234.0, 298.0, 10.0, 34.0
+        canvas.create_polygon(rounded_rect_points(lx1, ly1, lx2, ly2, 8),
                               fill=THEME["panel"], outline=THEME["line"], width=1, tags=("ui",))
         for i, code in enumerate(SUPPORTED_LANGS):
             active = state["lang"] == code
-            bx1 = 302.0 + i * 33.0
+            bx1 = 236.0 + i * 31.0
             if active:
                 palette = {
                     "fill": THEME["acc"], "hover": "#4A8DF8", "press": "#2563EB",
@@ -1601,10 +1755,10 @@ def _run_gui(data_dir: Path, args: argparse.Namespace) -> int:
                     "text": THEME["mut"], "text_hover": THEME["txt"],
                 }
             add_button(
-                (bx1, 23.0, bx1 + 30.0, 45.0), lambda c=code: choose_language(c), _button_style(**palette),
-                radius=6, content={"text": code.upper(), "font": (MONO, -10, "bold")},
+                (bx1, 12.0, bx1 + 29.0, 32.0), lambda c=code: choose_language(c), _button_style(**palette),
+                radius=5, content={"text": code.upper(), "font": (MONO, -10, "bold")},
             )
-        # bouton epingle (28x28 a 376..404)
+        # bouton epingle (28x24 a 304..332)
         pinned = bool(state.get("pinned"))
         pin_palette = {
             "fill": "#14243F" if pinned else THEME["panel"],
@@ -1616,36 +1770,53 @@ def _run_gui(data_dir: Path, args: argparse.Namespace) -> int:
             "text_hover": "#FFFFFF",
         }
         state["_pin_btn"] = add_button(
-            (376.0, 20.0, 404.0, 48.0), toggle_pin, _button_style(**pin_palette), radius=8,
+            (304.0, 10.0, 332.0, 34.0), toggle_pin, _button_style(**pin_palette), radius=8,
             content={"kind": "icon", "icon": "pin", "size": 13, "tip": t("pin_tip"), "tip_below": True},
         )
+        # controles de fenetre compacts : reduire / fermer (remplacent la barre de titre Windows)
+        ctrl_palette = {
+            "fill": THEME["panel"], "hover": "#141B26", "press": "#0B1017",
+            "outline": THEME["line"], "outline_hover": THEME["line_strong"],
+            "text": THEME["mut"], "text_hover": THEME["txt"],
+        }
+        add_button((340.0, 10.0, 370.0, 34.0), minimize_window, _button_style(**ctrl_palette), radius=8,
+                   content={"kind": "icon", "icon": "minimize", "size": 12, "tip": t("btn_minimize"),
+                            "tip_below": True})
+        close_palette = {
+            "fill": THEME["panel"], "hover": "#3A1518", "press": "#1A0D0F",
+            "outline": THEME["line"], "outline_hover": THEME["bad"],
+            "text": THEME["mut"], "text_hover": "#FCA5A5",
+        }
+        add_button((374.0, 10.0, 404.0, 34.0), on_close, _button_style(**close_palette), radius=8,
+                   content={"kind": "icon", "icon": "close", "size": 13, "tip": t("btn_close_window"),
+                            "tip_below": True})
 
     def draw_footer() -> None:
-        canvas.create_line(PAD, 736, RIGHT, 736, fill=THEME["line"], tags=("ui",))
-        canvas.create_text(PAD, 746, text=t("footer_local"), anchor="w", fill=THEME["dim"],
-                           font=_font("Segoe UI", 8), tags=("ui",))
-        canvas.create_text(RIGHT, 746, text=f"{APP_NAME} v{APP_VERSION}", anchor="e", fill=THEME["dim"],
-                           font=(MONO, -8), tags=("ui",))
+        canvas.create_line(PAD, FOOTER_LINE_Y, RIGHT, FOOTER_LINE_Y, fill=THEME["line"], tags=("ui",))
+        canvas.create_text(PAD, FOOTER_TEXT_Y, text=t("footer_local"), anchor="w", fill=THEME["mut"],
+                           font=_font("Segoe UI", 9), tags=("ui",))
+        canvas.create_text(RIGHT, FOOTER_TEXT_Y, text=f"{APP_NAME} v{APP_VERSION}", anchor="e", fill=THEME["mut"],
+                           font=(MONO, -9), tags=("ui",))
 
     # -- cartes (statut, tuiles, equite) ------------------------------------
     def draw_status_card(ui: dict) -> None:
-        x1, y1, x2, y2 = 16.0, 60.0, 404.0, 130.0
+        x1, y1, x2, y2 = float(PAD), float(STATUS_Y1), float(RIGHT), float(STATUS_Y2)
         body = canvas.create_polygon(rounded_rect_points(x1, y1, x2, y2, 13), fill=THEME["card"],
                                      outline=THEME["line"], width=1, tags=("ui",))
         strip = canvas.create_polygon(rounded_rect_points(x1 + 2, y1 + 11, x1 + 5, y2 - 11, 1.5),
                                       fill=THEME["line_strong"], outline="", tags=("ui",))
-        ring = canvas.create_oval(x1 + 14, y1 + 27, x1 + 30, y1 + 43, outline=THEME["line_strong"],
+        ring = canvas.create_oval(x1 + 14, y1 + 26, x1 + 30, y1 + 42, outline=THEME["line_strong"],
                                   width=2.5, tags=("ui",))
-        dot = canvas.create_oval(x1 + 17, y1 + 30, x1 + 27, y1 + 40, fill=THEME["dim"], outline="", tags=("ui",))
+        dot = canvas.create_oval(x1 + 17, y1 + 29, x1 + 27, y1 + 39, fill=THEME["dim"], outline="", tags=("ui",))
         kicker = canvas.create_text(52, y1 + 12, text="", anchor="w", fill=THEME["mut"],
                                     font=_font("Segoe UI", 9, "bold"), tags=("ui",))
-        value = canvas.create_text(52, y1 + 26, text="", anchor="w", fill=THEME["txt"],
-                                   font=_font("Segoe UI", 13, "bold"), tags=("ui",))
-        sub = canvas.create_text(52, y1 + 45, text="", anchor="w", fill=THEME["mut"],
-                                 font=_font("Segoe UI", 9), tags=("ui",))
-        clock = canvas.create_text(x2 - 12, y1 + 10, text="", anchor="ne", fill=THEME["dim"],
+        value = canvas.create_text(52, y1 + 27, text="", anchor="w", fill=THEME["txt"],
+                                   font=_font("Segoe UI", 14, "bold"), tags=("ui",))
+        sub = canvas.create_text(52, y1 + 47, text="", anchor="w", fill=THEME["mut"],
+                                 font=_font("Segoe UI", 10), tags=("ui",))
+        clock = canvas.create_text(x2 - 12, y1 + 10, text="", anchor="ne", fill=THEME["mut"],
                                    font=(MONO, -10), tags=("ui",))
-        age = canvas.create_text(x2 - 12, y1 + 27, text=t("kpi_ago_wait"), anchor="ne", fill=THEME["dim"],
+        age = canvas.create_text(x2 - 12, y1 + 27, text=t("kpi_ago_wait"), anchor="ne", fill=THEME["mut"],
                                  font=(MONO, -9), tags=("ui",))
         ui["status"] = {
             "body": body, "strip": strip, "ring": ring, "dot": dot, "kicker": kicker,
@@ -1664,14 +1835,14 @@ def _run_gui(data_dir: Path, args: argparse.Namespace) -> int:
             y2 = y1 + TILE_H
             canvas.create_polygon(rounded_rect_points(x1, y1, x2, y2, 12), fill="#101620",
                                   outline=THEME["line"], width=1, tags=("ui",))
-            canvas.create_text(x1 + 11, y1 + 10, text=label, anchor="w", fill=THEME["mut"],
-                               font=_font("Segoe UI", 8, "bold"), tags=("ui",))
-            value = canvas.create_text(x1 + 11, y1 + 31, text=t("kpi_no_data"), anchor="w",
+            canvas.create_text(x1 + 11, y1 + 12, text=label, anchor="w", fill=THEME["mut"],
+                               font=_font("Segoe UI", 9, "bold"), tags=("ui",))
+            value = canvas.create_text(x1 + 11, y1 + 33, text=t("kpi_no_data"), anchor="w",
                                        fill=THEME["dim"], font=(MONO, -22, "bold"), tags=("ui",))
-            sub_b = canvas.create_text(x1 + 11, y1 + 68, text="", anchor="w", fill=THEME["txt"],
-                                       font=_font("Segoe UI", 9, "bold"), tags=("ui",))
-            sub_r = canvas.create_text(x1 + 11, y1 + 68, text="", anchor="w", fill=THEME["mut"],
-                                       font=_font("Segoe UI", 9), tags=("ui",))
+            sub_b = canvas.create_text(x1 + 11, y1 + 65, text="", anchor="w", fill=THEME["txt"],
+                                       font=_font("Segoe UI", 10, "bold"), tags=("ui",))
+            sub_r = canvas.create_text(x1 + 11, y1 + 65, text="", anchor="w", fill=THEME["mut"],
+                                       font=_font("Segoe UI", 10), tags=("ui",))
             entry: dict = {"value": value, "sub_b": sub_b, "sub_r": sub_r,
                            "x1": float(x1), "x2": float(x2), "y1": float(y1), "y2": float(y2)}
             if key == "winrate":
@@ -1701,15 +1872,15 @@ def _run_gui(data_dir: Path, args: argparse.Namespace) -> int:
         x1, y1, x2, y2 = float(PAD), float(EQ_Y1), float(RIGHT), float(EQ_Y2)
         canvas.create_polygon(rounded_rect_points(x1, y1, x2, y2, 13), fill="#0F141E",
                               outline=THEME["line"], width=1, tags=("ui",))
-        canvas.create_text(28, 346, text=t("kpi_equity_label"), anchor="w", fill=THEME["mut"],
-                           font=_font("Segoe UI", 8, "bold"), tags=("ui",))
-        live = canvas.create_text(392, 346, text=t("kpi_live"), anchor="e", fill="#34D399",
-                                  font=_font("Segoe UI", 8, "bold"), tags=("ui",))
-        amount = canvas.create_text(28, 362, text=t("kpi_no_data"), anchor="w", fill=THEME["txt"],
-                                    font=(MONO, -15, "bold"), tags=("ui",))
-        currency = canvas.create_text(28, 362, text="", anchor="w", fill=THEME["mut"],
-                                      font=(MONO, -9), tags=("ui",))
-        pct = canvas.create_text(392, 366, text="", anchor="e", fill=THEME["mut"],
+        canvas.create_text(28, EQ_HDR_Y, text=t("kpi_equity_label"), anchor="w", fill=THEME["mut"],
+                           font=_font("Segoe UI", 9, "bold"), tags=("ui",))
+        live = canvas.create_text(392, EQ_HDR_Y, text=t("kpi_live"), anchor="e", fill="#34D399",
+                                  font=_font("Segoe UI", 9, "bold"), tags=("ui",))
+        amount = canvas.create_text(28, EQ_AMT_Y, text=t("kpi_no_data"), anchor="w", fill=THEME["txt"],
+                                    font=(MONO, -16, "bold"), tags=("ui",))
+        currency = canvas.create_text(28, EQ_AMT_Y, text="", anchor="w", fill=THEME["mut"],
+                                      font=(MONO, -10), tags=("ui",))
+        pct = canvas.create_text(392, EQ_AMT_Y + 3, text="", anchor="e", fill=THEME["mut"],
                                  font=(MONO, -11, "bold"), tags=("ui",))
         cx1, cy1, cx2, cy2 = CH
         area = canvas.create_polygon(0, 0, 0, 0, 0, 0, fill="#12233F", outline="", tags=("ui",), state="hidden")
@@ -1719,16 +1890,16 @@ def _run_gui(data_dir: Path, args: argparse.Namespace) -> int:
         scan = canvas.create_rectangle(0, 0, 0, 0, fill="#60A5FA", outline="", stipple="gray12",
                                        tags=("ui",), state="hidden")
         ph_line = canvas.create_line(cx1, cy2 - 2, cx2, cy2 - 2, fill=THEME["line"], dash=(4, 5), tags=("ui",))
-        ph_curve = canvas.create_line(cx1, cy1 + 152, cx1 + 110, cy1 + 128, cx1 + 210, cy1 + 154,
-                                      cx1 + 300, cy1 + 112, cx1 + 364, cy1 + 130, fill=THEME["line_strong"],
+        ph_curve = canvas.create_line(cx1, cy1 + 100, cx1 + 110, cy1 + 82, cx1 + 210, cy1 + 104,
+                                      cx1 + 300, cy1 + 74, cx1 + 364, cy1 + 90, fill=THEME["line_strong"],
                                       width=2, dash=(3, 4), tags=("ui",))
-        ph_text = canvas.create_text((cx1 + cx2) / 2.0, (cy1 + cy2) / 2.0 + 70, text=t("kpi_empty_equity"),
-                                     fill=THEME["dim"], font=_font("Segoe UI", 9),
+        ph_text = canvas.create_text((cx1 + cx2) / 2.0, (cy1 + cy2) / 2.0 + 50, text=t("kpi_empty_equity"),
+                                     fill=THEME["mut"], font=_font("Segoe UI", 10),
                                      width=int(cx2 - cx1 - 80), justify="center", tags=("ui",))
-        foot_l = canvas.create_text(28, y2 - 15, text="", anchor="w", fill=THEME["dim"],
-                                    font=_font("Segoe UI", 8), tags=("ui",))
-        foot_r = canvas.create_text(392, y2 - 15, text="", anchor="e", fill=THEME["dim"],
-                                    font=(MONO, -8), tags=("ui",))
+        foot_l = canvas.create_text(28, y2 - 14, text="", anchor="w", fill=THEME["mut"],
+                                    font=_font("Segoe UI", 9), tags=("ui",))
+        foot_r = canvas.create_text(392, y2 - 14, text="", anchor="e", fill=THEME["mut"],
+                                    font=(MONO, -9), tags=("ui",))
         ui["equity"] = {
             "live": live, "amount": amount, "currency": currency, "pct": pct,
             "area": area, "line": line, "halo": halo, "dot": dot, "scan": scan,
@@ -1754,12 +1925,12 @@ def _run_gui(data_dir: Path, args: argparse.Namespace) -> int:
 
     def set_tile_sub(tile: dict, bold: str, normal: str) -> None:
         x0 = float(tile["x1"]) + 11.0
-        y0 = float(tile["y1"]) + 68.0
+        y0 = float(tile["y1"]) + 65.0
         canvas.itemconfigure(tile["sub_b"], text=bold)
         canvas.coords(tile["sub_b"], x0, y0)
         x = x0
         if bold:
-            x += _measure_text(_font("Segoe UI", 9, "bold"), bold) + (3.0 if normal else 0.0)
+            x += _measure_text(_font("Segoe UI", 10, "bold"), bold) + (3.0 if normal else 0.0)
         canvas.itemconfigure(tile["sub_r"], text=normal)
         canvas.coords(tile["sub_r"], x, y0)
 
@@ -1935,10 +2106,10 @@ def _run_gui(data_dir: Path, args: argparse.Namespace) -> int:
             if equity_val is not None:
                 txt = format_number(equity_val, 2)
                 canvas.itemconfigure(eq["amount"], text=txt)
-                canvas.coords(eq["amount"], 28, 362)
-                amount_w = _measure_text((MONO, -15, "bold"), txt)
+                canvas.coords(eq["amount"], 28, EQ_AMT_Y)
+                amount_w = _measure_text((MONO, -16, "bold"), txt)
                 canvas.itemconfigure(eq["currency"], text=cur)
-                canvas.coords(eq["currency"], 28 + amount_w + 5, 362)
+                canvas.coords(eq["currency"], 28 + amount_w + 5, EQ_AMT_Y)
             else:
                 canvas.itemconfigure(eq["amount"], text=t("kpi_no_data"))
                 canvas.itemconfigure(eq["currency"], text="")
@@ -2042,7 +2213,7 @@ def _run_gui(data_dir: Path, args: argparse.Namespace) -> int:
         # carte statut : anneau pulse, horloge, age
         if isinstance(st, dict):
             palette = str(st.get("palette") or "idle")
-            cx, cy = 16.0 + 22.0, 60.0 + 35.0
+            cx, cy = 16.0 + 22.0, float(STATUS_Y1) + 34.0
             if palette == "killed":
                 r_ring = 9.0
             else:
@@ -2176,15 +2347,15 @@ def _run_gui(data_dir: Path, args: argparse.Namespace) -> int:
             stop_server()
             shutdown()
 
-        add_button((16.0, 664.0, 300.0, 708.0), open_dashboard, _button_style(
+        add_button((16.0, ACTION_Y1, 300.0, ACTION_Y2), open_dashboard, _button_style(
             fill="#0E9E74", hover="#12C48A", press="#047857", outline="#1D8A67", outline_hover="#34D399",
             text="#FFFFFF", text_hover="#FFFFFF",
         ), radius=12, content={"kind": "primary", "icon": "open", "text": t("btn_open"),
                                "font": _font("Segoe UI", 11, "bold"), "size": 15})
-        add_button((308.0, 664.0, 352.0, 708.0), change_mode, _button_style(), radius=10, content={
+        add_button((308.0, ACTION_Y1, 352.0, ACTION_Y2), change_mode, _button_style(), radius=10, content={
             "kind": "icon", "icon": "swap", "size": 15, "tip": t("btn_change_mode"),
         })
-        add_button((360.0, 664.0, 404.0, 708.0), quit_app, _button_style(
+        add_button((360.0, ACTION_Y1, 404.0, ACTION_Y2), quit_app, _button_style(
             fill=THEME["card"], hover="#2A1416", press="#1A0D0F", outline="#3A1D20", outline_hover=THEME["bad"],
             text="#F87171", text_hover="#FCA5A5",
         ), radius=10, content={"kind": "icon", "icon": "power", "size": 15, "tip": t("btn_quit")})
@@ -2192,8 +2363,8 @@ def _run_gui(data_dir: Path, args: argparse.Namespace) -> int:
         if update_info is not None:
             draw_update_banner(update_info)
         else:
-            canvas.create_text(210.0, 730.0, text=t("close_note"), anchor="s", fill=THEME["dim"],
-                               font=_font("Segoe UI", 8), tags=("ui",))
+            canvas.create_text(210.0, NOTE_Y2, text=t("close_note"), anchor="s", fill=THEME["mut"],
+                               font=_font("Segoe UI", 9), tags=("ui",))
 
         def set_phase(new_phase: str) -> None:
             if state["gen"] != gen:
@@ -2235,10 +2406,10 @@ def _run_gui(data_dir: Path, args: argparse.Namespace) -> int:
             accent="#10B981", accent_hover="#34D399",
             icon_bg="#0A1513", icon_line="#1D4A3F",
         )
-        add_button((COL1[0], 650.0, COL1[1], 708.0), choose_simulation, sim_style, radius=13, content={
+        add_button((COL1[0], CARD_Y1, COL1[1], CARD_Y2), choose_simulation, sim_style, radius=13, content={
             "kind": "mode", "icon": "play", "size": 15,
             "title": t("mode_sim_title"), "sub": t("mode_sim_sub"),
-            "font": _font("Segoe UI", 12, "bold"), "sub_font": _font("Segoe UI", 8),
+            "font": _font("Segoe UI", 12, "bold"), "sub_font": _font("Segoe UI", 9),
             "chip": t("chip_recommended"),
             "chip_fill": "#0C2B22", "chip_line": "#1D6B55", "chip_text": "#34D399",
         })
@@ -2251,10 +2422,10 @@ def _run_gui(data_dir: Path, args: argparse.Namespace) -> int:
             accent="#F59E0B", accent_hover="#FBBF24",
             icon_bg="#140F08", icon_line="#5A4218",
         )
-        add_button((COL2[0], 650.0, COL2[1], 708.0), choose_real, real_style, radius=13, content={
+        add_button((COL2[0], CARD_Y1, COL2[1], CARD_Y2), choose_real, real_style, radius=13, content={
             "kind": "mode", "icon": "candles", "size": 15,
             "title": t("mode_real_title"), "sub": t("mode_real_sub"),
-            "font": _font("Segoe UI", 12, "bold"), "sub_font": _font("Segoe UI", 8),
+            "font": _font("Segoe UI", 12, "bold"), "sub_font": _font("Segoe UI", 9),
             "chip": t("chip_live"),
             "chip_fill": "#2B1D0B", "chip_line": "#7A5316", "chip_text": "#FBBF24",
         })
@@ -2262,8 +2433,8 @@ def _run_gui(data_dir: Path, args: argparse.Namespace) -> int:
         if update_info is not None:
             draw_update_banner(update_info)
         else:
-            canvas.create_text(210.0, 730.0, text=t("no_autostart_note"), anchor="s", fill=THEME["dim"],
-                               font=_font("Segoe UI", 8), width=388, justify="center", tags=("ui",))
+            canvas.create_text(210.0, NOTE_Y2, text=t("no_autostart_note"), anchor="s", fill=THEME["mut"],
+                               font=_font("Segoe UI", 9), width=388, justify="center", tags=("ui",))
 
     # -- boucle et rendu ----------------------------------------------------
     def shutdown() -> None:
@@ -2339,7 +2510,8 @@ def _run_gui(data_dir: Path, args: argparse.Namespace) -> int:
         if image is not None:
             canvas.create_image(0, 0, anchor="nw", image=image, tags=("bg",))
         else:
-            canvas.create_rectangle(0, 0, LAUNCHER_W, LAUNCHER_H, fill=THEME["bg"], outline="", tags=("bg",))
+            canvas.create_polygon(rounded_rect_points(0, 0, LAUNCHER_W, LAUNCHER_H, WIN_RADIUS),
+                                  fill=THEME["bg"], outline="", tags=("bg",))
         ui: dict[str, object] = {"gen": int(state["gen"])}
         state["_ui"] = ui
         draw_header()
