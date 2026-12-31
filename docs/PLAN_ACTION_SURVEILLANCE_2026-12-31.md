@@ -22,9 +22,9 @@ Le lot est **conservateur** : il filtre davantage les entrées et plafonne l'exp
 ### Activation — limite importante
 
 - Les modifications sont dans `desktop/launcher.py::build_env_text` (dépôt git), **pas dans `.env`** (interdit).
-- **L'exécutable installé v1.5.2 embarque l'ancien template et réécrit l'ancien `.env` (ADX 15, 3 positions/symbole, crypto 700) à chaque lancement.** Sans reconstruction/installation d'une version contenant ce commit ou édition manuelle du `.env` par le propriétaire, la configuration live reste l'ancienne.
-- Le correctif de reset ciblé des SL consécutifs (`f74acbc`) nécessite lui aussi une relance/rebuild.
-- L'agent ne redémarre pas l'application, ne reconstruit pas l'EXE, ne touche ni `.env`, ni MT5, ni les positions, ni le kill-switch.
+- **Rebuild local v1.5.3 effectué le 31/12/2026** (commit `ade4b5b`, merge `7b3ec12`) : Setup, ZIP portable et SHA256 livrés dans `C:\Users\Anoir\Desktop\MarketSuperBot_v1.5.3\`. Ce build embarque le profil d'essai et le reset ciblé des SL consécutifs.
+- **L'exécutable installé v1.5.2 reste l'ancien template** (ADX 15, 3 positions/symbole, crypto 700) tant que le propriétaire n'installe pas le Setup v1.5.3 et ne relance pas l'application au moment sûr (aucune position ouverte) ; l'installation/relance n'a pas été faite par l'agent.
+- L'agent ne redémarre pas l'application, ne lance pas l'installateur, ne touche ni `.env`, ni MT5, ni les positions, ni le kill-switch.
 
 ## 2. Baseline au 31/12/2026 (J0)
 
@@ -65,7 +65,7 @@ Renseigner `C:\Users\Anoir\Desktop\MarketSuperBot\SUIVI_PERF_TRIAL_2027-01-15.md
 
 | Date | Jalon | Actions |
 |---|---|---|
-| 31/12/2026 (J0) | Mise en place | Commit/merge du profil d'essai ; **le propriétaire** reconstruit/installe la version, relance l'app, vérifie la config active, remet à zéro les SL consécutifs si besoin et clique sur Start ; désactive la veille Windows ; snapshot de référence. |
+| 31/12/2026 (J0) | Mise en place | Commit/merge du profil d'essai et rebuild local v1.5.3 livré sur le Bureau ; **le propriétaire** installe le Setup v1.5.3, relance l'app au moment sûr, vérifie la config active, remet à zéro les SL consécutifs si besoin et clique sur Start ; désactive la veille Windows ; snapshot de référence. |
 | 01/01 → 06/01 | Semaine 1 | Relevé quotidien 08:30 ; laisser tourner 24 h/24, aucun changement de réglage. |
 | 07/01/2027 (J7) | Checkpoint mi-parcours | Point quantitatif et technique : n trades, winrate, expectancy, DD, alertes, config. **Go pour continuer** si aucun critère critique ; **arrêt/rollback** si kill-switch, DD > 15 %, perte jour > 8 % ou incident bloquant. |
 | 08/01 → 14/01 | Semaine 2 | Relevé quotidien 08:30 ; aucun nouveau réglage. |
@@ -100,6 +100,6 @@ Renseigner `C:\Users\Anoir\Desktop\MarketSuperBot\SUIVI_PERF_TRIAL_2027-01-15.md
 ## 7. Sécurité et contraintes respectées
 
 - Aucune modification de `.env` (dépôt ou application), du kill-switch, des positions, de MT5, de l'application en cours, ni de l'automatisation horaire existante.
-- Aucun POST/PUT/PATCH/DELETE vers l'API ; aucun redémarrage/arrêt/rebuild par l'agent.
+- Aucun POST/PUT/PATCH/DELETE vers l'API ; aucun redémarrage/arrêt/installation par l'agent ; le rebuild local v1.5.3 a été produit hors instance live.
 - Aucun seuil de risque augmenté ; aucun commit de `runtime/`, `logs/`, `dist/`, `build/`, `release/`, `.env`.
 - Les livrables de suivi et le rapport final sont écrits hors dépôt dans `C:\Users\Anoir\Desktop\MarketSuperBot\`.
