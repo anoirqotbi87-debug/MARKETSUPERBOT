@@ -49,7 +49,7 @@ import webbrowser
 from pathlib import Path
 
 APP_NAME = "MarketSuperBot"
-APP_VERSION = "1.5.0"
+APP_VERSION = "1.5.1"
 DEFAULT_PORT = 8000
 HEALTH_TIMEOUT_S = 180.0
 KPI_POLL_S = 1.2
@@ -783,7 +783,10 @@ COL1 = (16.0, 205.5)
 COL2 = (214.5, 404.0)
 
 # Palettes de la carte statut (bord, fond, barre/pulse, kicker, halo).
+# "live" = compte reel MT5 connecte et bot en marche (vert, comme la simulation) ;
+# "real" (ambre) = etat a surveiller : connexion en cours, MT5 non connecte, bot en pause.
 _STATUS_STYLES = {
+    "live": {"border": "#1D4A3F", "fill": "#0D1A17", "accent": "#34D399", "kicker": "#34D399", "ring": "#1F5A4C"},
     "real": {"border": "#5A4218", "fill": "#1A150E", "accent": "#FBBF24", "kicker": "#FBBF24", "ring": "#6B5120"},
     "sim": {"border": "#1D4A3F", "fill": "#0D1A17", "accent": "#34D399", "kicker": "#34D399", "ring": "#1F5A4C"},
     "idle": {"border": "#1A2230", "fill": "#10151D", "accent": "#5B6676", "kicker": "#8B98A9", "ring": "#2B3545"},
@@ -1030,6 +1033,32 @@ def format_number(value, decimals: int = 2) -> str:
 
 def _status_colors(key: str) -> dict[str, str]:
     return _STATUS_STYLES.get(str(key), _STATUS_STYLES["idle"])
+
+
+def _status_palette(mode: str, phase: str, data: dict | None) -> str:
+    """Palette de la carte statut (voir _STATUS_STYLES).
+
+    - idle : aucun mode lance ;
+    - sim (vert) : simulation en ligne ;
+    - live (vert) : compte reel MT5 connecte et bot en marche ;
+    - real (ambre) : etat a surveiller (connexion en cours, MT5 non connecte, pause, attente) ;
+    - killed (rouge) : kill-switch actif ou demarrage expire.
+    """
+    if mode not in ("simulation", "real"):
+        return "idle"
+    base = "sim" if mode == "simulation" else "real"
+    if str(phase or "") == "timeout":
+        return "killed"
+    if not isinstance(data, dict) or str(phase or "") == "starting":
+        return base
+    if data.get("kill_switch"):
+        return "killed"
+    bot_state = str(data.get("bot_state") or "").upper()
+    if bot_state == "RUNNING":
+        if base == "sim":
+            return "sim"
+        return "live" if data.get("mt5_connected") else "real"
+    return "real"
 
 
 def _draw_icon(canvas, name: str, cx: float, cy: float, size: float, color: str, tags, width: float = 1.8) -> list[int]:
@@ -2155,23 +2184,22 @@ def _run_gui(data_dir: Path, args: argparse.Namespace) -> int:
         phase = str(state.get("_phase") or "idle")
         raw = state.get("_kpi")
         data = raw if isinstance(raw, dict) else None
-        palette, kicker, value, sub = "idle", t("kpi_kicker_idle"), t("wizard_q"), t("idle_sub")
+        kicker, value, sub = t("kpi_kicker_idle"), t("wizard_q"), t("idle_sub")
         sub_bad = False
         if mode in ("simulation", "real"):
             base = "sim" if mode == "simulation" else "real"
-            palette = base
             kicker = t("kpi_kicker_sim" if base == "sim" else "kpi_kicker_real")
             if phase == "starting":
                 value, sub = t("starting"), t("starting_sub")
             elif phase == "timeout":
-                palette, value, sub, sub_bad = "killed", t("timeout"), t("timeout_sub", log=str(data_dir / "logs" / "bot.log")), True
+                value, sub, sub_bad = t("timeout"), t("timeout_sub", log=str(data_dir / "logs" / "bot.log")), True
             elif data is None:
                 value, sub = t("kpi_reading"), t("ready_detail").split("\n")[0]
             else:
                 sub = day_pnl_sub(data)
                 bot_state = str(data.get("bot_state") or "").upper()
                 if data.get("kill_switch"):
-                    palette, value = "killed", t("kpi_status_killed")
+                    value = t("kpi_status_killed")
                 elif bot_state == "RUNNING":
                     if base == "sim":
                         value = t("kpi_status_online_sim")
@@ -2180,9 +2208,10 @@ def _run_gui(data_dir: Path, args: argparse.Namespace) -> int:
                     else:
                         value = t("kpi_status_mt5_off")
                 elif bot_state == "PAUSED":
-                    palette, value = "real", t("kpi_status_paused")
+                    value = t("kpi_status_paused")
                 else:
-                    palette, value = "real", t("kpi_status_degraded")
+                    value = t("kpi_status_degraded")
+        palette = _status_palette(mode, phase, data)
         if st.get("palette") != palette:
             st["palette"] = palette
             colors = _status_colors(palette)

@@ -379,7 +379,7 @@ def test_parser_supports_lang_flag():
 
 def test_installer_writes_language_and_uses_logo():
     iss = (Path(launcher.__file__).resolve().parent / "installer.iss").read_text(encoding="utf-8")
-    assert 'MyAppVersion "1.5.0"' in iss
+    assert 'MyAppVersion "1.5.1"' in iss
     assert "SetupIconFile=assets\\logo.ico" in iss
     assert "UninstallDisplayIcon" in iss
     assert "language.txt" in iss
@@ -403,7 +403,7 @@ def test_check_reports_ui_language(tmp_path, monkeypatch):
     monkeypatch.chdir(os.getcwd())
     launcher.main(["--check", "--lang", "en", "--data-dir", str(tmp_path / "data"), "--check-json", str(out)])
     payload = json.loads(out.read_text(encoding="utf-8"))
-    assert payload["version"] == "1.5.0"
+    assert payload["version"] == "1.5.1"
     assert payload["ui_language"] == "en"
     assert "assets_ok" in payload
 

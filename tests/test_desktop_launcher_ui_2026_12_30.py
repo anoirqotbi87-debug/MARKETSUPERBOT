@@ -1,4 +1,4 @@
-"""Tests de la refonte UI du lanceur Windows (widget KPI vertical v1.3.0, maj v1.4.0, fenetre sans cadre v1.5.0).
+"""Tests de la refonte UI du lanceur Windows (widget KPI vertical v1.3.0, maj v1.4.0, fenetre sans cadre v1.5.0, statut vert connecte v1.5.1).
 
 Couvre : theme du dashboard, helpers de dessin (couleurs, coins arrondis, format
 numerique francais, icones vectorielles), asset de fond vertical (logo en filigrane),
@@ -21,13 +21,13 @@ REPO = DESKTOP.parent
 
 
 # --------------------------------------------------------------------------- version
-def test_version_1_5_0_is_consistent_everywhere():
-    assert launcher.APP_VERSION == "1.5.0"
+def test_version_1_5_1_is_consistent_everywhere():
+    assert launcher.APP_VERSION == "1.5.1"
     iss = (DESKTOP / "installer.iss").read_text(encoding="utf-8")
-    assert '#define MyAppVersion "1.5.0"' in iss
+    assert '#define MyAppVersion "1.5.1"' in iss
     wf = (DESKTOP / "release-windows.workflow.yml").read_text(encoding="utf-8")
-    assert 'default: "1.5.0"' in wf
-    assert '$version = "1.5.0"' in wf
+    assert 'default: "1.5.1"' in wf
+    assert '$version = "1.5.1"' in wf
 
 
 # --------------------------------------------------------------------------- theme dashboard
@@ -120,11 +120,13 @@ def test_font_and_fit_text_helpers():
 
 
 def test_status_palettes_and_icon_set_complete():
-    for key in ("real", "sim", "idle", "killed"):
+    for key in ("live", "real", "sim", "idle", "killed"):
         colors = launcher._status_colors(key)
         assert {"border", "fill", "accent", "kicker", "ring"} <= set(colors)
     assert launcher._status_colors("inconnu") == launcher._status_colors("idle")
     assert launcher._status_colors("sim")["accent"] == "#34D399"
+    assert launcher._status_colors("live")["accent"] == "#34D399"  # compte reel connecte = vert
+    assert launcher._status_colors("real")["accent"] == "#FBBF24"  # etat a surveiller = ambre
     assert launcher._status_colors("killed")["accent"] == "#F87171"
     for name in ("open", "swap", "power", "pin", "play", "candles"):
         spec = launcher._ICONS[name]
@@ -273,7 +275,7 @@ def test_check_reports_background_asset(tmp_path, monkeypatch):
     monkeypatch.delenv("MSB_FRONTEND_DIR", raising=False)
     launcher.main(["--check", "--lang", "fr", "--data-dir", str(tmp_path / "data"), "--check-json", str(out)])
     payload = json.loads(out.read_text(encoding="utf-8"))
-    assert payload["version"] == "1.5.0"
+    assert payload["version"] == "1.5.1"
     assert payload["assets_ok"] is True
     assert payload["background_ok"] is True
 # --------------------------------------------------------------------------- fenetre sans cadre (v1.5.0)
@@ -321,6 +323,34 @@ def test_window_control_icons_are_defined():
     # icone "close" : croix (2 traits), "minimize" : trait horizontal
     assert len(launcher._ICONS["close"]["strokes"]) == 2
     assert len(launcher._ICONS["minimize"]["strokes"]) == 1
+
+
+# --------------------------------------------------------------------------- statut connecte (v1.5.1)
+def test_status_palette_is_green_when_mt5_is_connected():
+    base = {"bot_state": "RUNNING", "kill_switch": False}
+    # compte reel connecte + bot en marche : vert "live" (l'ambre ferait croire a un probleme)
+    assert launcher._status_palette("real", "running", dict(base, mt5_connected=True)) == "live"
+    # MT5 non connecte, pause, attente : l'ambre "real" signale l'etat a surveiller
+    assert launcher._status_palette("real", "running", dict(base, mt5_connected=False)) == "real"
+    assert launcher._status_palette("real", "running", {"bot_state": "PAUSED", "mt5_connected": True}) == "real"
+    assert launcher._status_palette("real", "running", {"bot_state": "WAITING", "mt5_connected": True}) == "real"
+    # connexion en cours / lecture initiale : ambre ; kill-switch ou timeout : rouge
+    assert launcher._status_palette("real", "starting", None) == "real"
+    assert launcher._status_palette("real", "running", None) == "real"
+    assert launcher._status_palette("real", "running", dict(base, mt5_connected=True, kill_switch=True)) == "killed"
+    assert launcher._status_palette("real", "timeout", dict(base, mt5_connected=True)) == "killed"
+    # simulation : toujours vert "sim" ; aucun mode : neutre
+    assert launcher._status_palette("simulation", "running", dict(base, mt5_connected=False)) == "sim"
+    assert launcher._status_palette("", "idle", None) == "idle"
+    # couleurs : vert pour live/sim, ambre pour real, rouge pour killed
+    live = launcher._status_colors("live")
+    assert live["accent"] == live["kicker"] == "#34D399"
+    assert launcher._status_colors("real")["accent"] == "#FBBF24"
+    assert launcher._status_colors("killed")["accent"] == "#F87171"
+    # memes teintes vertes que la carte simulation (coherence visuelle)
+    assert live == launcher._status_colors("sim")
+    # la carte statut derive bien sa palette de _status_palette (plus de palette figee par mode)
+    assert "palette = _status_palette(mode, phase, data)" in inspect.getsource(launcher._run_gui)
 
 
 def test_get_work_area_returns_none_off_windows(monkeypatch):
