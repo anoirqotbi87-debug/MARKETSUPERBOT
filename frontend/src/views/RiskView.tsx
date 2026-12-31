@@ -784,7 +784,7 @@ export function RiskView() {
                       : tr('désactivé (0)')
                     : '—'
                 }
-                hint={tr('RISK_BOT_MAX_CONSECUTIVE_LOSSES : nombre de trades clôturés perdants consécutifs du bot déclenchant le coupe-circuit.')}
+                hint={tr('RISK_BOT_MAX_CONSECUTIVE_LOSSES : compteur de SL du bot — chaque trade perdant +1, chaque trade gagnant -1 (plancher 0). Sous le seuil, le trading reste permis ; au seuil, les nouvelles entrées sont gelées sans kill-switch jusqu’à ce qu’un trade gagnant ramène le compteur sous le seuil (ou au changement de journée UTC). Réinitialiser le kill-switch remet aussi le compteur à zéro.')}
               />
               <ThresholdRow
                 label={tr('Compte — niveau de marge min')}
@@ -871,7 +871,7 @@ export function RiskView() {
           {tr('; Max DD = peak-to-valley depuis le pic intrajournalier →')}{' '}
           <span className="font-mono text-mut">MAX_DRAWDOWN_PCT</span>{' '}
           {tr('; Marge →')} <span className="font-mono text-mut">max_margin_usage_pct</span>.{' '}
-          {tr("Un seuil atteint ou dépassé passe la jauge en rouge et déclenche le kill-switch via RiskGuard. Quand le garde-fou bot est actif, les seuils historiques sont remplacés par le garde-fou bot (perte journalière, drawdown, SL consécutifs — réarmement auto au rollover UTC) et le garde-fou catastrophique compte (marge < seuil ou baisse d’équité ≥ seuil — réarmement manuel uniquement).")}
+          {tr("Un seuil de perte ou de drawdown atteint ou dépassé passe la jauge en rouge et déclenche le kill-switch via RiskGuard. Quand le garde-fou bot est actif, les seuils historiques sont remplacés par le garde-fou bot (perte journalière, drawdown — réarmement auto au rollover UTC ; SL consécutifs : compteur déductible par les trades gagnants, gel des nouvelles entrées sans kill-switch levé dès que le compteur repasse sous le seuil) et le garde-fou catastrophique compte (marge < seuil ou baisse d’équité ≥ seuil — réarmement manuel uniquement). Réinitialiser le kill-switch (ou les compteurs de risque) remet aussi le compteur de SL consécutifs à zéro.")}
         </span>
       </div>
       {resetOpen && <ResetRiskModal onClose={() => setResetOpen(false)} />}

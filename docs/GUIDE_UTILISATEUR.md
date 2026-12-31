@@ -66,8 +66,12 @@ Ne décompressez pas le zip directement dans un dossier qui contient déjà l'in
 En mode réel, le bot s'arrête de prendre de nouvelles entrées (sans jamais fermer ni modifier vos positions,
 y compris vos positions manuelles) si :
 
-- perte journalière du bot ≥ 10 % de l'équité de début de journée, ou drawdown du bot ≥ 20 %, ou 4 stop-loss consécutifs
+- perte journalière du bot ≥ 10 % de l'équité de début de journée, ou drawdown du bot ≥ 20 %
   (reprise automatique le lendemain à 00:00 UTC) ;
+- compteur de stop-loss consécutifs du bot : chaque SL ajoute 1, chaque trade gagnant en déduit 1 (plancher 0).
+  Tant qu'il reste sous 4, le trading est permis ; à 4, les nouvelles entrées sont gelées **sans kill-switch** et la reprise
+  est automatique dès qu'un trade gagnant ramène le compteur sous 4 (ou le lendemain à 00:00 UTC). Réinitialiser le
+  kill-switch remet aussi ce compteur à zéro ;
 - niveau de marge du compte < 200 % ou équité du compte ayant baissé de 50 % depuis le début de journée
   (arrêt **permanent** : il faut cliquer sur « Réinitialiser les compteurs » dans l'onglet Risque du dashboard pour repartir).
 

@@ -1,4 +1,4 @@
-# MarketSuperBot 1.5.1 — Installation & langues (FR / EN)
+# MarketSuperBot 1.5.2 — Installation & langues (FR / EN)
 
 ## Contenu de ce dossier / Folder contents
 
@@ -6,6 +6,12 @@
 - `MarketSuperBot-Portable.zip` — version portable : décompressez, ouvrez le dossier `MarketSuperBot-Portable` et lancez `MarketSuperBot.exe`.
 - `SHA256SUMS.txt` — empreintes SHA-256 des deux fichiers ci-dessus.
 - `GUIDE_INSTALLATION_FR-EN.md` — ce guide.
+
+> Nouveauté 1.5.2 : le garde-fou **SL consécutifs du bot** devient un **compteur déductible** : chaque SL ajoute 1,
+> chaque trade gagnant du bot en déduit 1 (plancher 0). Le trading reste permis tant que le compteur est **sous le seuil**
+> (4 par défaut) ; au seuil, les nouvelles entrées sont **gelées sans kill-switch** et la reprise est automatique dès qu'un
+> trade gagnant ramène le compteur sous le seuil (ou au changement de journée UTC). **Réinitialiser le kill-switch remet aussi
+> le compteur à zéro.**
 
 > Nouveauté 1.5.1 : le témoin de statut devient **vert quand le compte réel est connecté** ("En ligne · MT5 connecté") —
 > l'orange/ambre est désormais réservé aux états à surveiller : connexion en cours, MT5 non connecté, bot en pause.
@@ -64,7 +70,7 @@ Vous pouvez toujours démarrer le bot sans fenêtre (mode simulation uniquement 
 `MarketSuperBot.exe --no-gui --mode simulation` (ajoutez `--mode real` uniquement si vous le souhaitez explicitement).
 
 ### Garde-fous (mode réel)
-Le bot arrête de prendre de nouvelles entrées (sans jamais fermer ni modifier vos positions, y compris manuelles) si : perte journalière ≥ 10 %, drawdown ≥ 20 %, 4 stop-loss consécutifs (reprise le lendemain 00:00 UTC) ; ou si marge < 200 % / équité −50 % (arrêt permanent, à réarmer depuis l'onglet Risque du dashboard).
+Le bot arrête de prendre de nouvelles entrées (sans jamais fermer ni modifier vos positions, y compris manuelles) si : perte journalière ≥ 10 % ou drawdown ≥ 20 % (reprise automatique le lendemain 00:00 UTC) ; si le compteur de stop-loss consécutifs atteint 4 — chaque SL +1, chaque trade gagnant −1 (plancher 0) : gel des entrées **sans kill-switch**, levé automatiquement dès qu'un trade gagnant ramène le compteur sous 4 (ou le lendemain 00:00 UTC) ; ou si marge < 200 % / équité −50 % (arrêt permanent, à réarmer depuis l'onglet Risque du dashboard). Réinitialiser le kill-switch remet aussi le compteur de SL consécutifs à zéro.
 
 ### Désinstaller
 Paramètres Windows → Applications → MarketSuperBot → Désinstaller. Les données de `%LOCALAPPDATA%\MarketSuperBot` sont conservées (supprimez ce dossier pour tout effacer).
@@ -72,6 +78,12 @@ Paramètres Windows → Applications → MarketSuperBot → Désinstaller. Les d
 ---
 
 ## English
+
+> What's new in 1.5.2: the bot **consecutive SL** guard becomes a **deductible counter**: each SL adds 1,
+> each winning bot trade removes 1 (floor 0). Trading stays allowed while the counter is **below the threshold**
+> (4 by default); at the threshold, new entries are **gated without a kill-switch** and resume automatically as soon as a
+> winning trade brings the counter back below the threshold (or at UTC day rollover). **Resetting the kill-switch also resets
+> the counter to zero.**
 
 > What's new in 1.5.1: the status light turns **green when the live account is connected** ("Online · MT5 connected") —
 > amber is now reserved for states to watch: connecting, MT5 not connected, bot paused.
@@ -117,7 +129,7 @@ You can still start the bot without its window (simulation only by default):
 `MarketSuperBot.exe --no-gui --mode simulation` (add `--mode real` only if you explicitly want it).
 
 ### Safeguards (live mode)
-The bot stops taking new entries (it never closes or modifies your positions, including manual ones) if: daily loss ≥ 10 %, drawdown ≥ 20 %, 4 consecutive stop-losses (resumes next day 00:00 UTC); or if margin < 200 % / equity −50 % (permanent halt, re-arm it from the Risk tab of the dashboard).
+The bot stops taking new entries (it never closes or modifies your positions, including manual ones) if: daily loss ≥ 10 % or drawdown ≥ 20 % (auto re-arm next day 00:00 UTC); if the consecutive stop-loss counter reaches 4 — each SL +1, each winning trade −1 (floor 0): entries are gated **without a kill-switch** and resume automatically as soon as a winning trade brings the counter back below 4 (or next day 00:00 UTC); or if margin < 200 % / equity −50 % (permanent halt, re-arm it from the Risk tab of the dashboard). Resetting the kill-switch also resets the consecutive SL counter to zero.
 
 ### Uninstall
 Windows Settings → Apps → MarketSuperBot → Uninstall. Data in `%LOCALAPPDATA%\MarketSuperBot` is kept (delete that folder to erase everything).

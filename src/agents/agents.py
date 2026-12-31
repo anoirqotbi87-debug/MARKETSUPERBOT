@@ -96,18 +96,47 @@ class RiskGuardAgent:
                 snap = self.state.snapshot()
                 triggered = self.evaluate_guard(snap)
                 if triggered:
-                    catastrophic = str(triggered[0]).startswith("account_")
+                    reason = str(triggered[0])
+                    if reason == self.risk.KILL_REASON_BOT_CONSECUTIVE_LOSSES:
+                        # Seuil de SL consecutifs atteint : gel des nouvelles entrees, SANS
+                        # kill-switch. Le compteur est deductible par les trades gagnants du
+                        # bot (et remis a zero au rollover UTC) : des qu'il repasse sous le
+                        # seuil, la reprise est automatique.
+                        if not self.risk.kill_switch:
+                            if not getattr(self.risk, "bot_loss_gate", False):
+                                self.risk.bot_loss_gate = True
+                                await self.bus.publish("risk.guard_pause", {"reason": reason, "count": triggered[1]})
+                                log.warning(
+                                    "RiskGuard gel des entrees: %s %s/%s (reprise auto des que le compteur repasse sous le seuil)",
+                                    reason,
+                                    triggered[1],
+                                    getattr(self.risk.s, "risk_bot_max_consecutive_losses", 0),
+                                )
+                            if not snap.get("paused"):
+                                self.state.update(paused=True)
+                    else:
+                        catastrophic = reason.startswith("account_")
+                        if getattr(self.risk, "bot_loss_gate", False):
+                            self.risk.bot_loss_gate = False
+                        if not self.risk.kill_switch:
+                            self.state.update(kill_switch=True, running=False, paused=True)
+                            self.risk.activate_kill(triggered[0])
+                            await self.bus.publish("risk.kill", {"reason": triggered[0], "pct": triggered[1]})
+                            log.warning("RiskGuard kill-switch: %s %.2f%%", triggered[0], triggered[1])
+                        elif catastrophic and getattr(self.risk, "kill_reason", None) in getattr(self.risk, "AUTO_KILL_REASONS", set()):
+                            # Escalade : un kill auto (bot/historique) ne doit pas masquer une
+                            # defaillance catastrophique du compte, qui est permanente.
+                            self.risk.activate_kill(triggered[0])
+                            await self.bus.publish("risk.kill", {"reason": triggered[0], "pct": triggered[1], "escalated": True})
+                            log.warning("RiskGuard kill-switch escalated: %s %.2f%%", triggered[0], triggered[1])
+                elif getattr(self.risk, "bot_loss_gate", False):
+                    # Compteur redescendu sous le seuil (trade gagnant) ou remis a zero au
+                    # rollover UTC : on leve le gel des entrees.
+                    self.risk.bot_loss_gate = False
                     if not self.risk.kill_switch:
-                        self.state.update(kill_switch=True, running=False, paused=True)
-                        self.risk.activate_kill(triggered[0])
-                        await self.bus.publish("risk.kill", {"reason": triggered[0], "pct": triggered[1]})
-                        log.warning("RiskGuard kill-switch: %s %.2f%%", triggered[0], triggered[1])
-                    elif catastrophic and getattr(self.risk, "kill_reason", None) in getattr(self.risk, "AUTO_KILL_REASONS", set()):
-                        # Escalade : un kill auto (bot/historique) ne doit pas masquer une
-                        # defaillance catastrophique du compte, qui est permanente.
-                        self.risk.activate_kill(triggered[0])
-                        await self.bus.publish("risk.kill", {"reason": triggered[0], "pct": triggered[1], "escalated": True})
-                        log.warning("RiskGuard kill-switch escalated: %s %.2f%%", triggered[0], triggered[1])
+                        self.state.update(paused=False)
+                        await self.bus.publish("risk.guard_cleared", {"reason": self.risk.KILL_REASON_BOT_CONSECUTIVE_LOSSES})
+                        log.warning("RiskGuard gel des entrees leve (SL consecutifs sous le seuil): reprise des entrees")
             except Exception as e:
                 log.exception("riskguard %s", e)
             await asyncio.sleep(self.interval)

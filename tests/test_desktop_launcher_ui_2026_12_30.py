@@ -1,4 +1,4 @@
-"""Tests de la refonte UI du lanceur Windows (widget KPI vertical v1.3.0, maj v1.4.0, fenetre sans cadre v1.5.0, statut vert connecte v1.5.1).
+"""Tests de la refonte UI du lanceur Windows (widget KPI vertical v1.3.0, maj v1.4.0, fenetre sans cadre v1.5.0, statut vert connecte v1.5.1, max SL deductible + gel sans kill-switch v1.5.2).
 
 Couvre : theme du dashboard, helpers de dessin (couleurs, coins arrondis, format
 numerique francais, icones vectorielles), asset de fond vertical (logo en filigrane),
@@ -21,13 +21,13 @@ REPO = DESKTOP.parent
 
 
 # --------------------------------------------------------------------------- version
-def test_version_1_5_1_is_consistent_everywhere():
-    assert launcher.APP_VERSION == "1.5.1"
+def test_version_1_5_2_is_consistent_everywhere():
+    assert launcher.APP_VERSION == "1.5.2"
     iss = (DESKTOP / "installer.iss").read_text(encoding="utf-8")
-    assert '#define MyAppVersion "1.5.1"' in iss
+    assert '#define MyAppVersion "1.5.2"' in iss
     wf = (DESKTOP / "release-windows.workflow.yml").read_text(encoding="utf-8")
-    assert 'default: "1.5.1"' in wf
-    assert '$version = "1.5.1"' in wf
+    assert 'default: "1.5.2"' in wf
+    assert '$version = "1.5.2"' in wf
 
 
 # --------------------------------------------------------------------------- theme dashboard
@@ -275,7 +275,7 @@ def test_check_reports_background_asset(tmp_path, monkeypatch):
     monkeypatch.delenv("MSB_FRONTEND_DIR", raising=False)
     launcher.main(["--check", "--lang", "fr", "--data-dir", str(tmp_path / "data"), "--check-json", str(out)])
     payload = json.loads(out.read_text(encoding="utf-8"))
-    assert payload["version"] == "1.5.1"
+    assert payload["version"] == "1.5.2"
     assert payload["assets_ok"] is True
     assert payload["background_ok"] is True
 # --------------------------------------------------------------------------- fenetre sans cadre (v1.5.0)
