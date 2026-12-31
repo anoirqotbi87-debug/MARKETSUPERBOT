@@ -142,12 +142,24 @@ export const useTelemetryStore = create<TelemetryState>()(
             positions: PositionItem[];
             config: BotConfigPayload;
           };
-          set((state) => ({
-            account: data.account,
-            health: data.health,
-            positions: applyPendingLevels(data.positions, state.pendingLevels),
-            config: data.config,
-          }));
+          set((state) => {
+            const cfgSymbols = data.config?.symbols ?? [];
+            const posSymbols = (data.positions || []).map((p) => p.symbol);
+            const known = new Set<string>([...cfgSymbols, ...posSymbols]);
+            let selectedSymbol = state.selectedSymbol;
+            if (!known.has(selectedSymbol)) {
+              // Symbole par defaut ('EURUSDc') inconnu du broker reel : on bascule sur un symbole valide.
+              const withData = cfgSymbols.find((s) => (state.candles.get(s)?.length ?? 0) > 0);
+              selectedSymbol = withData || posSymbols[0] || cfgSymbols[0] || selectedSymbol;
+            }
+            return {
+              account: data.account,
+              health: data.health,
+              positions: applyPendingLevels(data.positions, state.pendingLevels),
+              config: data.config,
+              selectedSymbol,
+            };
+          });
           break;
         }
         case 'account': {
@@ -172,17 +184,33 @@ export const useTelemetryStore = create<TelemetryState>()(
             byTime.set(candle.time, candle);
             const updated = Array.from(byTime.values()).sort((a, b) => a.time - b.time).slice(-500);
             newCandles.set(symbol, updated);
-            return { candles: newCandles };
+            let selectedSymbol = state.selectedSymbol;
+            if (existing.length === 0) {
+              const currentLen = newCandles.get(selectedSymbol)?.length ?? 0;
+              const isPositionSymbol = state.positions.some((p) => p.symbol === selectedSymbol);
+              if (currentLen === 0 && !isPositionSymbol) selectedSymbol = symbol;
+            }
+            return { candles: newCandles, selectedSymbol };
           });
           break;
         }
         case 'candles': {
           const data = payload as { symbol: string; candles: CandlePoint[] };
+          const incoming = data.candles || [];
           set((state) => {
             const newCandles = new Map(state.candles);
-            const byTime = new Map((data.candles || []).map((c) => [c.time, c]));
-            newCandles.set(data.symbol, Array.from(byTime.values()).sort((a, b) => a.time - b.time).slice(-500));
-            return { candles: newCandles };
+            const hasExisting = (state.candles.get(data.symbol)?.length ?? 0) > 0;
+            if (incoming.length > 0 || hasExisting) {
+              const byTime = new Map(incoming.map((c) => [c.time, c]));
+              newCandles.set(data.symbol, Array.from(byTime.values()).sort((a, b) => a.time - b.time).slice(-500));
+            }
+            let selectedSymbol = state.selectedSymbol;
+            if (incoming.length > 0 && !hasExisting) {
+              const currentLen = state.candles.get(selectedSymbol)?.length ?? 0;
+              const isPositionSymbol = state.positions.some((p) => p.symbol === selectedSymbol);
+              if (currentLen === 0 && !isPositionSymbol) selectedSymbol = data.symbol;
+            }
+            return { candles: newCandles, selectedSymbol };
           });
           break;
         }

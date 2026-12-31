@@ -588,6 +588,8 @@ class RealTelemetryProvider(TelemetryProvider):
         self._running = False
         self._tasks: list[asyncio.Task] = []
         self._suffix = settings.exness_symbol_suffix or "c"
+        self._base_to_display: dict[str, str] = {}
+        self._alias_to_display: dict[str, str] = {}
         self._candles: dict[str, list[CandlePoint]] = {}
         self._signals_cache: dict[str, list[SignalMarker]] = {}
         self._logs: list[LogEntry] = []
@@ -608,9 +610,91 @@ class RealTelemetryProvider(TelemetryProvider):
             return f"{s[:-len(suffix)]}{self._suffix}"
         return f"{s}{self._suffix}"
 
+    def _configured_bases(self) -> list[str]:
+        raw = getattr(self._settings, "symbol_list", None) or []
+        bases: list[str] = []
+        for sym in raw:
+            base = str(sym or "").strip().upper()
+            if base and base not in bases:
+                bases.append(base)
+        return bases
+
+    async def _resolve_display_symbol(self, symbol: str) -> str:
+        """Resout le symbole reellement utilise par le broker (cache base -> symbole affiche).
+
+        Certains comptes Exness exposent des symboles plus specifiques que ``base + suffixe``
+        (ex. EURUSDMc au lieu de EURUSDc). On aligne ainsi bougies/ticks/signaux sur les
+        symboles bruts des positions pour que la charte s'affiche pour chaque position.
+        """
+        base = str(symbol or "").strip().upper()
+        if not base:
+            return ""
+        if not hasattr(self, "_base_to_display") or self._base_to_display is None:
+            self._base_to_display = {}
+        if not hasattr(self, "_alias_to_display") or self._alias_to_display is None:
+            self._alias_to_display = {}
+        cached = self._base_to_display.get(base)
+        if cached:
+            return cached
+        resolved = ""
+        broker = getattr(self._orchestrator, "broker", None)
+        resolver = getattr(broker, "resolve_symbol", None)
+        if callable(resolver):
+            try:
+                candidate = await resolver(symbol)
+                if candidate:
+                    resolved = str(candidate).strip()
+            except Exception:
+                resolved = ""
+        if resolved and resolved.upper() != base:
+            display = resolved
+        else:
+            display = self._symbol_with_suffix(symbol)
+        self._base_to_display[base] = display
+        self._alias_to_display[base] = display
+        if resolved:
+            self._alias_to_display[resolved.upper()] = display
+        self._alias_to_display[display.upper()] = display
+        return display
+
+    def _canonical_symbol(self, symbol: str) -> str:
+        """Traduit un symbole brut/base vers la cle canonique partagee par l'UI."""
+        raw_sym = str(symbol or "").strip()
+        if not raw_sym:
+            return ""
+        up = raw_sym.upper()
+        alias = (getattr(self, "_alias_to_display", None) or {}).get(up)
+        if alias:
+            return alias
+        matched = ""
+        for base in self._configured_bases():
+            if up == base:
+                matched = base
+                break
+            if up.startswith(base) and 0 < len(up) - len(base) <= 3 and len(base) > len(matched):
+                matched = base
+        if matched:
+            cached = (getattr(self, "_base_to_display", None) or {}).get(matched)
+            if cached:
+                return cached
+            if up != matched:
+                # Symbole broker concret plus long que la base (ex: EURUSDMc) : on le garde tel quel.
+                return raw_sym
+            return self._symbol_with_suffix(raw_sym)
+        return self._symbol_with_suffix(raw_sym)
+
     def get_symbols(self) -> list[str]:
         raw_symbols = getattr(self._settings, "symbol_list", None) or []
-        return [self._symbol_with_suffix(sym) for sym in raw_symbols]
+        resolved_cache = getattr(self, "_base_to_display", None) or {}
+        result: list[str] = []
+        for sym in raw_symbols:
+            base = str(sym or "").strip().upper()
+            if not base:
+                continue
+            display = resolved_cache.get(base) or self._symbol_with_suffix(sym)
+            if display and display not in result:
+                result.append(display)
+        return result
 
     def get_bot_magic(self) -> int:
         try:
@@ -750,7 +834,7 @@ class RealTelemetryProvider(TelemetryProvider):
                 snap = self._orchestrator.state.snapshot()
                 ticks = snap.get("ticks", {})
                 for sym, tick in ticks.items():
-                    sym_with_suffix = self._symbol_with_suffix(sym)
+                    sym_with_suffix = self._canonical_symbol(str(tick.get("symbol") or sym))
                     self._notify({
                         "topic": "tick",
                         "payload": {
@@ -766,7 +850,7 @@ class RealTelemetryProvider(TelemetryProvider):
                     key = (sig.get("symbol"), sig.get("side"), round(float(sig.get("proba", 0) or 0), 4))
                     if key != self._last_signal_key:
                         self._last_signal_key = key
-                        sym_s = self._symbol_with_suffix(sig["symbol"])
+                        sym_s = self._canonical_symbol(sig["symbol"])
                         marker = SignalMarker(
                             time=int(datetime.now(timezone.utc).timestamp()),
                             signal=SignalType.BUY if sig["side"] == "BUY" else SignalType.SELL,
@@ -806,7 +890,7 @@ class RealTelemetryProvider(TelemetryProvider):
                     await asyncio.sleep(15)
                 first_turn = False
                 for sym in self._settings.symbol_list:
-                    sym_with_suffix = self._symbol_with_suffix(sym)
+                    sym_with_suffix = await self._resolve_display_symbol(sym)
                     try:
                         df = await self._orchestrator.broker.rates(sym, timeframe=self._settings.timeframe, count=200)
                     except Exception as e:
@@ -1065,7 +1149,7 @@ class RealTelemetryProvider(TelemetryProvider):
                 open_time = datetime.fromtimestamp(ts, tz=timezone.utc)
             result.append(PositionItem(
                 ticket=p.get("ticket", 0),
-                symbol=self._symbol_with_suffix(p.get("symbol", "")),
+                symbol=self._canonical_symbol(p.get("symbol", "")),
                 side=p.get("side", "BUY"),
                 volume_lots=p.get("volume", 0),
                 open_price=p.get("price_open", 0),
