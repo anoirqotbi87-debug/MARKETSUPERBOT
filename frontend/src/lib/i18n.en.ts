@@ -322,7 +322,7 @@ export const EN: Record<string, string> = {
   'Le bot n’est plus connecté au courtier : il ne voit pas les prix et ne peut pas envoyer d’ordre.': 'The bot is no longer connected to the broker: it does not see prices and cannot send orders.',
   'Le bot peut-il envoyer un ordre réel au courtier et l’a-t-il déjà fait ?': 'Can the bot send a real order to the broker, and has it already done so?',
   'Le bot reçoit-il les prix du marché en direct ?': 'Is the bot receiving live market prices?',
-  'Le bot s\'accorde une courte pause après une série de pertes pour éviter d\'enchaîner les mauvais trades.': 'The bot takes a short break after a losing streak to avoid chaining bad trades.',
+  'Le bot s\'accorde une courte pause après une perte sur ce symbole (cooldown) pour éviter d\'enchaîner les mauvais trades.': 'The bot takes a short break after a loss on this symbol (cooldown) to avoid chaining bad trades.',
   'Le bot scanne le marché à chaque cycle, mais aucune direction d’achat ou de vente n’a été retenue pour l’instant (marché sans direction claire ou confiance insuffisante).': 'The bot scans the market on every cycle, but no buy or sell direction has been retained so far (unclear market direction or insufficient confidence).',
   'Le bot vérifie qu\'une opération précédente n\'a pas été perdue chez le courtier avant d\'ouvrir une nouvelle position sur ce symbole.': 'The bot checks that a previous operation was not lost at the broker before opening a new position on this symbol.',
   'Le courtier n\'a pas confirmé l\'issue de l\'ordre : le bot suspend ce symbole le temps de vérifier les positions réelles.': 'The broker did not confirm the order outcome: the bot suspends this symbol while verifying real positions.',

@@ -52,7 +52,7 @@ const REJECTION_GLOSSARY: Array<{ code: string; plain: string }> = [
   { code: 'max_positions_reached', plain: "Le nombre maximum de positions ouvertes en même temps est atteint : le bot ne peut plus en ouvrir." },
   { code: 'max_lots_reached', plain: "Le volume total maximal (lots) est atteint : le bot protège le compte contre une exposition excessive." },
   { code: 'margin_limit', plain: "La marge utilisée approche le plafond : le bot évite de surcharger le compte et de risquer un appel de marge." },
-  { code: 'loss_cooldown', plain: "Le bot s'accorde une courte pause après une série de pertes pour éviter d'enchaîner les mauvais trades." },
+  { code: 'loss_cooldown', plain: "Le bot s'accorde une courte pause après une perte sur ce symbole (cooldown) pour éviter d'enchaîner les mauvais trades." },
   { code: 'stops_invalid', plain: "Impossible de placer un stop loss ou take profit valide (distance minimale du courtier) : l'ordre est refusé." },
   { code: 'algo_trading_disabled', plain: "Le terminal MT5 n'autorise pas le trading automatique (bouton Algo Trading désactivé) : aucun ordre ne peut partir." },
   { code: 'mt5_disconnected', plain: "La connexion au courtier MT5 est coupée : le bot ne voit plus les prix et ne peut pas envoyer d'ordre." },
