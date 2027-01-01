@@ -75,6 +75,10 @@ class BotOrchestrator:
         self._cooldown_until: dict[str, float] = {}
         self._cooldown_logged: dict[str, float] = {}
         self._cooldown_last_sync: float = 0.0
+        # Deals perdants deja consommes (identite stable) : un meme deal ne re-arme jamais son cooldown.
+        self._cooldown_deals_seen: set = set()
+        # Horloge serveur la plus recente observee : (heure_serveur, heure_locale_correspondante).
+        self._server_clock_anchor: tuple[float, float] | None = None
         # Cache du realise bot : (epoch_debut_journee, ts_rafraichissement, pnl_realise, pertes_consecutives, cutoff_compteur)
         self._bot_pnl_cache: tuple[float, float, float, int, float] | None = None
         self.scanner = ScanRecorder()
@@ -268,6 +272,44 @@ class BotOrchestrator:
         return getattr(deal, name, default)
 
     @staticmethod
+    def _cooldown_deal_key(deal) -> tuple:
+        """Identite stable d'un deal (ticket MT5, sinon combinaison symbol/time/order/profit)."""
+        ticket = BotOrchestrator._deal_attr(deal, "ticket", None)
+        if ticket is not None:
+            try:
+                tid = int(ticket)
+                if tid > 0:
+                    return ("ticket", tid)
+            except (TypeError, ValueError):
+                pass
+        raw = tuple(
+            str(BotOrchestrator._deal_attr(deal, name, "") or "")
+            for name in ("symbol", "time", "order", "profit", "volume")
+        )
+        return ("deal",) + raw
+
+    def _server_reference(self, now_ts: float, server_now: float | None = None) -> float:
+        """Heure serveur de reference pour les cooldowns, jamais un tick fige.
+
+        Le tick d'un symbole dont le marche est ferme (Forex, metaux le week-end / jour ferie)
+        reste fige a sa derniere cotation. L'utiliser comme reference pour TOUS les deals
+        decalait un deal plus recent (crypto 24/7) loin dans le futur (plusieurs heures de
+        cooldown) et, re-evalue a chaque rafraichissement, re-armait le blocage sans fin.
+        On retient l'horloge serveur la plus recente observee (ancre monotone) avancee du
+        temps local ecoule, sans jamais redescendre sous elle.
+        """
+        reference = float(server_now) if server_now and server_now > 0 else 0.0
+        anchor = getattr(self, "_server_clock_anchor", None)
+        if anchor is not None:
+            anchor_server = float(anchor[0] or 0.0)
+            anchor_local = float(anchor[1] or 0.0)
+            if anchor_server > 0 and anchor_local > 0:
+                estimated = anchor_server + max(0.0, now_ts - anchor_local)
+                if estimated > reference:
+                    reference = estimated
+        return reference if reference > 0 else now_ts
+
+    @staticmethod
     def _is_closing_deal(entry) -> bool:
         """Deal de cloture (OUT/INOUT/OUT_BY ou code MT5 1/2/3)."""
         if isinstance(entry, str):
@@ -414,7 +456,11 @@ class BotOrchestrator:
             self._cooldown_until = cooldown
         magic = int(getattr(self.s, "magic_number", 0) or 0)
         window = minutes * 60.0
-        reference = float(server_now) if server_now and server_now > 0 else now_ts
+        reference = self._server_reference(now_ts, server_now)
+        seen = getattr(self, "_cooldown_deals_seen", None)
+        if seen is None:
+            seen = set()
+            self._cooldown_deals_seen = seen
         for deal in deals:
             if not self._is_closing_deal(self._deal_attr(deal, "entry", 0)):
                 continue
@@ -435,10 +481,17 @@ class BotOrchestrator:
             key = RiskManager._symbol_key(deal_symbol)
             if not key:
                 continue
-            until_local = now_ts + (until_ref - reference)
+            deal_key = self._cooldown_deal_key(deal)
+            if deal_key in seen:
+                continue
+            # Delai borne a la fenetre : un deal ne peut jamais bloquer plus longtemps que
+            # LOSS_COOLDOWN_MINUTES, meme si la reference serveur est en retard sur le deal.
+            remaining = min(window, max(0.0, until_ref - reference))
+            seen.add(deal_key)
+            until_local = now_ts + remaining
             if until_local > cooldown.get(key, 0.0):
                 cooldown[key] = until_local
-                log.info("loss cooldown %s: entree bloquee encore %.1f min (deal perdant %.2f)", key, max(0.0, (until_local - now_ts) / 60.0), profit)
+                log.info("loss cooldown %s: entree bloquee encore %.1f min (deal perdant %.2f)", key, remaining / 60.0, profit)
         expired = [k for k, v in cooldown.items() if v <= now_ts]
         for k in expired:
             cooldown.pop(k, None)
@@ -533,6 +586,11 @@ class BotOrchestrator:
         spec = await self.broker.spec(symbol)
         tick = await self.broker.tick(symbol)
         now_ts = time.time()
+        tick_clock = float(getattr(tick, "time", 0) or 0)
+        if tick_clock > 0:
+            anchor = getattr(self, "_server_clock_anchor", None)
+            if anchor is None or tick_clock > float(anchor[0] or 0.0):
+                self._server_clock_anchor = (tick_clock, now_ts)
         self.state.set_tick(symbol, {"symbol": tick.symbol, "bid": tick.bid, "ask": tick.ask, "time": tick.time, "point": tick.point, "_ts": now_ts})
         await self.bus.publish("tick", {"symbol": tick.symbol, "bid": tick.bid, "ask": tick.ask, "time": tick.time})
         df = None

@@ -49,7 +49,7 @@ import webbrowser
 from pathlib import Path
 
 APP_NAME = "MarketSuperBot"
-APP_VERSION = "1.5.6"
+APP_VERSION = "1.5.7"
 DEFAULT_PORT = 8000
 HEALTH_TIMEOUT_S = 180.0
 KPI_POLL_S = 1.2

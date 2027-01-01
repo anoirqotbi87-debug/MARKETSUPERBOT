@@ -9,7 +9,7 @@
 ; (uniquement si ce fichier n'existe pas encore) ; le lanceur et le dashboard la lisent.
 
 #ifndef MyAppVersion
-  #define MyAppVersion "1.5.6"
+  #define MyAppVersion "1.5.7"
 #endif
 
 #define MyAppName "MarketSuperBot"
