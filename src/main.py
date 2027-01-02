@@ -42,6 +42,26 @@ def _use_fake(settings) -> bool:
     return bool(getattr(settings, "use_fake_broker", False))
 
 
+def enforce_real_mode_license(settings) -> None:
+    """Le mode reel MT5 exige une licence valide (essai 14 jours ou licence achetee).
+
+    La simulation (DRY_RUN=true ou broker factice) reste toujours libre.
+    """
+    if getattr(settings, "dry_run", True):
+        return
+    if getattr(settings, "use_paper_broker", False) or _use_fake(settings):
+        return
+    from src.core.licensing import license_status
+
+    status = license_status()
+    if not status.get("valid"):
+        raise RuntimeError(
+            "Licence MarketSuperBot requise pour le mode reel "
+            f"(etat: {status.get('state')}, raison: {status.get('reason')}). "
+            "Ouvrez le lanceur MarketSuperBot pour activer votre cle d'essai ou votre licence."
+        )
+
+
 class BotOrchestrator:
     def __init__(self, settings, state, bus):
         self.s = settings
@@ -909,6 +929,7 @@ async def amain():
     import logging as lg
     s = get_settings()
     lg.basicConfig(level=getattr(lg, s.log_level.upper(), lg.INFO), format="%(asctime)s %(levelname)s %(name)s %(message)s")
+    enforce_real_mode_license(s)
     orch = BotOrchestrator(s, AppState(dry_run=s.dry_run), EventBus())
     await orch.run_forever()
 

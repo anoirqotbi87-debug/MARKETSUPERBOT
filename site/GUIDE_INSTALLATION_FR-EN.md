@@ -1,4 +1,4 @@
-# MarketSuperBot 1.5.7 — Installation & langues (FR / EN)
+# MarketSuperBot 1.6.0 — Installation & langues (FR / EN)
 
 ## Contenu de ce dossier / Folder contents
 
@@ -7,6 +7,8 @@
 - `SHA256SUMS.txt` — empreintes SHA-256 des deux fichiers ci-dessus.
 - `GUIDE_INSTALLATION_FR-EN.md` — ce guide.
 
+> Nouveauté 1.6.0 : **MarketSuperBot devient freemium.** La **simulation reste gratuite et illimitée** (sans clé, sans MetaTrader 5). Le **mode réel MT5** demande désormais une **clé d'essai de 14 jours** (gratuite, sur demande par e-mail) ou une **licence 59 €** (achat unique, mises à jour incluses 12 mois). La clé s'active dans le widget via le bouton **Licence** (identifiant machine HWID, demande d'essai, achat, activation). Sans clé valide, le widget garde la carte « Compte réel » verrouillée (« Essai 14 j ou licence ») et le lancement en ligne de commande `--mode real` est refusé.
+>
 > Nouveauté 1.5.7 : le cooldown après perte (pause de 15 min sur le symbole après une clôture perdante du bot) ne reste plus bloqué indéfiniment quand un autre symbole a son marché fermé (Forex, métaux le week-end ou jour férié) : la pause ne dépasse plus sa durée configurée (LOSS_COOLDOWN_MINUTES) et le texte du cockpit parle désormais d'une perte (et non d'une série de pertes).
 >
 > Nouveauté 1.5.6 : le plafond de spread crypto du profil d'essai passe de 500 à 650 points (MAX_SPREAD_POINTS_CRYPTO=650) pour laisser passer les trades BTCUSDm quand le spread reste sous 650 points ; les plafonds Forex 20 et métaux 300 sont inchangés.
@@ -59,8 +61,16 @@
 ### Lancer
 1. Mode réel uniquement : ouvrez **MetaTrader 5** et connectez-vous à votre compte, laissez-le ouvert. Le bot ne demande ni mot de passe ni identifiant : il utilise la session MT5 déjà ouverte.
 2. Double-cliquez sur **MarketSuperBot**.
-3. Dans le widget, choisissez à chaque lancement : **Simulation** (aucun ordre réel) ou **Compte réel** (MT5 connecté, ordres réels — confirmation toujours demandée). Aucun mode ne démarre tout seul. Le widget affiche ensuite les KPI en temps réel (winrate, Sharpe 30 j, drawdown max, positions ouvertes, équité).
+3. Dans le widget, choisissez à chaque lancement : **Simulation** (gratuite, aucun ordre réel) ou **Compte réel** (MT5 connecté, ordres réels — confirmation toujours demandée ; requiert un essai de 14 jours ou une licence, voir ci-dessous). Aucun mode ne démarre tout seul. Le widget affiche ensuite les KPI en temps réel (winrate, Sharpe 30 j, drawdown max, positions ouvertes, équité).
 4. Le dashboard s'ouvre dans le navigateur sur `http://127.0.0.1:8000/` (ou le premier port libre). Laissez le widget MarketSuperBot ouvert : il maintient le bot en marche.
+
+### Licence & essai réel (v1.6.0)
+- **Simulation (gratuite, illimitée)** : aucun contrôle de licence, aucun compte MT5 requis.
+- **Essai réel 14 jours** : cliquez sur **Licence** dans le widget puis **Demander mon essai 14 jours** : un e-mail pré-rempli s'ouvre, il contient l'identifiant machine (HWID). Le propriétaire renvoie une clé d'essai (`MSBT1…`). Collez-la dans le champ **Clé d'activation** puis **Activer la clé**. L'essai démarre à l'activation (14 jours, 1 seul essai par poste, lié au premier poste qui l'active). Un compte **démo MT5** est conseillé.
+- **Licence 59 € (achat unique)** : cliquez sur **Acheter — 59 €** (e-mail pré-rempli) ou saisissez la clé reçue (`MSBL1…` ou clé Lemon Squeezy). Licence à vie pour la version majeure achetée, mises à jour incluses 12 mois à partir de l'émission. Le mode réel continue de fonctionner après (seul le témoin « MAJ actives » passe à faux).
+- **Ligne de commande** : `--hwid` (identifiant machine), `--license-status` (état de la licence), `--activate-key CLE`, option `--offline` pour éviter la vérification réseau (clés Lemon Squeezy : tolérance hors-ligne 5 jours).
+- **Fichier licence** : `%LOCALAPPDATA%\MarketSuperBot\license.json` (ne pas partager ; le supprimer réinitialise l'essai sur ce poste).
+- **Bon à savoir** : la réinstallation ou la mise à jour ne réinitialise pas l'essai ; un essai expiré ne se renouvelle pas sur le même poste, il faut une licence.
 
 ### Mises à jour
 - À chaque ouverture, le widget interroge la dernière version publiée. Si une version plus récente existe, un bandeau **« Mise à jour vX.Y.Z disponible — Télécharger »** apparaît en bas du widget.
@@ -89,6 +99,8 @@ Paramètres Windows → Applications → MarketSuperBot → Désinstaller. Les d
 
 ## English
 
+> What's new in 1.6.0: **MarketSuperBot goes freemium.** **Simulation stays free and unlimited** (no key, no MetaTrader 5). **Live MT5 mode** now requires either a **14-day trial key** (free, on request by e-mail) or a **€59 license** (one-time purchase, updates included for 12 months). The key is activated from the widget's **License** button (machine ID HWID, trial request, purchase, activation). Without a valid key, the widget keeps the "Live account" card locked ("Trial or license required") and the command-line `--mode real` start is refused.
+>
 > What's new in 1.5.7: the post-loss cooldown (15-minute pause on the symbol after a losing bot close) no longer gets stuck indefinitely when another symbol's market is closed (Forex, metals on weekends or holidays): the pause never exceeds its configured duration (LOSS_COOLDOWN_MINUTES) and the cockpit text now mentions a single loss (not a losing streak).
 >
 > What's new in 1.5.6: the trial profile crypto spread cap is raised from 500 to 650 points (MAX_SPREAD_POINTS_CRYPTO=650) so BTCUSDm trades can go through when the spread stays under 650 points; the Forex 20 and metals 300 caps are unchanged.
@@ -128,8 +140,16 @@ Paramètres Windows → Applications → MarketSuperBot → Désinstaller. Les d
 ### Run
 1. Live mode only: open **MetaTrader 5** and log in to your account, leave it open. The bot never asks for your login or password: it uses the MT5 session already open.
 2. Double-click **MarketSuperBot**.
-3. In the widget, choose **every time you launch it**: **Simulation** (no real order) or **Live account** (MT5 connected, real orders — confirmation always required). No mode ever starts by itself. The widget then shows live KPIs (win rate, 30-day Sharpe, max drawdown, open positions, equity).
+3. In the widget, choose **every time you launch it**: **Simulation** (free, no real order) or **Live account** (MT5 connected, real orders — confirmation always required; a 14-day trial or a license is required, see below). No mode ever starts by itself. The widget then shows live KPIs (win rate, 30-day Sharpe, max drawdown, open positions, equity).
 4. The dashboard opens in your browser at `http://127.0.0.1:8000/` (or the first free port). Keep the MarketSuperBot widget open: it keeps the bot running.
+
+### License & live trial (v1.6.0)
+- **Simulation (free, unlimited)**: no license check, no MT5 account needed.
+- **14-day live trial**: click **License** in the widget, then **Request my 14-day trial**: a pre-filled e-mail opens with your machine ID (HWID). The owner replies with a trial key (`MSBT1…`). Paste it into the **Activation key** field, then **Activate key**. The trial starts at activation (14 days, one trial per machine, bound to the first machine that activates it). A **MT5 demo account** is recommended.
+- **€59 license (one-time purchase)**: click **Buy — €59** (pre-filled e-mail) or enter the key you received (`MSBL1…` or a Lemon Squeezy key). Lifetime license for the purchased major version, updates included for 12 months from issue. Live mode keeps working afterwards (only the "Updates active" indicator turns false).
+- **Command line**: `--hwid` (machine ID), `--license-status` (license state), `--activate-key KEY`, option `--offline` to skip the network check (Lemon Squeezy keys: 5-day offline grace).
+- **License file**: `%LOCALAPPDATA%\MarketSuperBot\license.json` (do not share; deleting it resets the trial on this machine).
+- **Good to know**: reinstalling or updating does not reset the trial; an expired trial cannot be renewed on the same machine — a license is required.
 
 ### Updates
 - On every launch, the widget queries the latest published version. When a newer version exists, a banner **"Update vX.Y.Z available — Download"** appears at the bottom of the widget.
