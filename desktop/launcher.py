@@ -25,6 +25,10 @@ Options utiles (tests / support) :
   --no-update-check       ne pas vérifier les mises à jour (aussi : MSB_NO_UPDATE_CHECK=1)
   --setup                 (compatibilite) l'assistant est de toute facon toujours affiche
   --lang fr|en            force la langue de l'interface (prioritaire sur language.txt)
+  --hwid                  affiche l'identifiant machine (HWID) puis quitte
+  --license-status        affiche l'etat de licence local (JSON) puis quitte
+  --activate-key KEY      active une cle d'essai ou de licence dans --data-dir
+  --offline               avec --license-status/--activate-key : sans appel Internet
 
 Langue de l'interface (FR / EN) : --lang > variable MSB_UI_LANG > fichier
 %LOCALAPPDATA%\\MarketSuperBot\\language.txt (écrit par l'installeur selon la langue choisie,
@@ -44,18 +48,21 @@ import sys
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 import webbrowser
 from pathlib import Path
 
 APP_NAME = "MarketSuperBot"
-APP_VERSION = "1.5.7"
+APP_VERSION = "1.6.0"
 DEFAULT_PORT = 8000
 HEALTH_TIMEOUT_S = 180.0
 KPI_POLL_S = 1.2
 ENV_FILE_NAME = ".env"
 LANG_FILE_NAME = "language.txt"
 LAUNCH_MODE_KEY = "MSB_LAUNCH_MODE"
+LICENSE_EMAIL = "anoirqotbi87@gmail.com"
+LICENSE_PRICE_EUR = 59
 
 # Verification de mise a jour au lancement (lecture seule, non bloquante) :
 # derniere release publique GitHub -> bandeau cliquable dans le widget si une
@@ -252,6 +259,44 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         # --- fenetre sans cadre (v1.5) : controles compacts reduire / fermer
         "btn_minimize": "Réduire",
         "btn_close_window": "Fermer",
+        # --- essai & licence (v1.6)
+        "lic_title": "MarketSuperBot — Essai & licence",
+        "lic_head": "Essai réel 14 jours ou licence 59 €",
+        "lic_intro": (
+            "La simulation reste gratuite et illimitée. Le mode réel MT5 nécessite une clé : "
+            "essai complet de 14 jours (gratuit, sur demande) ou licence 59 € à vie pour la "
+            "version majeure achetée, mises à jour incluses 12 mois."
+        ),
+        "lic_hwid_label": "Identifiant machine (HWID) : {hwid}",
+        "lic_key_label": "Clé d'activation (essai MSBT1…, licence MSBL1… ou clé Lemon Squeezy)",
+        "lic_btn_activate": "Activer la clé",
+        "lic_btn_trial": "Demander mon essai 14 jours",
+        "lic_btn_buy": "Acheter — 59 €",
+        "lic_btn_close": "Fermer",
+        "lic_activating": "Vérification de la clé…",
+        "lic_activated_title": "Licence activée",
+        "lic_activated_ok": "Clé activée — le mode réel MT5 est débloqué.",
+        "lic_mail_opened": "Votre messagerie s'ouvre avec le message pré-rempli : envoyez-le pour recevoir votre clé par e-mail.",
+        "lic_mail_failed": "Impossible d'ouvrir la messagerie. Écrivez à anoirqotbi87@gmail.com en indiquant votre HWID.",
+        "lic_err_empty": "Collez d'abord votre clé d'activation.",
+        "lic_err_invalid_signature": "Clé invalide ou altérée. Vérifiez qu'elle a été copiée en entier.",
+        "lic_err_invalid_format": "Format de clé non reconnu.",
+        "lic_err_wrong_machine": "Cette clé est liée à une autre machine (HWID différent).",
+        "lic_err_not_active": "Clé inactive ou expirée. Contactez anoirqotbi87@gmail.com.",
+        "lic_err_already_activated": "Un essai a déjà été activé sur ce poste. Choisissez l'achat d'une licence.",
+        "lic_err_network": "Connexion impossible. Vérifiez votre accès Internet puis réessayez.",
+        "lic_err_generic": "Activation impossible. Vérifiez la clé et réessayez.",
+        "lic_state_none": "Essai 14 jours ou licence 59 € — activer une clé",
+        "lic_state_trial": "Essai actif · {days} j restants — gérer",
+        "lic_state_trial_expired": "Essai terminé — acheter la licence 59 €",
+        "lic_state_full": "Licence active · MAJ jusqu'au {date} — détails",
+        "lic_state_full_unlimited": "Licence active · mises à jour illimitées — détails",
+        "lic_state_paid": "Licence active (Lemon Squeezy) — détails",
+        "lic_state_paid_unverified": "Licence à revalider (connexion requise) — détails",
+        "lic_state_invalid": "Licence invalide — réactiver une clé",
+        "lic_tip": "Cliquez pour activer une clé d'essai 14 jours ou une licence 59 €. Simulation gratuite et illimitée, sans clé.",
+        "mode_real_sub_locked": "Essai 14 j ou licence",
+        "chip_trial": "ESSAI 14 J",
     },
     "en": {
         "subtitle": "Startup wizard — no command line, no code.",
@@ -360,6 +405,44 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         # --- frameless window (v1.5): compact minimize / close controls
         "btn_minimize": "Minimize",
         "btn_close_window": "Close",
+        # --- trial & license (v1.6)
+        "lic_title": "MarketSuperBot — Trial & license",
+        "lic_head": "14-day live trial or €59 license",
+        "lic_intro": (
+            "Simulation stays free and unlimited. Live MT5 mode requires a key: "
+            "a full 14-day trial (free, on request) or a €59 lifetime license for the "
+            "purchased major version, with 12 months of updates included."
+        ),
+        "lic_hwid_label": "Machine ID (HWID): {hwid}",
+        "lic_key_label": "Activation key (trial MSBT1…, license MSBL1… or Lemon Squeezy key)",
+        "lic_btn_activate": "Activate key",
+        "lic_btn_trial": "Request my 14-day trial",
+        "lic_btn_buy": "Buy — €59",
+        "lic_btn_close": "Close",
+        "lic_activating": "Checking the key…",
+        "lic_activated_title": "License activated",
+        "lic_activated_ok": "Key activated — live MT5 mode is unlocked.",
+        "lic_mail_opened": "Your mail app opens with a pre-filled message: send it to receive your key by e-mail.",
+        "lic_mail_failed": "Could not open the mail app. Write to anoirqotbi87@gmail.com with your HWID.",
+        "lic_err_empty": "Paste your activation key first.",
+        "lic_err_invalid_signature": "Invalid or altered key. Check it was copied entirely.",
+        "lic_err_invalid_format": "Unrecognized key format.",
+        "lic_err_wrong_machine": "This key is bound to another machine (different HWID).",
+        "lic_err_not_active": "Inactive or expired key. Contact anoirqotbi87@gmail.com.",
+        "lic_err_already_activated": "A trial was already activated on this PC. Choose to buy a license.",
+        "lic_err_network": "Connection failed. Check your Internet access and try again.",
+        "lic_err_generic": "Activation failed. Check the key and try again.",
+        "lic_state_none": "14-day trial or €59 license — activate a key",
+        "lic_state_trial": "Trial active · {days} d left — manage",
+        "lic_state_trial_expired": "Trial ended — buy the €59 license",
+        "lic_state_full": "License active · updates until {date} — details",
+        "lic_state_full_unlimited": "License active · unlimited updates — details",
+        "lic_state_paid": "License active (Lemon Squeezy) — details",
+        "lic_state_paid_unverified": "License needs revalidation (connection required) — details",
+        "lic_state_invalid": "Invalid license — activate a key again",
+        "lic_tip": "Click to activate a 14-day trial key or a €59 license. Simulation is free and unlimited, no key required.",
+        "mode_real_sub_locked": "Trial or license required",
+        "chip_trial": "TRIAL 14 D",
     },
 }
 
@@ -466,6 +549,180 @@ def ui_text(lang: str, key: str, **fmt: object) -> str:
     for name, value in fmt.items():
         text = text.replace("{" + name + "}", str(value))
     return text
+
+
+# --------------------------------------------------------------------------- essai & licence (v1.6)
+def license_hwid() -> str:
+    """Identifiant materiel stable du poste (HWID), '' si indisponible."""
+    try:
+        from src.core import licensing
+
+        return licensing.machine_id()
+    except Exception:
+        return ""
+
+
+def license_state(data_dir, *, online: bool = True, now=None, hwid: str | None = None, post=None) -> dict:
+    """Etat de licence local (ne leve jamais) : dict license_status ou etat 'invalid' de repli."""
+    try:
+        from src.core import licensing
+
+        return licensing.license_status(Path(data_dir), now=now, hwid=hwid, online=online, post=post)
+    except Exception:
+        return {
+            "state": "invalid", "valid": False, "type": None, "email": None,
+            "activated_at": None, "expires_at": None, "days_left": None,
+            "updates_until": None, "updates_active": None, "verified": None,
+            "reason": "unavailable", "hwid": "",
+        }
+
+
+def activate_license_key(
+    data_dir, raw_key: str, *, online: bool = True, now=None, hwid: str | None = None, post=None
+) -> dict:
+    """Active une cle d'essai / licence / Lemon Squeezy (ne leve jamais)."""
+    try:
+        from src.core import licensing
+
+        return licensing.activate_key(Path(data_dir), raw_key, now=now, hwid=hwid, online=online, post=post)
+    except Exception as exc:
+        return {"ok": False, "error": "unavailable", "state": "invalid", "valid": False, "reason": str(exc)}
+
+
+def format_license_date(ts, lang: str) -> str:
+    fmt = "%d/%m/%Y" if normalize_lang(lang) == "fr" else "%Y-%m-%d"
+    try:
+        return time.strftime(fmt, time.localtime(float(ts)))
+    except Exception:
+        return "—"
+
+
+def license_state_text(status: object, lang: str) -> str:
+    """Libelle court FR/EN de l'etat de licence (barre du widget, dialogue)."""
+    st = status if isinstance(status, dict) else {}
+    state = str(st.get("state") or "none")
+    if state == "trial":
+        try:
+            days = max(1, int(st.get("days_left") or 0))
+        except Exception:
+            days = 1
+        return ui_text(lang, "lic_state_trial", days=days)
+    if state == "full":
+        until = st.get("updates_until")
+        if isinstance(until, (int, float)):
+            return ui_text(lang, "lic_state_full", date=format_license_date(until, lang))
+        return ui_text(lang, "lic_state_full_unlimited")
+    if state == "paid":
+        return ui_text(lang, "lic_state_paid")
+    if state == "paid_unverified":
+        return ui_text(lang, "lic_state_paid_unverified")
+    if state == "trial_expired":
+        return ui_text(lang, "lic_state_trial_expired")
+    if state == "invalid":
+        return ui_text(lang, "lic_state_invalid")
+    return ui_text(lang, "lic_state_none")
+
+
+LICENSE_ERROR_KEYS = {
+    "empty": "lic_err_empty",
+    "format": "lic_err_invalid_format",
+    "invalid_signature": "lic_err_invalid_signature",
+    "wrong_machine": "lic_err_wrong_machine",
+    "not_active": "lic_err_not_active",
+    "already_activated": "lic_err_already_activated",
+    "network": "lic_err_network",
+}
+
+
+def license_error_text(lang: str, code: str) -> str:
+    return ui_text(lang, LICENSE_ERROR_KEYS.get(code or "", "lic_err_generic"))
+
+
+def _license_mailto(subject: str, body: str) -> str:
+    return (
+        f"mailto:{LICENSE_EMAIL}?subject={urllib.parse.quote(subject)}"
+        f"&body={urllib.parse.quote(body)}"
+    )
+
+
+def build_trial_mailto(hwid: str, lang: str, version: str = APP_VERSION) -> str:
+    """Lien mailto pre-rempli pour demander une cle d'essai 14 jours."""
+    machine = str(hwid or "").strip() or "(non disponible)"
+    if normalize_lang(lang) == "en":
+        subject = "14-day trial request — MarketSuperBot"
+        body = (
+            "Hello,\n\n"
+            "I would like a 14-day trial key for MarketSuperBot (live MT5 mode).\n\n"
+            f"Machine ID (HWID): {machine}\n"
+            f"Version: {version}\n"
+            "Language: EN\n\n"
+            "Name:\n"
+            "MT5 account (broker, account type):\n\n"
+            "Thank you!"
+        )
+    else:
+        subject = "Demande d'essai 14 jours — MarketSuperBot"
+        body = (
+            "Bonjour,\n\n"
+            "Je souhaite recevoir une clé d'essai de 14 jours pour MarketSuperBot (mode réel MT5).\n\n"
+            f"Identifiant machine (HWID) : {machine}\n"
+            f"Version : {version}\n"
+            "Langue : FR\n\n"
+            "Nom / prénom :\n"
+            "Compte MT5 (broker, type de compte) :\n\n"
+            "Merci !"
+        )
+    return _license_mailto(subject, body)
+
+
+def build_buy_mailto(hwid: str, lang: str, version: str = APP_VERSION) -> str:
+    """Lien mailto pre-rempli pour acheter la licence (59 EUR, achat unique)."""
+    machine = str(hwid or "").strip() or "(non disponible)"
+    if normalize_lang(lang) == "en":
+        subject = f"MarketSuperBot license purchase — €{LICENSE_PRICE_EUR}"
+        body = (
+            "Hello,\n\n"
+            f"I would like to buy the MarketSuperBot license (€{LICENSE_PRICE_EUR}, one-time payment, "
+            "lifetime for the purchased major version, 12 months of updates included).\n\n"
+            f"Machine ID (HWID): {machine}\n"
+            f"Version: {version}\n"
+            "Language: EN\n\n"
+            "Please send me the payment link and my license key.\n\n"
+            "Thank you!"
+        )
+    else:
+        subject = f"Achat licence MarketSuperBot — {LICENSE_PRICE_EUR} €"
+        body = (
+            "Bonjour,\n\n"
+            f"Je souhaite acheter la licence MarketSuperBot ({LICENSE_PRICE_EUR} €, achat unique, "
+            "à vie pour la version majeure achetée, mises à jour incluses 12 mois).\n\n"
+            f"Identifiant machine (HWID) : {machine}\n"
+            f"Version : {version}\n"
+            "Langue : FR\n\n"
+            "Merci de m'envoyer le lien de paiement et ma clé de licence.\n\n"
+            "Merci !"
+        )
+    return _license_mailto(subject, body)
+
+
+def headless_real_blocked_message(lang: str, status: object) -> str:
+    """Message affiche par --no-gui --mode real quand aucune licence valide n'est active."""
+    st = status if isinstance(status, dict) else {}
+    state = str(st.get("state") or "none")
+    reason = str(st.get("reason") or "")
+    if normalize_lang(lang) == "en":
+        return (
+            "LICENSE REQUIRED: live mode is locked on this PC "
+            f"(state: {state}, reason: {reason}).\n"
+            "Open the MarketSuperBot launcher to activate a 14-day trial key or a license (€59). "
+            "Simulation remains free: --no-gui --mode simulation"
+        )
+    return (
+        "LICENCE REQUISE : le mode réel est verrouillé sur ce poste "
+        f"(état : {state}, raison : {reason}).\n"
+        "Ouvrez le lanceur MarketSuperBot pour activer une clé d'essai 14 jours ou une licence (59 €). "
+        "La simulation reste gratuite : --no-gui --mode simulation"
+    )
 
 
 # --------------------------------------------------------------------------- MT5
@@ -712,6 +969,7 @@ def _configure_environment(data_dir: Path, mode: str, port: int, mt5_path: str |
     os.chdir(data_dir)
     for key in MANAGED_ENV_KEYS:
         os.environ.pop(key, None)
+    os.environ["MSB_DATA_DIR"] = str(data_dir)
     frontend = find_frontend_dir()
     if (frontend / "index.html").exists():
         os.environ["MSB_FRONTEND_DIR"] = str(frontend)
@@ -823,6 +1081,10 @@ _ICONS: dict[str, dict[str, list]] = {
     "candles": {
         "strokes": [[(7, 4), (7, 9)], [(7, 15), (7, 20)], [(17, 3), (17, 8)], [(17, 14), (17, 20)]],
         "fills": [[(5, 9), (9, 9), (9, 15), (5, 15)], [(15, 8), (19, 8), (19, 14), (15, 14)]],
+    },
+    "key": {
+        "strokes": [[(12, 12), (20, 12)], [(17, 12), (17, 15.5)], [(20, 12), (20, 15.5)]],
+        "arcs": [((4, 8, 12, 16), 0, 359)],
     },
 }
 
@@ -1561,6 +1823,7 @@ def _run_gui(data_dir: Path, args: argparse.Namespace) -> int:
         "_update_checking": False,  # une verification est en cours (thread)
         "_update_checked_at": None,  # horodatage de la derniere verification
         "_update_disabled": update_check_disabled(args),
+        "license": None,          # dernier etat de licence local (dict license_status)
     }
     stop_event = threading.Event()
     MONO = "Consolas"
@@ -2424,8 +2687,29 @@ def _run_gui(data_dir: Path, args: argparse.Namespace) -> int:
         if phase == "starting":
             root.after(300, poll_ready)
 
+    def draw_license_bar(lic: object, licensed: bool) -> None:
+        if licensed:
+            style = _button_style(
+                fill="#0E1B18", hover="#12271F", press="#0A1513",
+                outline="#1D4A3F", outline_hover="#10B981",
+                text="#34D399", text_hover="#6EE7B7",
+            )
+        else:
+            style = _button_style(
+                fill="#1A150E", hover="#241C11", press="#140F08",
+                outline="#5A4218", outline_hover="#F59E0B",
+                text="#FBBF24", text_hover="#FDE68A",
+            )
+        add_button((16.0, NOTE_Y1, 404.0, NOTE_Y2), open_license_dialog, style, radius=11, content={
+            "kind": "primary", "icon": "key", "size": 12,
+            "text": license_state_text(lic, str(state["lang"])),
+            "font": _font("Segoe UI", 10, "bold"), "tip": t("lic_tip"),
+        })
+
     def draw_idle(ui: dict) -> None:
         reset_anim()
+        lic = state.get("license")
+        licensed = isinstance(lic, dict) and bool(lic.get("valid"))
         sim_style = _button_style(
             fill="#0E1B18", hover="#12271F", press="#0A1513",
             outline="#1D4A3F", outline_hover="#10B981",
@@ -2453,17 +2737,17 @@ def _run_gui(data_dir: Path, args: argparse.Namespace) -> int:
         )
         add_button((COL2[0], CARD_Y1, COL2[1], CARD_Y2), choose_real, real_style, radius=13, content={
             "kind": "mode", "icon": "candles", "size": 15,
-            "title": t("mode_real_title"), "sub": t("mode_real_sub"),
+            "title": t("mode_real_title"),
+            "sub": t("mode_real_sub") if licensed else t("mode_real_sub_locked"),
             "font": _font("Segoe UI", 12, "bold"), "sub_font": _font("Segoe UI", 9),
-            "chip": t("chip_live"),
+            "chip": t("chip_live") if licensed else t("chip_trial"),
             "chip_fill": "#2B1D0B", "chip_line": "#7A5316", "chip_text": "#FBBF24",
         })
         update_info = pending_update()
         if update_info is not None:
             draw_update_banner(update_info)
         else:
-            canvas.create_text(210.0, NOTE_Y2, text=t("no_autostart_note"), anchor="s", fill=THEME["mut"],
-                               font=_font("Segoe UI", 9), width=388, justify="center", tags=("ui",))
+            draw_license_bar(lic, licensed)
 
     # -- boucle et rendu ----------------------------------------------------
     def shutdown() -> None:
@@ -2533,6 +2817,7 @@ def _run_gui(data_dir: Path, args: argparse.Namespace) -> int:
         state["_buttons"] = []
         state["_ui"] = None
         state["_pin_btn"] = None
+        state["license"] = license_state(data_dir, online=False)
         canvas.delete("all")
         canvas.configure(cursor="")
         image = load_image("launcher_bg.png")
@@ -2634,10 +2919,134 @@ def _run_gui(data_dir: Path, args: argparse.Namespace) -> int:
     def choose_simulation():
         start_mode("simulation")
 
-    def choose_real():
+    def confirm_real():
         confirmed = messagebox.askyesno(t("real_confirm_title"), t("real_confirm_body"), icon="warning", default="no")
         if confirmed:
             start_mode("real")
+
+    def open_license_dialog(*, on_activated=None):
+        lang = str(state.get("lang") or DEFAULT_LANG)
+        status = license_state(data_dir, online=False)
+        state["license"] = status
+        dlg = tk.Toplevel(root)
+        dlg.title(t("lic_title"))
+        dlg.configure(bg=THEME["bg"])
+        dlg.transient(root)
+        dlg.resizable(False, False)
+        try:
+            dlg.attributes("-topmost", bool(state.get("pinned")))
+        except Exception:
+            pass
+        width = 460
+        wrap = width - 44
+        try:
+            px = root.winfo_rootx() + (LAUNCHER_W - width) // 2
+            py = root.winfo_rooty() + 60
+        except Exception:
+            px, py = 200, 120
+
+        tk.Label(dlg, text=t("lic_head"), bg=THEME["bg"], fg=THEME["txt"], font=("Segoe UI", 13, "bold"),
+                 anchor="w", justify="left", wraplength=wrap).pack(fill="x", padx=22, pady=(16, 4))
+        tk.Label(dlg, text=t("lic_intro"), bg=THEME["bg"], fg=THEME["mut"], font=("Segoe UI", 9),
+                 anchor="w", justify="left", wraplength=wrap).pack(fill="x", padx=22, pady=(0, 8))
+        state_lbl = tk.Label(dlg, text=license_state_text(status, lang), bg=THEME["bg"],
+                             fg=THEME["ok"] if status.get("valid") else THEME["warn"],
+                             font=("Segoe UI", 10, "bold"), anchor="w", justify="left", wraplength=wrap)
+        state_lbl.pack(fill="x", padx=22, pady=(0, 8))
+        hwid = str(status.get("hwid") or license_hwid() or "—")
+        tk.Label(dlg, text=t("lic_hwid_label", hwid=hwid), bg=THEME["panel"], fg=THEME["txt"],
+                 font=("Consolas", 10), anchor="w", justify="left", padx=10, pady=7).pack(fill="x", padx=22, pady=(0, 10))
+        tk.Label(dlg, text=t("lic_key_label"), bg=THEME["bg"], fg=THEME["mut"], font=("Segoe UI", 9),
+                 anchor="w", justify="left", wraplength=wrap).pack(fill="x", padx=22, pady=(0, 4))
+        key_var = tk.StringVar(value="")
+        entry = tk.Entry(dlg, textvariable=key_var, bg=THEME["panel"], fg=THEME["txt"], insertbackground=THEME["txt"],
+                         relief="flat", highlightthickness=1, highlightbackground=THEME["line_strong"],
+                         highlightcolor=THEME["acc"], font=("Consolas", 9))
+        entry.pack(fill="x", padx=22, pady=(0, 6), ipady=6)
+        entry.focus_set()
+        feedback = tk.Label(dlg, text="", bg=THEME["bg"], fg=THEME["mut"], font=("Segoe UI", 9),
+                            anchor="w", justify="left", wraplength=wrap)
+        feedback.pack(fill="x", padx=22, pady=(0, 8))
+
+        def link_label(parent, text, command, *, fill, hover, fg, outline):
+            lbl = tk.Label(parent, text=text, bg=fill, fg=fg, font=("Segoe UI", 10, "bold"),
+                           padx=14, pady=8, cursor="hand2", highlightthickness=1, highlightbackground=outline)
+            lbl.bind("<Enter>", lambda _e: lbl.configure(bg=hover))
+            lbl.bind("<Leave>", lambda _e: lbl.configure(bg=fill))
+            lbl.bind("<Button-1>", lambda _e: command())
+            return lbl
+
+        def open_mail(url: str) -> None:
+            try:
+                opened = webbrowser.open(url)
+            except Exception:
+                opened = False
+            if opened is False:
+                feedback.configure(text=t("lic_mail_failed"), fg=THEME["bad"])
+            else:
+                feedback.configure(text=t("lic_mail_opened"), fg=THEME["mut"])
+
+        def ask_trial() -> None:
+            open_mail(build_trial_mailto(license_hwid() or hwid, lang, APP_VERSION))
+
+        def ask_buy() -> None:
+            open_mail(build_buy_mailto(license_hwid() or hwid, lang, APP_VERSION))
+
+        def activate() -> None:
+            raw = key_var.get().strip()
+            if not raw:
+                feedback.configure(text=t("lic_err_empty"), fg=THEME["bad"])
+                return
+            feedback.configure(text=t("lic_activating"), fg=THEME["mut"])
+            try:
+                dlg.configure(cursor="watch")
+                dlg.update_idletasks()
+            except Exception:
+                pass
+            result = activate_license_key(data_dir, raw, online=True)
+            try:
+                dlg.configure(cursor="")
+            except Exception:
+                pass
+            if result.get("ok"):
+                state["license"] = license_state(data_dir, online=False)
+                state_lbl.configure(text=license_state_text(result, lang), fg=THEME["ok"])
+                feedback.configure(text=t("lic_activated_ok"), fg=THEME["ok"])
+                messagebox.showinfo(APP_NAME, t("lic_activated_title") + "\n\n" + license_state_text(result, lang),
+                                    parent=dlg)
+                try:
+                    dlg.destroy()
+                except Exception:
+                    pass
+                render()
+                if callable(on_activated):
+                    on_activated()
+                return
+            feedback.configure(text=license_error_text(lang, str(result.get("error") or "")), fg=THEME["bad"])
+
+        link_label(dlg, t("lic_btn_activate"), activate, fill="#0E9E74", hover="#12C48A",
+                   fg="#FFFFFF", outline="#1D8A67").pack(fill="x", padx=22, pady=(4, 6))
+        link_label(dlg, t("lic_btn_trial"), ask_trial, fill=THEME["panel"], hover="#141B26",
+                   fg=THEME["txt"], outline=THEME["line_strong"]).pack(fill="x", padx=22, pady=(0, 6))
+        link_label(dlg, t("lic_btn_buy"), ask_buy, fill="#2B1D0B", hover="#3A2810",
+                   fg="#FBBF24", outline="#7A5316").pack(fill="x", padx=22, pady=(0, 6))
+        link_label(dlg, t("lic_btn_close"), dlg.destroy, fill=THEME["bg"], hover="#141B26",
+                   fg=THEME["mut"], outline=THEME["line"]).pack(fill="x", padx=22, pady=(0, 14))
+        entry.bind("<Return>", lambda _e: activate())
+        try:
+            dlg.update_idletasks()
+            req_h = max(440, int(dlg.winfo_reqheight()))
+            dlg.geometry(f"{width}x{req_h}+{max(0, px)}+{max(0, py)}")
+        except Exception:
+            dlg.geometry(f"{width}x560+{max(0, px)}+{max(0, py)}")
+
+    def choose_real():
+        status = license_state(data_dir, online=True)
+        state["license"] = status
+        if not status.get("valid"):
+            open_license_dialog(on_activated=confirm_real)
+            return
+        confirm_real()
 
     def on_close():
         if state.get("_closed"):
@@ -2669,6 +3078,8 @@ def _run_check(data_dir: Path, output: Path | None, lang: str | None = None) -> 
         "frontend_dir": str(frontend),
         "frontend_ok": (frontend / "index.html").is_file(),
         "mt5_path": detect_mt5_path(),
+        "hwid": license_hwid(),
+        "license": license_state(data_dir, online=False),
         "imports_ok": False,
         "error": None,
     }
@@ -2690,6 +3101,18 @@ def _run_check(data_dir: Path, output: Path | None, lang: str | None = None) -> 
 
 def _run_headless(data_dir: Path, args: argparse.Namespace) -> int:
     mode = resolve_headless_mode(getattr(args, "mode", None))
+    if mode == "real":
+        status = license_state(data_dir, online=True)
+        if not status.get("valid"):
+            lang = resolve_ui_language(getattr(args, "lang", None), data_dir)
+            _safe_print(headless_real_blocked_message(lang, status))
+            try:
+                _setup_logging(data_dir)
+                log.warning("Mode reel refuse : licence absente ou invalide (state=%s reason=%s)",
+                            status.get("state"), status.get("reason"))
+            except Exception:
+                pass
+            return 3
     mt5_path = detect_mt5_path() or DEFAULT_MT5_PATH
     port = args.port or DEFAULT_PORT
     if not port_is_free(port):
@@ -2730,6 +3153,10 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--check-json", default=None, help="écrire le résultat de --check dans un fichier")
     parser.add_argument("--check-update", action="store_true", help="interroger la dernière version publiée puis quitter")
     parser.add_argument("--no-update-check", action="store_true", help="ne pas vérifier les mises à jour au lancement")
+    parser.add_argument("--hwid", action="store_true", help="afficher l'identifiant machine (HWID) puis quitter")
+    parser.add_argument("--license-status", action="store_true", help="afficher l'état de licence local (JSON) puis quitter")
+    parser.add_argument("--activate-key", default=None, metavar="KEY", help="activer une clé d'essai ou de licence puis quitter")
+    parser.add_argument("--offline", action="store_true", help="avec --license-status/--activate-key : ne pas interroger Internet")
     return parser
 
 
@@ -2777,6 +3204,17 @@ def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     data_dir = resolve_data_dir(args.data_dir)
     data_dir.mkdir(parents=True, exist_ok=True)
+    if args.hwid:
+        _safe_print(json.dumps({"app": APP_NAME, "version": APP_VERSION, "hwid": license_hwid()}, ensure_ascii=False))
+        return 0
+    if args.license_status:
+        status = license_state(data_dir, online=not args.offline)
+        _safe_print(json.dumps(status, ensure_ascii=False, indent=2))
+        return 0
+    if args.activate_key:
+        result = activate_license_key(data_dir, args.activate_key, online=not args.offline)
+        _safe_print(json.dumps(result, ensure_ascii=False, indent=2))
+        return 0 if result.get("ok") else 1
     if args.check:
         lang = resolve_ui_language(args.lang, data_dir)
         return _run_check(data_dir, Path(args.check_json) if args.check_json else None, lang)
